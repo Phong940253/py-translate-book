@@ -11,6 +11,8 @@ Covers:
   S-7 : only the broken ids are re-requested
   S-8 : a segment that never maps is handed to the chunk pipeline
 """
+import contextlib
+import io
 import json
 import os
 import re
@@ -313,6 +315,105 @@ class _JsonEngine(_SegmentEngine):
             },
             ensure_ascii=False,
         )
+
+
+class _LeakGuardEngine(_SegmentEngine):
+    """Answers correctly and records every string it is sent.
+
+    Every call type the translator can make is intercepted so a test can
+    assert that no request ever carries markup.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.seen = []
+
+    def translate(self, text):
+        self.seen.append(("translate", text))
+        if _HTML_IN_TEXT.search(text):
+            # Legacy mode sends markup on purpose; answer like a real model so
+            # the untranslated/echo guard does not retry forever.
+            return "Bản dịch " + re.sub(r"[一-鿿]+", "chữ việt", text)
+        return super().translate(text)
+
+    def analyze_chapter_consistency(self, chapter_excerpt):
+        self.seen.append(("analyze", chapter_excerpt))
+        return "1) Characters: 陈着=Trần Trứ, 黄柏涵=Huỳnh Bách Hàm\n2) Address rules:\n"
+
+    def repair_names(self, pending_names, excerpt):
+        self.seen.append(("repair", excerpt))
+        return "\n".join(f"{name} -> 陈着 = Trần Trứ" for name in pending_names)
+
+
+_HTML_IN_TEXT = re.compile(r"<\s*(?:p|div|span|h[1-6]|br|b|i|em|strong|a|img|table|tr|td)\b", re.IGNORECASE)
+
+
+class TestNoHtmlReachesTheModel(unittest.TestCase):
+    """The promise of segment mode: not one tag in any request.
+
+    The translation call is not the only one — chapter rule analysis and the
+    pinyin name repair also receive chapter text, and both used to get the raw
+    chapter with ``<h2>``/``<p>`` in it.
+    """
+
+    HTML = (
+        '<h2>第4章、家</h2><p>下车前调戏了一下黄柏涵，陈着的心情很愉悦。</p>'
+        '<p>“妈。”</p><p>毛晓琴取出刚刚热好的牛奶面包。</p>'
+        '<div class="note"><span>一条注释</span></div>'
+    )
+
+    def _run(self, **consistency):
+        engine = _LeakGuardEngine()
+        t = Translator(engine, consistency_config=consistency)
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(f"<html><body>{self.HTML}</body></html>", "html.parser"),
+                chapter_number=4,
+            )
+        return engine, t, out
+
+    def test_every_request_is_markup_free(self):
+        engine, _t, _out = self._run(enabled=True)
+        kinds = {kind for kind, _text in engine.seen}
+        self.assertIn("translate", kinds)
+        self.assertIn("analyze", kinds)          # analysis did run
+        for kind, text in engine.seen:
+            with self.subTest(kind=kind):
+                self.assertIsNone(
+                    _HTML_IN_TEXT.search(text),
+                    f"{kind} request still carries a tag: "
+                    f"{_HTML_IN_TEXT.search(text).group(0) if _HTML_IN_TEXT.search(text) else ''}",
+                )
+
+    def test_analysis_still_gets_the_chapter_text(self):
+        engine, _t, _out = self._run(enabled=True)
+        analysis = [text for kind, text in engine.seen if kind == "analyze"][0]
+        self.assertIn("下车前调戏了一下黄柏涵", analysis)
+        self.assertIn("第4章、家", analysis)       # heading text is kept
+        self.assertIn("一条注释", analysis)
+        self.assertNotIn("<", analysis)
+
+    def test_analysis_excerpt_is_capped(self):
+        engine = _LeakGuardEngine()
+        t = Translator(engine, consistency_config={"analysis_max_chars": 1200})
+        t._analysis_excerpt("<p>" + ("字" * 5000) + "</p>")
+        engine.seen.clear()
+        excerpt = t._analysis_excerpt("<p>" + ("字" * 5000) + "</p>")
+        self.assertLessEqual(len(excerpt), 1200)
+
+    def test_legacy_mode_still_sends_markup(self):
+        # The opt-out path is unchanged: it translates HTML chunks on purpose.
+        engine = _LeakGuardEngine()
+        t = Translator(engine, consistency_config={}, max_tries=1)
+        t.segment_mode = False
+        with mock.patch("time.sleep"), mock.patch("logging.warning"),                 mock.patch("logging.error"), contextlib.redirect_stderr(io.StringIO()):
+            t.translate_html(
+                BeautifulSoup(f"<html><body>{self.HTML}</body></html>", "html.parser"),
+                chapter_number=4,
+            )
+        translate_inputs = [text for kind, text in engine.seen if kind == "translate"]
+        self.assertTrue(translate_inputs)
+        self.assertTrue(any(_HTML_IN_TEXT.search(text) for text in translate_inputs))
 
 
 class TestTranslatorSegmentMode(unittest.TestCase):

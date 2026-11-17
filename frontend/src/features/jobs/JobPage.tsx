@@ -570,9 +570,20 @@ export function JobPage() {
             ) : <p className="text-sm text-muted">Chưa có diff của chunk hiện tại.</p>
           ) : null}
           {tab === "side" ? (
-            <div className="grid gap-3 lg:grid-cols-2">
-              <div><p className="label mb-2">Nguồn</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.source || "—"}</pre></div>
-              <div><p className="label mb-2">Bản dịch</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.translated || "—"}</pre></div>
+            <div className="space-y-3">
+              <p className="text-[11px] text-faint">
+                Nguồn/Bản dịch bên dưới là <strong>markup trong file</strong> (để so
+                tag, koboSpan). Model <strong>không</strong> nhận phần này — nó chỉ
+                nhận text đã đánh số, xem ô “Đã gửi model”.
+              </p>
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div><p className="label mb-2">Nguồn (markup)</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.source || "—"}</pre></div>
+                <div><p className="label mb-2">Bản dịch (markup)</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.translated || "—"}</pre></div>
+              </div>
+              <div>
+                <p className="label mb-2">Đã gửi model</p>
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-emerald-200">{currentChunk?.payload || "—"}</pre>
+              </div>
             </div>
           ) : null}
         </div>

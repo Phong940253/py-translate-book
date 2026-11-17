@@ -872,6 +872,10 @@ class Translator:
                 "total": len(groups),
                 "source": source_html[:4000],
                 "translated": translated_html[:4000],
+                # What the model actually receives for this request: numbered
+                # text, never markup. Shown in the monitor so "is HTML being
+                # sent?" is answerable without reading the code.
+                "payload": payloads[index][:4000],
                 "api_ms": self.stats["api_time_last_ms"] or None,
                 "status": worst.get(index, status),
                 "attempt": attempt,
@@ -1845,7 +1849,7 @@ class Translator:
                 + rules_context
             )
 
-        excerpt = content[: self.analysis_max_chars]
+        excerpt = self._analysis_excerpt(content)
         try:
             rules = self.engine.analyze_chapter_consistency(
                 excerpt + existing_context
@@ -1911,6 +1915,26 @@ class Translator:
             f"whitelist={len(self.global_rules.whitelist)}",
         )
         return fixes
+
+    def _analysis_excerpt(self, content: str) -> str:
+        """Chapter text for the rules analysis — never markup in segment mode.
+
+        The consistency call is the one request that still receives a slice of
+        the chapter, and in segment mode the promise is that the model sees no
+        HTML at all.  Tags become line breaks so paragraphs stay separated.
+        """
+        budget = self.analysis_max_chars
+        if not self.segment_mode:
+            return content[:budget]
+        text = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", content,
+                      flags=re.IGNORECASE | re.DOTALL)
+        text = re.sub(r"<[^>]+>", "\n", text)
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+        if len(text) > budget:
+            cut = text.rfind("\n", 0, budget)
+            text = text[: cut if cut > budget // 2 else budget]
+        return text
 
     def _render_chapter_rules(
         self,

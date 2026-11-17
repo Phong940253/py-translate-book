@@ -147,6 +147,8 @@ TRANSLATIONS = {
         "job.rules_all": "Tất cả",
         "job.view.source": "Source",
         "job.view.translated": "Dịch",
+        "job.view.payload": "Đã gửi model (text đánh số)",
+        "job.view.side_hint": "Nguồn/Bản dịch là markup trong file (để so tag, koboSpan). Model không nhận markup — nó chỉ nhận text đã đánh số ở ô dưới.",
         "job.view.log": "Log",
         # job view monitor (JS dynamic, {var} placeholders)
         "job.view.initializing": "Đang khởi tạo...",
@@ -532,6 +534,8 @@ TRANSLATIONS = {
         "job.rules_all": "All",
         "job.view.source": "Source",
         "job.view.translated": "Translated",
+        "job.view.payload": "Sent to the model (numbered text)",
+        "job.view.side_hint": "Source/Translation are the file markup (for tag and koboSpan checks). The model never receives markup — only the numbered text below.",
         "job.view.log": "Log",
         # job view monitor (JS dynamic, {var} placeholders)
         "job.view.initializing": "Initializing...",

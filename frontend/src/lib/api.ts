@@ -253,6 +253,8 @@ export type JobProgress = {
     index?: number;
     source?: string;
     translated?: string;
+    /** Exactly what was sent to the model for this request (numbered text). */
+    payload?: string;
     status?: string;
     attempt?: number;
     error?: string;

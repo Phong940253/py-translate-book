@@ -64,14 +64,21 @@ window.APP.jobData = {
   </div>
   <div id="structView" class="diff mt"></div>
   <div id="diffView" class="diff mt" hidden></div>
-  <div id="diffWrap" class="diff-grid mt" hidden>
-    <div>
-      <div class="muted small">{{ t('job.view.source') }}</div>
-      <pre id="diffSource" class="log"></pre>
+  <div id="diffWrap" class="mt" hidden>
+    <div class="muted small">{{ t('job.view.side_hint') }}</div>
+    <div class="diff-grid">
+      <div>
+        <div class="muted small">{{ t('job.view.source') }}</div>
+        <pre id="diffSource" class="log"></pre>
+      </div>
+      <div>
+        <div class="muted small">{{ t('job.view.translated') }}</div>
+        <pre id="diffTrans" class="log"></pre>
+      </div>
     </div>
-    <div>
-      <div class="muted small">{{ t('job.view.translated') }}</div>
-      <pre id="diffTrans" class="log"></pre>
+    <div class="mt">
+      <div class="muted small">{{ t('job.view.payload') }}</div>
+      <pre id="diffPayload" class="log"></pre>
     </div>
   </div>
   <div id="rulesView" class="mt" hidden>
