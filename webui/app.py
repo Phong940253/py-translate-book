@@ -99,6 +99,23 @@ def _lan_only():
 registry = JobRegistry()
 
 
+def _live_job(job_id: str):
+    """Return the job with a status the UI and the user can trust.
+
+    A subprocess worker writes the job JSON itself, so this process's cached
+    Job can still say "running" after the worker died -- which used to make
+    Resume answer 409 "cannot resume a running job" for a job the UI already
+    showed as errored, and made Delete refuse a dead job.  When no worker of
+    this process owns the job, the persisted JSON wins.
+    """
+    job = registry.get(job_id)
+    if job is None:
+        return None
+    if not core_runner.job_is_alive(job_id):
+        registry.reload(job_id)
+    return job
+
+
 @app.after_request
 def _no_cache(resp):
     """Never let the browser serve HTML pages or JSON API responses from cache.
@@ -413,7 +430,7 @@ def api_job_rules(job_id):
 
 @app.route("/jobs/<job_id>/stop", methods=["POST"])
 def job_stop(job_id):
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     if not job:
         abort(404)
     # Cooperative: persist the stop flag (the worker finishes the current
@@ -438,7 +455,7 @@ def job_stop(job_id):
 
 @app.route("/jobs/<job_id>/resume", methods=["POST"])
 def job_resume(job_id):
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     if not job:
         abort(404)
     # Only continue jobs that are not actively running and not freshly done.
@@ -465,7 +482,7 @@ def job_resume(job_id):
 @app.route("/jobs/<job_id>/delete", methods=["POST"])
 def job_delete(job_id):
     """Forget a job: removes its record + log, never the translated book."""
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     if not job:
         abort(404)
     if job.status in ("running", "queued"):

@@ -2993,6 +2993,96 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertIn(f'action="/jobs/{job.id}/resume"', body)
         self.assertNotIn(f'action="/jobs/{job.id}/stop"', body)
 
+    def test_a_dead_running_job_can_be_resumed(self):
+        """Reported: "cannot resume a running job c803063f".
+
+        The subprocess worker had written "error" to the job JSON while this
+        process's cached Job still said "running", so Resume answered 409 for a
+        job the UI already showed as errored.
+        """
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "error"
+        job.error = "WebAI request timed out after 240s"
+        self.registry.save(job)
+        # Stale in-memory copy, exactly as the parent process keeps it.
+        job.status = "running"
+        job.error = None
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(started.call_count, 1)
+        self.assertEqual(self.registry.get(job.id).status, "running")
+        self.assertIsNone(self.registry.get(job.id).error)
+
+    def test_a_live_job_cannot_be_resumed(self):
+        """A worker of this process that is still alive must still be refused."""
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "running"
+        self.registry.save(job)
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=True),              mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(started.call_count, 0)
+
+    def test_a_dead_running_job_can_be_deleted(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "error"
+        self.registry.save(job)
+        job.status = "running"          # stale in-memory copy
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False):
+            r = self.client.delete(f"/api/v2/jobs/{job.id}")
+
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertIsNone(self.registry.get(job.id))
+
+    def test_registry_reload_reads_the_file_into_the_cached_job(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "error"
+        job.error = "boom"
+        job.progress = {"current_chapter": 269}
+        self.registry.save(job)
+        job.status = "running"
+        job.error = None
+        job.progress = {}
+
+        reloaded = self.registry.reload(job.id)
+
+        self.assertIs(reloaded, job)               # same object, refreshed state
+        self.assertEqual(reloaded.status, "error")
+        self.assertEqual(reloaded.error, "boom")
+        self.assertEqual(reloaded.progress["current_chapter"], 269)
+
+    def test_job_is_alive_tracks_thread_workers(self):
+        import threading
+        import webui.core_runner as cr_mod
+
+        cr_mod._THREADS.clear()
+        self.addCleanup(cr_mod._THREADS.clear)
+        self.assertFalse(cr_mod.job_is_alive("nope"))
+        stop = threading.Event()
+        t = threading.Thread(target=stop.wait, daemon=True)
+        cr_mod._THREADS["t1"] = t
+        t.start()
+        try:
+            self.assertTrue(cr_mod.job_is_alive("t1"))
+        finally:
+            stop.set()
+            t.join(timeout=5)
+        self.assertFalse(cr_mod.job_is_alive("t1"))
+
     def test_job_view_uses_persisted_progress_over_stale_memory(self):
         job = self.registry.create(
             {"engine": "openai", "input": self.src, "output": self.out}

@@ -32,6 +32,7 @@ from webui.app import (
     PROJECT_ROOT,
     RESERVED_CONFIG_SECTIONS,
     _engine_info,
+    _live_job,
     _model_suggestions,
     api_reader_doc,
     app,
@@ -315,7 +316,7 @@ def api_v2_job_state(job_id: str):
 
 @app.patch("/api/v2/jobs/<job_id>")
 def api_v2_job_update(job_id: str):
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     if not job:
         return jsonify({"error": "job not found"}), 404
     if job.status not in ("stopped", "interrupted", "error"):
@@ -373,7 +374,7 @@ def api_v2_job_update(job_id: str):
 
 @app.post("/api/v2/jobs/<job_id>/stop")
 def api_v2_job_stop(job_id: str):
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     if not job:
         return jsonify({"error": "job not found"}), 404
     registry.request_stop(job)
@@ -392,7 +393,7 @@ def api_v2_job_stop(job_id: str):
 @app.delete("/api/v2/jobs/<job_id>")
 def api_v2_job_delete(job_id: str):
     """Forget one job (record + log). Output EPUB/checkpoint are kept."""
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     meta = _job_meta(job_id)
     if job is None and not meta:
         return jsonify({"error": "job not found"}), 404
@@ -406,7 +407,7 @@ def api_v2_job_delete(job_id: str):
 
 @app.post("/api/v2/jobs/<job_id>/resume")
 def api_v2_job_resume(job_id: str):
-    job = registry.get(job_id)
+    job = _live_job(job_id)
     if not job:
         return jsonify({"error": "job not found"}), 404
     if job.status not in ("stopped", "interrupted", "error"):

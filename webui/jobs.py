@@ -123,6 +123,28 @@ class JobRegistry:
         except Exception:  # noqa: BLE001
             return None
 
+    def reload(self, jid: str):
+        """Re-read one job's state from disk into the cached Job object.
+
+        A worker that runs in a subprocess (the default) writes the job's JSON
+        itself, so this process's in-memory copy goes stale the moment a job
+        fails or finishes: the UI (which reads the file) showed "error" while
+        the resume endpoint (which used the cached object) still saw "running"
+        and refused with 409.  Callers must only reload when no worker of this
+        process owns the job -- see core_runner.job_is_alive().
+        """
+        job = self.get(jid)
+        meta = self.load_meta(jid)
+        if job is None or meta is None:
+            return job
+        with job._lock:
+            job.status = meta.get("status", job.status)
+            job.progress = meta.get("progress", job.progress) or {}
+            job.result = meta.get("result", job.result)
+            job.error = meta.get("error", job.error)
+            job.stop_requested = meta.get("stop_requested", job.stop_requested)
+        return job
+
     def all(self) -> list:
         with self._lock:
             return sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True)

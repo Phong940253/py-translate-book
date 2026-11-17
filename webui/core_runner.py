@@ -32,6 +32,23 @@ _USE_PROCESS = os.environ.get("PYTB_JOB_PROCESS", "1") != "0"
 
 # job_id -> multiprocessing.Process (only populated in process mode).
 _PROCS: dict[str, "multiprocessing.Process"] = {}
+# job_id -> threading.Thread (only populated in thread mode).
+_THREADS: dict[str, threading.Thread] = {}
+
+
+def job_is_alive(job_id: str) -> bool:
+    """True when a worker this process started still owns the job.
+
+    Used by the endpoints that act on a job's status (resume/stop/delete): a
+    subprocess worker writes the job JSON itself, so the cached Job object can
+    still say "running" long after the worker failed, and a stale "running"
+    status used to block a legitimate resume with 409.
+    """
+    p = _PROCS.get(job_id)
+    if p is not None and p.is_alive():
+        return True
+    t = _THREADS.get(job_id)
+    return t is not None and t.is_alive()
 
 
 def _pre_render_tts_chapter_cache(output_path: str, chapter: int, should_stop,
@@ -219,6 +236,7 @@ def start_job(registry, job, engine=None):
         args=(registry, job, dict(job.params), engine),
         daemon=True,
     )
+    _THREADS[job.id] = t
     t.start()
     return t
 
