@@ -205,7 +205,6 @@ export function ReaderPage() {
     } catch { return 0; }
   });
   const [showCachedChapters, setShowCachedChapters] = useState(false);
-  const [musicOpen, setMusicOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const track = usePlayerStore(currentTrack);
   const musicTrackId = usePlayerStore((state) => state.currentId);
@@ -223,14 +222,13 @@ export function ReaderPage() {
   };
   const toggleMusic = usePlayerStore((state) => state.toggle);
 
-  type ReaderPanel = "toc" | "search" | "tts" | "annotations" | "settings" | "music";
+  type ReaderPanel = "toc" | "search" | "tts" | "annotations" | "settings";
   const openPanel = useCallback((panel: ReaderPanel) => {
     setTocOpen(panel === "toc");
     setSearchOpen(panel === "search");
     setTtsOpen(panel === "tts");
     setAnnOpen(panel === "annotations");
     setSettingsOpen(panel === "settings");
-    setMusicOpen(panel === "music");
     if (panel === "toc") setTocQuery("");
   }, []);
 
@@ -1066,14 +1064,6 @@ export function ReaderPage() {
             <Settings2 className="h-5 w-5" />
           </button>
           <button
-            className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
-            onClick={() => openPanel("music")}
-            aria-label="Nhạc nền"
-            title="Nhạc nền"
-          >
-            <Music2 className="h-5 w-5" />
-          </button>
-          <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
             onClick={() => void toggleFullscreen()}
             aria-label={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
@@ -1701,41 +1691,6 @@ export function ReaderPage() {
         </Dialog.Portal>
       </Dialog.Root>
 
-      {/* Music drawer */}
-      <Dialog.Root modal={false} open={musicOpen} onOpenChange={setMusicOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,24rem)] sm:border-l sm:border-t-0">
-            <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> Nhạc nền</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">Phát dưới giọng đọc, không đổi tốc độ.</Dialog.Description></div>
-              <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-5 w-5" /></button></Dialog.Close>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <label className="mb-3 block rounded-xl border border-line bg-surface-2/50 p-3 text-xs text-muted">
-                <span className="mb-2 flex items-center justify-between">
-                  <span className="font-medium text-ink">Âm lượng nhạc nền</span>
-                  <span className="tabular-nums">{Math.round(musicVolume * 100)}%</span>
-                </span>
-                <input className="h-2 w-full cursor-pointer accent-[var(--color-accent)]" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))} aria-label="Âm lượng nhạc nền" />
-              </label>
-              {track ? (
-                <div className="mb-3 rounded-xl border border-line bg-surface-2/50 p-3">
-                  <div className="flex items-center gap-2">
-                    <button className="btn btn-primary h-10 w-10 shrink-0 rounded-full p-0" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button>
-                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-ink">{track.title}</p><p className="truncate text-xs text-muted">{track.artist || "Nhạc nền"}</p></div>
-                  </div>
-                </div>
-              ) : <p className="mb-3 text-sm text-muted">Chưa chọn bài.</p>}
-              {tracks.length ? tracks.map((item) => (
-                <button key={item.id} className={cn("flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm", item.id === track?.id ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-ink")} onClick={() => playTrack(item)}>
-                  <Music2 className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 truncate">{item.title}</span>{item.id === track?.id && musicPlaying ? <span className="text-[10px]">ĐANG PHÁT</span> : null}
-                </button>
-              )) : <p className="p-4 text-center text-sm text-muted">Thư viện nhạc trống.</p>}
-              <Link to="/music" className="btn btn-secondary mt-4 w-full justify-center text-xs">Quản lý thư viện nhạc</Link>
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
     </div>
   );
 }
