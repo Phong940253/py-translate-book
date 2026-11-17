@@ -6,6 +6,7 @@ import {
   Clock3,
   Download,
   ListMusic,
+  ListPlus,
   Loader2,
   Pause,
   Play,
@@ -36,6 +37,15 @@ import { copy, formatEta } from "../../lib/copy";
 import { cn } from "../../lib/cn";
 import { ImportDialog } from "./ImportDialog";
 import { currentTrack, usePlayerStore } from "./playerStore";
+import {
+  ALL,
+  FAVORITES,
+  TRACK_TAGS_KEY,
+  collectPlaylists,
+  filterTracks,
+  parsePlaylistInput,
+  toggleTrackPlaylist,
+} from "./playlists.mjs";
 
 const ACTIVE_STATES = new Set(["queued", "fetching", "downloading", "processing", "cancelling"]);
 
@@ -49,8 +59,17 @@ export function MusicPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [sort, setSort] = useState("added");
-  const [mood, setMood] = useState("");
+  const [playlist, setPlaylist] = useState(ALL);
+  const [customPlaylists, setCustomPlaylists] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(TRACK_TAGS_KEY) || "[]");
+      return Array.isArray(raw) ? raw.filter((name) => typeof name === "string") : [];
+    } catch {
+      return [];
+    }
+  });
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [playlistFor, setPlaylistFor] = useState<string | null>(null);
   const tracks = usePlayerStore((state) => state.tracks);
   const setTracks = usePlayerStore((state) => state.setTracks);
   const playing = usePlayerStore((state) => state.playing);
@@ -125,17 +144,32 @@ export function MusicPage() {
     onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
   });
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    let result = !needle ? [...tracks] : tracks.filter((track) =>
-      `${track.title} ${track.artist}`.toLowerCase().includes(needle),
-    );
-    if (mood) result = result.filter((track) => track.moods.includes(mood));
-    if (sort === "title") result.sort((a, b) => a.title.localeCompare(b.title));
-    if (sort === "duration") result.sort((a, b) => (a.duration || 0) - (b.duration || 0));
-    if (sort === "favorites") return result.filter((track) => track.favorite);
-    return result;
-  }, [tracks, query, sort, mood]);
+  const playlists = useMemo(
+    () => collectPlaylists(tracks, customPlaylists),
+    [tracks, customPlaylists],
+  );
+  const filtered = useMemo(
+    () => filterTracks(tracks, { query, playlist, sort }),
+    [tracks, query, playlist, sort],
+  );
+
+  const rememberPlaylists = (names: string[]) => {
+    const unique = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+    setCustomPlaylists(unique);
+    try {
+      localStorage.setItem(TRACK_TAGS_KEY, JSON.stringify(unique));
+    } catch {
+      // ignore private mode
+    }
+  };
+
+  const createPlaylist = () => {
+    const name = window.prompt("Tên playlist mới");
+    const parsed = parsePlaylistInput(name);
+    if (!parsed.length) return;
+    rememberPlaylists([...customPlaylists, ...parsed]);
+    setPlaylist(parsed[0]);
+  };
 
   const totalMinutes = Math.round(
     tracks.reduce((sum, track) => sum + (track.duration || 0), 0) / 60,
@@ -213,12 +247,26 @@ export function MusicPage() {
               <option value="duration">Thời lượng</option>
               <option value="favorites">Yêu thích</option>
             </select>
-            <select className="input w-full sm:w-auto" value={mood} onChange={(event) => setMood(event.target.value)} aria-label="Playlist theo mood">
-              <option value="">Mọi mood</option>
-              <option value="tập trung">Tập trung</option>
-              <option value="ngủ">Ngủ</option>
-              <option value="hành động">Hành động</option>
-            </select>
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <select
+                className="input min-w-0 flex-1 sm:w-auto"
+                value={playlist}
+                onChange={(event) => setPlaylist(event.target.value)}
+                aria-label="Playlist"
+              >
+                {playlists.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label} ({item.count})
+                  </option>
+                ))}
+                {playlist !== ALL && !playlists.some((item) => item.id === playlist) ? (
+                  <option value={playlist}>{playlist} (0)</option>
+                ) : null}
+              </select>
+              <button type="button" className="btn btn-secondary min-h-9 shrink-0 px-3 text-xs" onClick={createPlaylist}>
+                <Plus className="h-3.5 w-3.5" /> Playlist
+              </button>
+            </div>
           </div>
           {selectedIds.length ? (
             <div className="border-b border-line px-4 py-3">
@@ -303,14 +351,77 @@ export function MusicPage() {
                     >
                       <Heart className="h-4 w-4" fill={track.favorite ? "currentColor" : "none"} />
                     </button>
+                    <div className="relative">
+                      <button
+                        className={cn("focus-ring rounded-lg p-2", playlistFor === track.id ? "bg-accent-soft text-accent" : "text-faint hover:text-ink")}
+                        onClick={() => setPlaylistFor(playlistFor === track.id ? null : track.id)}
+                        aria-haspopup="menu"
+                        aria-expanded={playlistFor === track.id}
+                        title="Thêm vào playlist"
+                        aria-label={`Playlist của ${track.title}`}
+                      >
+                        <ListPlus className="h-4 w-4" />
+                      </button>
+                      {playlistFor === track.id ? (
+                        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-line bg-surface p-1 shadow-2xl">
+                          <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">Playlist của bài này</p>
+                          {playlists.filter((item) => item.id !== ALL && item.id !== FAVORITES).length ? (
+                            playlists
+                              .filter((item) => item.id !== ALL && item.id !== FAVORITES)
+                              .map((item) => {
+                                const member = (track.moods || []).includes(item.id);
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    role="menuitemcheckbox"
+                                    aria-checked={member}
+                                    className={cn(
+                                      "flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs",
+                                      member ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-ink",
+                                    )}
+                                    onClick={() => {
+                                      rememberPlaylists([...customPlaylists, item.id]);
+                                      updateMutation.mutate({
+                                        id: track.id,
+                                        patch: { moods: toggleTrackPlaylist(track, item.id, !member) },
+                                      });
+                                    }}
+                                  >
+                                    <span className="truncate">{item.label}</span>
+                                    <span className="text-[10px]">{member ? "✓" : item.count}</span>
+                                  </button>
+                                );
+                              })
+                          ) : (
+                            <p className="px-2 py-2 text-[11px] text-faint">Chưa có playlist nào.</p>
+                          )}
+                          <button
+                            type="button"
+                            className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-surface-2 hover:text-ink"
+                            onClick={() => {
+                              const name = parsePlaylistInput(window.prompt("Tên playlist mới"))[0];
+                              if (!name) return;
+                              rememberPlaylists([...customPlaylists, name]);
+                              updateMutation.mutate({
+                                id: track.id,
+                                patch: { moods: toggleTrackPlaylist(track, name, true) },
+                              });
+                            }}
+                          >
+                            <Plus className="h-3 w-3" /> Playlist mới
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                     <button
                       className="focus-ring rounded-lg p-2 text-faint hover:text-ink"
                       onClick={() => {
                         const title = window.prompt("Tiêu đề", track.title);
                         if (title === null) return;
-                        const artist = window.prompt("Nghệ sĩ", track.artist);
+                        const artist = window.prompt("Nghệ sĩ", track.artist || "");
                         if (artist !== null) {
-                          const moods = window.prompt("Mood (phân cách bằng dấu phẩy)", track.moods.join(", "));
+                          const moods = window.prompt("Playlist (phân cách bằng dấu phẩy)", (track.moods || []).join(", "));
                           updateMutation.mutate({
                             id: track.id,
                             patch: { title, artist, moods: moods === null ? track.moods : moods.split(",").map((value) => value.trim()).filter(Boolean) },

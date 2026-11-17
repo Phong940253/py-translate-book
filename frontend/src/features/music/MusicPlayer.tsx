@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Timer, Volume2 } from "lucide-react";
+import { ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { SleepTimerButton } from "./SleepTimerButton";
 import { formatDuration, getMusic } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { currentTrack, usePlayerStore } from "./playerStore";
@@ -378,14 +379,10 @@ export function MusicPlayer() {
               >
                 <Shuffle className="h-4 w-4" />
               </button>
-              <button
-                className={cn("focus-ring rounded-lg p-2 text-faint hover:text-ink", sleepMinutes && "bg-accent-soft text-accent")}
-                onClick={() => setSleepMinutes(sleepMinutes === null ? 15 : sleepMinutes === 15 ? 30 : sleepMinutes === 30 ? 60 : null)}
-                aria-label={sleepMinutes ? `Hẹn giờ ngủ ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
-                title={sleepMinutes ? `Hẹn giờ ngủ: ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
-              >
-                <Timer className="h-4 w-4" />
-              </button>
+              <SleepTimerButton
+                minutes={sleepMinutes}
+                onChange={setSleepMinutes}
+              />
             </div>
 
             <div className="hidden items-center gap-2 md:flex">
@@ -433,14 +430,11 @@ export function MusicPlayer() {
             >
               <Shuffle className="h-4 w-4" />
             </button>
-            <button
-              className={cn("focus-ring rounded-lg p-2 text-faint", sleepMinutes && "bg-accent-soft text-accent")}
-              onClick={() => setSleepMinutes(sleepMinutes === null ? 15 : sleepMinutes === 15 ? 30 : sleepMinutes === 30 ? 60 : null)}
-              aria-label={sleepMinutes ? `Hẹn giờ ngủ ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
-              title={sleepMinutes ? `Hẹn giờ ngủ: ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
-            >
-              <Timer className="h-4 w-4" />
-            </button>
+            <SleepTimerButton
+              minutes={sleepMinutes}
+              onChange={setSleepMinutes}
+              compact
+            />
             <button
               className={cn("focus-ring rounded-lg p-2 text-faint", loop !== "off" && "bg-accent-soft text-accent")}
               onClick={() => setLoop(loop === "off" ? "one" : loop === "one" ? "all" : "off")}
