@@ -150,11 +150,102 @@ class JobRegistry:
             return sorted(self.jobs.values(), key=lambda j: j.created_at, reverse=True)
 
     def save(self, job: Job) -> None:
+        """Write the job JSON through a temp file + rename.
+
+        The worker process rewrites a 50 KB+ file on every progress event while
+        the web UI polls it every couple of seconds, so a plain truncate+write
+        could hand a reader a half-written file (or destroy the record if the
+        process died mid-write). ``os.replace`` makes the swap atomic: readers
+        see either the old file or the new one.
+        """
+        self._write_meta(job.id, job.meta())
+
+    def _write_meta(self, jid: str, meta: dict) -> None:
+        path = self._meta_path(jid)
+        tmp = f"{path}.{os.getpid()}.tmp"
         try:
-            with open(self._meta_path(job.id), "w", encoding="utf-8") as f:
-                json.dump(job.meta(), f, ensure_ascii=False, indent=2)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
         except Exception:  # noqa: BLE001
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    # -- stop requests -----------------------------------------------------
+    def _stop_path(self, jid: str) -> str:
+        """Marker file of a stop request (``<job>.stop``).
+
+        The flag also lives in the job JSON, but that file is rewritten by the
+        worker on every progress event with its own copy of the flag — a stale
+        copy could therefore erase a fresh "Stop" (or, after a resume, a stale
+        True could kill the new run a few seconds in). A marker file is written
+        by whoever asks and removed only by whoever starts the run, so neither
+        side can silently undo the other.
+        """
+        return os.path.join(self.job_dir, f"{jid}.stop")
+
+    def request_stop(self, job: Job) -> None:
+        job.stop_requested = True
+        self.save(job)
+        try:
+            os.makedirs(self.job_dir, exist_ok=True)
+            with open(self._stop_path(job.id), "w", encoding="utf-8") as f:
+                f.write(str(time.time()))
+        except OSError:
             pass
+
+    def clear_stop_request(self, jid: str) -> None:
+        """Forget a stop request — used when a run starts or is resumed."""
+        try:
+            os.remove(self._stop_path(jid))
+        except OSError:
+            pass
+        with self._lock:
+            job = self.jobs.get(jid)
+        if job is not None:
+            if job.stop_requested:
+                job.stop_requested = False
+                self.save(job)
+            return
+        meta = self.load_meta(jid)
+        if meta and meta.get("stop_requested"):
+            meta["stop_requested"] = False
+            self._write_meta(jid, meta)
+
+    def stop_request_before(self, jid: str, since: float) -> bool:
+        """True when a stop was requested *before* ``since``.
+
+        A run that starts later must not inherit such a request (that is the
+        "resumed job stops by itself" bug); a request made after the run was
+        launched must still be honoured (Stop pressed right after Start).
+        """
+        try:
+            with open(self._stop_path(jid), encoding="utf-8") as f:
+                sent = float(f.read().strip() or 0)
+        except FileNotFoundError:
+            sent = None
+        except (OSError, ValueError):
+            sent = 0.0
+        if sent is not None:
+            return sent < since
+        meta = self.load_meta(jid) or {}
+        if not meta.get("stop_requested"):
+            return False
+        try:
+            written = os.path.getmtime(self._meta_path(jid))
+        except OSError:
+            return False
+        return written < since
+
+    def stop_requested_now(self, jid: str) -> bool:
+        """True while a stop has been requested for ``jid``."""
+        if os.path.exists(self._stop_path(jid)):
+            return True
+        return bool((self.load_meta(jid) or {}).get("stop_requested"))
 
     def append_log(self, job: Job, line: str) -> None:
         with job._lock:
@@ -248,10 +339,6 @@ class JobRegistry:
                     job.progress["done"] = True
         self.save(job)
 
-    def request_stop(self, job: Job) -> None:
-        job.stop_requested = True
-        self.save(job)
-
     def delete(self, jid: str) -> bool:
         """Forget a job and remove its metadata + log files.
 
@@ -265,7 +352,8 @@ class JobRegistry:
             job.events = []
             job.log_lines = []
         removed = False
-        for path in (self._meta_path(jid), self._log_path(jid)):
+        for path in (self._meta_path(jid), self._log_path(jid),
+                     self._stop_path(jid)):
             try:
                 os.remove(path)
                 removed = True

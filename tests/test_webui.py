@@ -3169,6 +3169,52 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertEqual(self.registry.get(job.id).status, "running")
         self.assertIsNone(self.registry.get(job.id).error)
 
+    def test_resume_clears_a_stale_stop_request(self):
+        """Reported: "job c803063f auto stop when click resume".
+
+        The stop flag used to live only in the job JSON, which the worker
+        rewrites with its own copy on every progress event. A stale copy told
+        the fresh run to stop seconds after Resume, so the run is started from
+        a clean stop state and the marker file is removed.
+        """
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        self.registry.request_stop(job)
+        job.status = "stopped"
+        self.registry.save(job)
+        self.assertTrue(os.path.exists(
+            os.path.join(self.registry.job_dir, f"{job.id}.stop")))
+        self.assertTrue(self.registry.get(job.id).stop_requested)
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(started.call_count, 1)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.registry.job_dir, f"{job.id}.stop")))
+        self.assertFalse(self.registry.get(job.id).stop_requested)
+        meta = self.registry.load_meta(job.id)
+        self.assertFalse(meta["stop_requested"])
+        self.assertEqual(meta["status"], "running")
+
+    def test_the_v1_resume_page_also_clears_the_stop_request(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        self.registry.request_stop(job)
+        job.status = "stopped"
+        self.registry.save(job)
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job"):
+            r = self.client.post(f"/jobs/{job.id}/resume", follow_redirects=False)
+
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(os.path.exists(
+            os.path.join(self.registry.job_dir, f"{job.id}.stop")))
+        self.assertFalse(self.registry.get(job.id).stop_requested)
+
     def test_a_live_job_cannot_be_resumed(self):
         """A worker of this process that is still alive must still be refused."""
         job = self.registry.create(

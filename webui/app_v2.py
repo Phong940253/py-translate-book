@@ -428,6 +428,7 @@ def api_v2_job_resume(job_id: str):
     if job.status not in ("stopped", "interrupted", "error"):
         return jsonify({"error": f"cannot resume a {job.status} job"}), 409
     job.stop_requested = False
+    registry.clear_stop_request(job_id)
     job.error = None
     job.result = None
     job.progress = {}

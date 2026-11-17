@@ -205,11 +205,20 @@ class JobLogHandler(logging.Handler):
             pass
 
 
-def _run(registry, job, params, engine=None, should_stop=None):
+def _run(registry, job, params, engine=None, should_stop=None, launched=None):
     """Worker body. Runs in-process (thread path) or is wrapped by ``_run_proc``
     (subprocess path). ``should_stop`` is consulted cooperatively so a job can
     finish the current chapter cleanly before aborting."""
     should_stop = should_stop or (lambda: job.stop_requested)
+    # A stop requested *before* this run was launched belongs to the previous
+    # run: a resumed job must not inherit it (reported: "auto stop when click
+    # resume"). Anything requested after the launch is a real Stop and stays.
+    try:
+        if launched is not None and registry.stop_request_before(job.id, launched):
+            registry.clear_stop_request(job.id)
+            job.stop_requested = False
+    except Exception:  # noqa: BLE001
+        pass
     job.status = "running"
     registry.save(job)
 
@@ -257,6 +266,7 @@ def _run(registry, job, params, engine=None, should_stop=None):
         job.status = "stopped" if should_stop() else "done"
     except (_StopRequested, _TranslationStopped):
         job.status = "stopped"
+        registry.append_log(job, "Job stopped: a stop request was received.")
     except Exception as exc:  # noqa: BLE001
         job.error = str(exc)
         job.status = "error"
@@ -270,7 +280,7 @@ def _run(registry, job, params, engine=None, should_stop=None):
         registry.save(job)
 
 
-def _run_proc(job_dir: str, job_id: str, params: dict, engine=None):
+def _run_proc(job_dir: str, job_id: str, params: dict, engine=None, launched=None):
     """Subprocess entry point. Re-opens the registry from disk (it cannot share
     the parent's in-memory objects under spawn) and reads the cooperative stop
     flag from the persisted JSON, since ``job.stop_requested`` is not shared
@@ -286,18 +296,21 @@ def _run_proc(job_dir: str, job_id: str, params: dict, engine=None):
         job,
         params,
         engine,
-        should_stop=lambda: bool(
-            (registry.load_meta(job_id) or {}).get("stop_requested")
-        ),
+        # stop_requested_now() checks the marker file first: the worker
+        # rewrites the JSON flag with its own copy on every progress event,
+        # which used to lose a Stop pressed while a request was in flight.
+        should_stop=lambda: registry.stop_requested_now(job_id),
+        launched=launched,
     )
 
 
 def start_job(registry, job, engine=None):
     """Start a translation job. Returns the worker (Thread or Process)."""
+    launched = time.time()
     if _USE_PROCESS:
         p = multiprocessing.Process(
             target=_run_proc,
-            args=(registry.job_dir, job.id, dict(job.params), engine),
+            args=(registry.job_dir, job.id, dict(job.params), engine, launched),
             daemon=True,
         )
         p.start()
@@ -306,6 +319,7 @@ def start_job(registry, job, engine=None):
     t = threading.Thread(
         target=_run,
         args=(registry, job, dict(job.params), engine),
+        kwargs={"launched": launched},
         daemon=True,
     )
     _THREADS[job.id] = t

@@ -474,6 +474,7 @@ def job_resume(job_id):
     # Reset per-run state so this run starts clean, but keep the same job id
     # (the user wants to "continue this job", not spawn a new one).
     job.stop_requested = False
+    registry.clear_stop_request(job_id)
     job.error = None
     job.result = None
     job.progress = {}
