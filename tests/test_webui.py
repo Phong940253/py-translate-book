@@ -3268,6 +3268,55 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertEqual(body["job"]["params"]["description"], "resume later")
         self.assertTrue(body["job"]["params"]["tts_disk_cache"])
 
+    def test_a_job_created_with_segment_caps_can_be_edited(self):
+        """Saving an edit used to fail with "unsupported job properties:
+        segment_max_chars, segment_max_segments" — the caps are set when the
+        job is created, so a job that carries them could never be saved."""
+        job = self.registry.create({
+            "engine": "openai",
+            "input": self.src,
+            "output": self.out,
+            "segment_max_chars": 500,
+            "segment_max_segments": 1,
+        })
+        job.status = "stopped"
+        self.registry.save(job)
+
+        r = self.client.patch(
+            f"/api/v2/jobs/{job.id}",
+            json={"description": "edited", "segment_max_chars": 800,
+                  "segment_max_segments": "2"},
+        )
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        params = r.get_json()["job"]["params"]
+        self.assertEqual(params["description"], "edited")
+        self.assertEqual(params["segment_max_chars"], 800)
+        self.assertEqual(params["segment_max_segments"], 2)
+
+        # blank / 0 / junk falls back to the config default, as at creation
+        r = self.client.patch(
+            f"/api/v2/jobs/{job.id}",
+            json={"segment_max_chars": "", "segment_max_segments": 0},
+        )
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        params = r.get_json()["job"]["params"]
+        self.assertIsNone(params["segment_max_chars"])
+        self.assertIsNone(params["segment_max_segments"])
+
+    def test_an_unknown_job_property_is_still_rejected(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "stopped"
+        self.registry.save(job)
+        r = self.client.patch(f"/api/v2/jobs/{job.id}",
+                              json={"not_a_job_property": 1})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("unsupported job properties", r.get_json()["error"])
+        # and the job is untouched
+        self.assertNotIn("not_a_job_property",
+                         self.registry.get(job.id).params)
+
     def test_job_state_endpoint_reads_persisted_progress(self):
         job = self.registry.create(
             {"engine": "openai", "input": self.src, "output": self.out}

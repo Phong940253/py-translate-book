@@ -338,6 +338,9 @@ def api_v2_job_update(job_id: str):
         "reset_checkpoint", "disable_resume", "tts_disk_cache",
         "tts_voice",
         "global_rules_path", "config_path",
+        # Set when the job was created; without them a job that carries them
+        # could never be saved (the editor sends the params it was given).
+        "segment_max_chars", "segment_max_segments",
     }
     unknown = sorted(set(payload) - allowed)
     if unknown:
@@ -358,6 +361,9 @@ def api_v2_job_update(job_id: str):
                 value = _as_int(value, key)
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
+        elif key in {"segment_max_chars", "segment_max_segments"}:
+            # Same coercion as job creation: blank / 0 / junk = config default.
+            value = _as_optional_positive_int(value)
         elif key in {
             "openai_batch", "reset_checkpoint", "disable_resume", "tts_disk_cache",
         }:

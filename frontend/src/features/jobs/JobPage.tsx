@@ -30,6 +30,7 @@ import {
   type JobStatus,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { pickEditableParams } from "./editParams.mjs";
 
 const terminal = new Set<JobStatus>(["done", "error", "stopped", "interrupted"]);
 
@@ -321,7 +322,7 @@ export function JobPage() {
     },
   });
   const edit = useMutation({
-    mutationFn: () => updateJob(id, editParams),
+    mutationFn: () => updateJob(id, pickEditableParams(editParams)),
     onSuccess: ({ job: next }) => {
       setJob(next);
       setEditing(false);
@@ -379,7 +380,7 @@ export function JobPage() {
             <button
               className="btn btn-secondary"
               onClick={() => {
-                setEditParams({ ...job.params });
+                setEditParams(pickEditableParams({ ...job.params }));
                 setEditing((value) => !value);
               }}
             >
@@ -451,18 +452,25 @@ export function JobPage() {
               ["to_lang", "Ngôn ngữ đích"],
               ["from_chapter", "Chương bắt đầu"],
               ["to_chapter", "Chương kết thúc"],
+              ["segment_max_chars", "Tối đa ký tự mỗi request"],
+              ["segment_max_segments", "Tối đa segment mỗi request"],
             ] as const).map(([key, label]) => (
               <label key={key} className="space-y-1">
                 <span className="label">{label}</span>
                 <input
                   className="input"
-                  type={key.includes("chapter") ? "number" : "text"}
+                  type={
+                    key.includes("chapter") || key.startsWith("segment_max")
+                      ? "number"
+                      : "text"
+                  }
                   value={editParams[key] ?? ""}
                   onChange={(event) => setEditParams((prev) => ({
                     ...prev,
-                    [key]: key.includes("chapter")
-                      ? (event.target.value ? Number(event.target.value) : null)
-                      : event.target.value,
+                    [key]:
+                      key.includes("chapter") || key.startsWith("segment_max")
+                        ? (event.target.value ? Number(event.target.value) : null)
+                        : event.target.value,
                   }))}
                 />
               </label>
