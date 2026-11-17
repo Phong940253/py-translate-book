@@ -12,12 +12,14 @@ import {
   RotateCcw,
   Square,
   Terminal,
+  Trash2,
   Workflow,
 } from "lucide-react";
 import {
   getJob,
   getJobRules,
   getJobState,
+  deleteJob,
   resumeJob,
   stopJob,
   updateJob,
@@ -311,6 +313,13 @@ export function JobPage() {
       void queryClient.invalidateQueries({ queryKey: ["job", id] });
     },
   });
+  const remove = useMutation({
+    mutationFn: () => deleteJob(id),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      navigate("/");
+    },
+  });
   const edit = useMutation({
     mutationFn: () => updateJob(id, editParams),
     onSuccess: ({ job: next }) => {
@@ -389,6 +398,20 @@ export function JobPage() {
               Tiếp tục
             </button>
           ) : null}
+          {job.status !== "running" && job.status !== "queued" ? (
+            <button
+              className="btn btn-ghost"
+              onClick={() => {
+                if (!window.confirm("Xoá job này khỏi danh sách? File sách đã dịch vẫn được giữ.")) return;
+                remove.mutate();
+              }}
+              disabled={remove.isPending}
+              title="Xoá job (giữ file sách)"
+            >
+              {remove.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              Xoá job
+            </button>
+          ) : null}
           {job.status === "done" && job.params.output ? (
             <a className="btn btn-primary" href={`/download?path=${encodeURIComponent(job.params.output)}`}>
               <Download className="h-4 w-4" /> Tải EPUB
@@ -405,7 +428,7 @@ export function JobPage() {
         </div>
       </div>
 
-      {(stop.error || resume.error) ? <p className="text-sm text-danger">{String((stop.error || resume.error) instanceof Error ? (stop.error || resume.error)?.message : "")}</p> : null}
+      {(stop.error || resume.error || remove.error) ? <p className="text-sm text-danger">{String((stop.error || resume.error || remove.error) instanceof Error ? (stop.error || resume.error || remove.error)?.message : "")}</p> : null}
       {editing ? (
         <section className="card space-y-4 p-5">
           <div>

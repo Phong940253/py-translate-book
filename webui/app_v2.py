@@ -386,6 +386,21 @@ def api_v2_job_stop(job_id: str):
     return jsonify({"job": _job_payload(meta)})
 
 
+@app.delete("/api/v2/jobs/<job_id>")
+def api_v2_job_delete(job_id: str):
+    """Forget one job (record + log). Output EPUB/checkpoint are kept."""
+    job = registry.get(job_id)
+    meta = _job_meta(job_id)
+    if job is None and not meta:
+        return jsonify({"error": "job not found"}), 404
+    status = job.status if job is not None else (meta or {}).get("status")
+    if status in ("running", "queued"):
+        return jsonify({"error": f"cannot delete a {status} job, stop it first"}), 409
+    if not registry.delete(job_id):
+        return jsonify({"error": "job not found"}), 404
+    return jsonify({"deleted": job_id})
+
+
 @app.post("/api/v2/jobs/<job_id>/resume")
 def api_v2_job_resume(job_id: str):
     job = registry.get(job_id)

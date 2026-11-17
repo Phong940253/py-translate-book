@@ -419,6 +419,10 @@ export function resumeJob(id: string) {
   return request<{ job: Job }>(`/api/v2/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
 }
 
+export function deleteJob(id: string) {
+  return request<{ deleted: string }>(`/api/v2/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 export function updateJob(id: string, values: Partial<JobParams>) {
   return request<{ job: Job }>(`/api/v2/jobs/${encodeURIComponent(id)}`, {
     method: "PATCH",

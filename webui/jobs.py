@@ -227,3 +227,26 @@ class JobRegistry:
     def request_stop(self, job: Job) -> None:
         job.stop_requested = True
         self.save(job)
+
+    def delete(self, jid: str) -> bool:
+        """Forget a job and remove its metadata + log files.
+
+        The translation artifacts (output EPUB, checkpoint, *.rules.json) are
+        deliberately left alone: deleting a job record must never destroy a
+        book. Returns True when the job existed.
+        """
+        with self._lock:
+            job = self.jobs.pop(jid, None)
+        if job is not None:
+            job.events = []
+            job.log_lines = []
+        removed = False
+        for path in (self._meta_path(jid), self._log_path(jid)):
+            try:
+                os.remove(path)
+                removed = True
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+        return job is not None or removed

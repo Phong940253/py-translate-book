@@ -309,6 +309,47 @@ class TestWebUI(unittest.TestCase):
         # Library cards are client-rendered -> not present in the SSR HTML.
         self.assertNotIn("book-card", body)
 
+    def test_delete_job_drops_record_but_keeps_the_book(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": "/tmp/in.epub", "output": "/tmp/out.epub"}
+        )
+        job.status = "done"
+        self.registry.save(job)
+        book = os.path.join(self.tmp, "out.epub")
+        with open(book, "w", encoding="utf-8") as fh:
+            fh.write("epub")
+
+        # classic webui form
+        r = self.client.post(f"/jobs/{job.id}/delete")
+        self.assertEqual(r.status_code, 302)
+        self.assertIsNone(self.registry.get(job.id))
+        self.assertTrue(os.path.exists(book))
+
+        # v2 API answers 404 once the record is gone
+        r2 = self.client.delete(f"/api/v2/jobs/{job.id}")
+        self.assertEqual(r2.status_code, 404)
+
+    def test_delete_job_refuses_while_running(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": "/tmp/in.epub", "output": "/tmp/out.epub"}
+        )
+        job.status = "running"
+        self.registry.save(job)
+        self.assertEqual(self.client.post(f"/jobs/{job.id}/delete").status_code, 409)
+        self.assertEqual(self.client.delete(f"/api/v2/jobs/{job.id}").status_code, 409)
+        self.assertIsNotNone(self.registry.get(job.id))
+
+    def test_v2_delete_job(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": "/tmp/in.epub", "output": "/tmp/out.epub"}
+        )
+        job.status = "error"
+        self.registry.save(job)
+        r = self.client.delete(f"/api/v2/jobs/{job.id}")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["deleted"], job.id)
+        self.assertIsNone(self.registry.get(job.id))
+
     def test_books_and_dashboard_skip_library_build(self):
         # Shell rendering must not trigger the expensive per-request build.
         real = webui_app.build_library
@@ -2974,6 +3015,13 @@ writeWav(path.join(out, 'in.wav'), x);
             lambda: setattr(translator_mod, "DEFAULT_MAX_TRIES", orig_default)
         )
 
+        # The structural guard lives in the chunk pipeline, so this job runs
+        # with segment mode off (in segment mode the model never sees markup,
+        # which is why tags cannot be dropped in the first place).
+        legacy_config = os.path.join(self.tmp, "legacy-config.yaml")
+        with open(legacy_config, "w", encoding="utf-8") as fh:
+            fh.write("translation:\n  segment_translation:\n    enabled: false\n")
+
         r = self.client.post(
             "/jobs/new",
             data={
@@ -2984,6 +3032,7 @@ writeWav(path.join(out, 'in.wav'), x);
                 "to_chapter": "1",
                 "from_lang": "EN",
                 "to_lang": "VI",
+                "config_path": legacy_config,
             },
             follow_redirects=False,
         )

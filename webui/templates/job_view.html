@@ -44,6 +44,12 @@ window.APP.jobData = {
     <a class="btn btn-primary" href="{{ url_for('download') }}?path={{ job.params.output }}">{{ icon('download') }} {{ t('job.view.download') }}</a>
   </div>
   {% endif %}
+  {% if job.status not in ('running','queued') %}
+  <form method="post" action="{{ url_for('job_delete', job_id=job.id) }}" class="mt"
+        onsubmit="return confirm('{{ t('job.view.delete_confirm') }}');">
+    <button type="submit" class="btn btn-ghost">{{ icon('x') }} {{ t('job.view.delete') }}</button>
+  </form>
+  {% endif %}
 </section>
 
 <section class="card">

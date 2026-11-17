@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, Sequence
 
 # Tags whose boundaries start a new block of prose.  A request is only ever
 # cut at one of these, so inline-tag fragment groups (`<p>he said <em>x</em>
@@ -170,6 +170,51 @@ class SegmentedHtml:
             else:
                 out.append(f"{seg.lead}{new_text.strip()}{seg.trail}")
         return "".join(out)
+
+    def region_between(
+        self, seg_ids: Sequence[int], translated: Mapping[int, str] | None = None
+    ) -> tuple[str, str]:
+        """Markup region covering *seg_ids*, before and after substitution.
+
+        The live monitor shows this instead of the JSON payload: the real
+        ``<span>``/``<p>`` markup a request touched, so a dropped tag is visible
+        as a structural diff rather than inferred from the segment text.
+        """
+        wanted = set(seg_ids)
+        by_id = {seg.id: seg for seg in self.segments}
+        values = translated or {}
+        before: list[str] = []
+        after: list[str] = []
+        capturing = False
+        markup_run: list[str] = []
+        for kind, value in self.pieces:
+            if kind != "seg":
+                if capturing:
+                    before.append(value)
+                    after.append(value)
+                else:
+                    markup_run.append(value)
+                continue
+            seg = by_id.get(int(value))
+            if seg is None:
+                continue
+            if seg.id in wanted:
+                if not capturing:
+                    prefix = "".join(markup_run)
+                    before.append(prefix)
+                    after.append(prefix)
+                    capturing = True
+                before.append(seg.text)
+                new_text = values.get(seg.id)
+                after.append(
+                    seg.text
+                    if new_text is None
+                    else f"{seg.lead}{new_text.strip()}{seg.trail}"
+                )
+            elif capturing:
+                break                            # first segment outside the group
+            markup_run = []
+        return "".join(before), "".join(after)
 
 
 def _tag_end(content: str, start: int) -> int:

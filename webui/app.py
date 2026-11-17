@@ -462,6 +462,18 @@ def job_resume(job_id):
     return redirect(url_for("job_view", job_id=job_id))
 
 
+@app.route("/jobs/<job_id>/delete", methods=["POST"])
+def job_delete(job_id):
+    """Forget a job: removes its record + log, never the translated book."""
+    job = registry.get(job_id)
+    if not job:
+        abort(404)
+    if job.status in ("running", "queued"):
+        return "Stop the job before deleting it", 409
+    registry.delete(job_id)
+    return redirect(url_for("index"))
+
+
 @app.route("/jobs/<job_id>/stream")
 def job_stream(job_id):
     job = registry.get(job_id)

@@ -101,19 +101,29 @@ _MARKER_SPECS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
 )
 
 
+def _ci(word: str) -> str:
+    """Case-insensitive but fixed-width (lookbehind-safe) copy of *word*."""
+    return r"(?i:%s)" % re.escape(word)
+
+
 def _build_calque_pattern() -> re.Pattern[str]:
-    """Compose the marker regex from ``_MARKER_SPECS`` (phân biệt hoa/thường)."""
+    """Compose the marker regex from ``_MARKER_SPECS``.
+
+    The marker syllable itself stays case-sensitive (so a name like "Liễu"
+    is not flagged mid-sentence), but the whitelist context words are not:
+    a compound at the start of a sentence is still legitimate ("Hèn chi lại
+    thế", "Ôn hòa"), and flagging it there would be a false positive.
+    """
     branches = []
     for marker, behind, ahead in _MARKER_SPECS:
-        branch = "".join(r"(?<!%s\s)" % re.escape(w) for w in behind)
+        branch = "".join(r"(?<!%s\s)" % _ci(w) for w in behind)
         branch += re.escape(marker)
         if ahead:
             branch += r"(?!\s+(?:%s))" % "|".join(
-                re.escape(w) for w in ahead
+                _ci(w) for w in ahead
             )
         branches.append(branch)
-    
-    # Bỏ re.IGNORECASE ở đây để regex chỉ bắt đúng định dạng chữ thường trong _MARKER_SPECS
+
     return re.compile(r"\b(?:%s)\b" % "|".join(branches))
 
 CALQUE_MARKER_RE = _build_calque_pattern()

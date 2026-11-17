@@ -843,6 +843,43 @@ class Translator:
         translated: dict[int, str] = {}
         translated_groups: list[str] = []
 
+        status_rank = {"ok": 0, "retry": 1, "failed": 2}
+        worst: dict[int, str] = {}
+
+        def publish(
+            index: int,
+            values: dict[int, str],
+            *,
+            status: str,
+            attempt: int | None = None,
+            error: str | None = None,
+        ) -> None:
+            """Expose what this request did to the live monitor.
+
+            The monitor diffs ``source`` against ``translated``, so it must see
+            the real markup (tags, koboSpan ids), not the JSON payload.  The
+            worst status seen for a request sticks (a retry stays visible even
+            once the group finishes cleanly).
+            """
+            if status_rank.get(status, 0) >= status_rank.get(worst.get(index, "ok"), 0):
+                worst[index] = status
+            source_html, translated_html = segmented.region_between(
+                list(values), values
+            )
+            self.stats["current_chunk"] = {
+                "chapter": chapter_number,
+                "index": index + 1,
+                "total": len(groups),
+                "source": source_html[:4000],
+                "translated": translated_html[:4000],
+                "api_ms": self.stats["api_time_last_ms"] or None,
+                "status": worst.get(index, status),
+                "attempt": attempt,
+                "error": error,
+            }
+            if progress_callback is not None:
+                progress_callback(index + 1, len(groups), chapter_number)
+
         for index, group in enumerate(groups):
             if should_stop and should_stop():
                 raise _TranslationStopped
@@ -876,6 +913,13 @@ class Translator:
                     chapter_file_name=chapter_file_name,
                     chapter_title=chapter_title,
                     should_stop=should_stop,
+                    publish=lambda values, status, attempt, error: publish(
+                        index,
+                        values,
+                        status=status,
+                        attempt=attempt,
+                        error=error,
+                    ),
                 )
                 self._translation_cache[cache_key] = json.dumps(
                     group_result, ensure_ascii=False
@@ -889,16 +933,12 @@ class Translator:
             self.stats["chunks_translated"] += 1
             self.stats["source_chars"] += sum(len(seg.core) for seg in group)
             self.stats["translated_chars"] += len(translated_groups[-1])
-            self.stats["current_chunk"] = {
-                "chapter": chapter_number,
-                "index": index + 1,
-                "total": len(groups),
-                "source": payloads[index][:4000],
-                "translated": translated_groups[-1][:4000],
-                "api_ms": self.stats["api_time_last_ms"] or None,
-            }
-            if progress_callback is not None:
-                progress_callback(index + 1, len(groups), chapter_number)
+            if cached is not None:
+                publish(
+                    index,
+                    {seg_id: translated[seg_id] for seg_id in sorted(group_result)},
+                    status="ok",
+                )
 
         self._log_chapter_calque_check(content, translated, chapter_number)
 
@@ -925,6 +965,8 @@ class Translator:
         chapter_title: str | None,
         should_stop: Callable[[], bool] | None,
         split_depth: int = 0,
+        publish: Callable[[dict[int, str], str, int | None, str | None], None]
+        | None = None,
     ) -> dict[int, str]:
         """Translate one request worth of segments, retrying only bad ids."""
         sources = {segment.id: segment for segment in group}
@@ -935,6 +977,7 @@ class Translator:
         calque_hits: list[str] = []
         reason = "map"
         map_failures = 0
+        handed_off = False
         attempt = 1
 
         while pending:
@@ -957,6 +1000,7 @@ class Translator:
                         seg_id,
                         attempts_by_id.get(seg_id),
                     )
+                    handed_off = True
                     results[seg_id] = self._translate_chunk(
                         sources[seg_id].core,
                         chapter_rules=chapter_rules,
@@ -1036,6 +1080,24 @@ class Translator:
             elif map_error is not None:
                 reason = "map"
 
+            if publish is not None:
+                reported = {
+                    seg_id: results.get(seg_id, "")
+                    for seg_id in sources
+                    if seg_id in results
+                }
+                if not reported:              # nothing usable: show the payload
+                    reported = {seg_id: sources[seg_id].core for seg_id in pending}
+                if map_error is not None or rejected:
+                    publish(
+                        reported,
+                        "retry",
+                        attempt,
+                        str(map_error) if map_error is not None else reason,
+                    )
+                else:
+                    publish(reported, "ok", attempt, None)
+
             if len(results) == before:
                 # Nothing landed: either the ids are unrecoverable or the model
                 # cannot produce this much JSON.  Halve the request (smaller
@@ -1069,6 +1131,7 @@ class Translator:
                                 chapter_title=chapter_title,
                                 should_stop=should_stop,
                                 split_depth=split_depth + 1,
+                                publish=publish,
                             )
                         )
                     pending = []
@@ -1082,6 +1145,13 @@ class Translator:
                 raise _TranslationStopped
             attempt += 1
 
+        if publish is not None and handed_off and results:
+            publish(
+                results,
+                "failed",
+                attempt,
+                "segment fell back to the chunk pipeline",
+            )
         return results
 
     def _request_segments(
