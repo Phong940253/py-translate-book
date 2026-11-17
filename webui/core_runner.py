@@ -76,12 +76,17 @@ class TtsPreRender:
     """
 
     def __init__(self, output_path: str, should_stop, log, voice=None,
-                 workers: int | None = None):
+                 workers: int | None = None, ch_from: int | None = None,
+                 ch_to: int | None = None):
         self.output_path = output_path
         self.should_stop = should_stop
         self.log = log
         self.voice = voice
         self.workers = int(workers or 0) or PRERENDER_WORKERS
+        # Allowed pre-cache window (job option). Empty bounds mean "the whole
+        # book", which is what follow mode always did.
+        self.ch_from = _as_chapter(ch_from)
+        self.ch_to = _as_chapter(ch_to)
         self.finished = threading.Event()
         self._thread = None
         self._job = None
@@ -153,14 +158,20 @@ class TtsPreRender:
             if doc is None:
                 self.log("TTS pre-render skipped: no translation output yet")
                 return
-            chapters = len(getattr(doc, "chapters", []) or [])
-            self.log(f"TTS pre-render: {self.workers} engines over "
-                     f"{chapters} chapters, following the translation")
+            total = len(getattr(doc, "chapters", []) or [])
+            ch_from = self.ch_from or 1
+            ch_to = min(self.ch_to or total, total)
+            if ch_to < ch_from:
+                self.log(f"TTS pre-render skipped: chapter range "
+                         f"{ch_from}-{ch_to} is empty ({total} chapters in the book)")
+                return
+            self.log(f"TTS pre-render: {self.workers} engines over chapters "
+                     f"{ch_from}-{ch_to} of {total}, following the translation")
             self._job = reader.ENGINE.start_cache(
                 doc,
                 voice=self.voice,
-                ch_from=1,
-                chapters=0,
+                ch_from=ch_from,
+                chapters=ch_to - ch_from + 1,
                 book=os.path.basename(self.output_path),
                 workers=self.workers,
                 follow=True,
@@ -228,6 +239,15 @@ class TtsPreRender:
                  + (f", skipped {skipped}" if skipped else ""))
 
 
+def _as_chapter(value) -> int | None:
+    """Chapter bound from a job parameter: blank, 0 or junk means "unset"."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 class _StopRequested(Exception):
     pass
 
@@ -274,6 +294,9 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
         config_path = params.pop("config_path", None)
         tts_disk_cache = bool(params.pop("tts_disk_cache", False))
         tts_voice = params.pop("tts_voice", None)
+        # Job options for the allowed pre-cache window (both optional).
+        precache_from = params.pop("tts_precache_from", None)
+        precache_to = params.pop("tts_precache_to", None)
         config = read_config(config_path) if config_path else {}
         if tts_disk_cache:
             # Started before the first chapter is translated: the pool waits
@@ -287,6 +310,8 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
                     should_stop,
                     lambda message: registry.append_log(job, message),
                     tts_voice,
+                    ch_from=precache_from,
+                    ch_to=precache_to,
                 )
                 prerender.start()
             except Exception as exc:  # noqa: BLE001

@@ -78,6 +78,16 @@ def _as_int(value, field: str):
         raise ValueError(f"{field} must be an integer") from None
 
 
+def _precache_range_error(params: dict) -> str | None:
+    """The pre-cache window is optional, but it must not be inverted."""
+    start = params.get("tts_precache_from")
+    end = params.get("tts_precache_to")
+    if start and end and int(end) < int(start):
+        return ("tts_precache_to must be greater than or equal to "
+                "tts_precache_from")
+    return None
+
+
 def _as_optional_positive_int(value):
     """Optional per-job cap (blank / 0 / bad -> None = use config default)."""
     if value in (None, ""):
@@ -292,10 +302,16 @@ def api_v2_job_create():
         "disable_resume": _as_bool(payload.get("disable_resume")),
         "tts_disk_cache": _as_bool(payload.get("tts_disk_cache")),
         "tts_voice": str(payload.get("tts_voice") or "").strip() or None,
+        # Allowed pre-cache window for the TTS pre-render that follows the job.
+        "tts_precache_from": _as_optional_positive_int(payload.get("tts_precache_from")),
+        "tts_precache_to": _as_optional_positive_int(payload.get("tts_precache_to")),
         "global_rules_path": str(payload.get("global_rules_path") or "").strip() or None,
         "segment_max_chars": _as_optional_positive_int(payload.get("segment_max_chars")),
         "segment_max_segments": _as_optional_positive_int(payload.get("segment_max_segments")),
     }
+    error = _precache_range_error(params)
+    if error:
+        return jsonify({"error": error}), 400
     job = registry.create(params)
     core_runner.start_job(registry, job)
     meta = _job_meta(job.id) or job.meta()
@@ -341,6 +357,7 @@ def api_v2_job_update(job_id: str):
         # Set when the job was created; without them a job that carries them
         # could never be saved (the editor sends the params it was given).
         "segment_max_chars", "segment_max_segments",
+        "tts_precache_from", "tts_precache_to",
     }
     unknown = sorted(set(payload) - allowed)
     if unknown:
@@ -361,8 +378,9 @@ def api_v2_job_update(job_id: str):
                 value = _as_int(value, key)
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
-        elif key in {"segment_max_chars", "segment_max_segments"}:
-            # Same coercion as job creation: blank / 0 / junk = config default.
+        elif key in {"segment_max_chars", "segment_max_segments",
+                     "tts_precache_from", "tts_precache_to"}:
+            # Same coercion as job creation: blank / 0 / junk = unset.
             value = _as_optional_positive_int(value)
         elif key in {
             "openai_batch", "reset_checkpoint", "disable_resume", "tts_disk_cache",
@@ -378,6 +396,9 @@ def api_v2_job_update(job_id: str):
 
     if not params.get("input"):
         return jsonify({"error": "input is required"}), 400
+    error = _precache_range_error(params)
+    if error:
+        return jsonify({"error": error}), 400
     if not params.get("output"):
         return jsonify({"error": "output is required"}), 400
     job.params = params

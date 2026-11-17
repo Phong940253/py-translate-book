@@ -24,6 +24,21 @@ test("a job's segment caps never reach PATCH", () => {
   assert.equal(payload.segment_max_chars, undefined);
 });
 
+test("the pre-cache window is part of an edit", () => {
+  const payload = pickEditableParams({
+    tts_disk_cache: true,
+    tts_voice: "Ngọc Huyền",
+    tts_precache_from: 263,
+    tts_precache_to: 280,
+  });
+  assert.deepEqual(payload, {
+    tts_disk_cache: true,
+    tts_voice: "Ngọc Huyền",
+    tts_precache_from: 263,
+    tts_precache_to: 280,
+  });
+});
+
 test("every key the server accepts survives the filter", () => {
   for (const key of EDITABLE_KEYS) {
     assert.deepEqual(pickEditableParams({ [key]: "x" }), { [key]: "x" }, key);

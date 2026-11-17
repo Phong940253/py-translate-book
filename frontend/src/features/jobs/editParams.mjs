@@ -20,6 +20,8 @@ export const EDITABLE_KEYS = [
   "disable_resume",
   "tts_disk_cache",
   "tts_voice",
+  "tts_precache_from",
+  "tts_precache_to",
   "global_rules_path",
   "config_path",
 ];

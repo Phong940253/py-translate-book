@@ -22,6 +22,8 @@ type FormState = {
   disableResume: boolean;
   ttsDiskCache: boolean;
   ttsVoice: string;
+  precacheFrom: string;
+  precacheTo: string;
 };
 
 const initialForm: FormState = {
@@ -41,6 +43,8 @@ const initialForm: FormState = {
   disableResume: false,
   ttsDiskCache: false,
   ttsVoice: "",
+  precacheFrom: "",
+  precacheTo: "",
 };
 
 const LAST_FORM_KEY = "v2.newJob.lastForm";
@@ -173,6 +177,8 @@ export function NewJobPage() {
       disable_resume: form.disableResume,
       tts_disk_cache: form.ttsDiskCache,
       tts_voice: form.ttsVoice || null,
+      tts_precache_from: form.precacheFrom ? Number(form.precacheFrom) : null,
+      tts_precache_to: form.precacheTo ? Number(form.precacheTo) : null,
       segment_max_chars: form.segmentChars ? Number(form.segmentChars) : null,
     });
   };
@@ -353,6 +359,42 @@ export function NewJobPage() {
             </label>
           ))}
         </div>
+
+        {form.ttsDiskCache ? (
+          <div className="grid gap-5 rounded-xl border border-line bg-surface-2/60 p-4 sm:grid-cols-2">
+            <Field
+              label="Pre-cache từ chương"
+              hint="Để trống = từ chương 1."
+            >
+              <input
+                className="input"
+                type="number"
+                min={1}
+                inputMode="numeric"
+                placeholder="1"
+                value={form.precacheFrom}
+                onChange={(event) => update("precacheFrom", event.target.value)}
+              />
+            </Field>
+            <Field
+              label="Pre-cache đến chương"
+              hint="Để trống = đến hết sách."
+            >
+              <input
+                className="input"
+                type="number"
+                min={1}
+                inputMode="numeric"
+                placeholder="hết sách"
+                value={form.precacheTo}
+                onChange={(event) => update("precacheTo", event.target.value)}
+              />
+            </Field>
+            <p className="text-xs text-faint sm:col-span-2">
+              Chỉ các chương trong khoảng này được pre-render audio khi job dịch xong chương đó.
+            </p>
+          </div>
+        ) : null}
 
         {mutation.isError ? (
           <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">

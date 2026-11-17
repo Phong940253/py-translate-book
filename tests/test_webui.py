@@ -3314,6 +3314,49 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertEqual(body["job"]["params"]["description"], "resume later")
         self.assertTrue(body["job"]["params"]["tts_disk_cache"])
 
+    def test_a_job_carries_its_pre_cache_window(self):
+        """New/edit job input: the chapters the TTS pre-render may cache."""
+        with mock.patch("webui.core_runner.start_job"):
+            r = self.client.post("/api/v2/jobs", json={
+                "engine": "openai",
+                "input": self.src,
+                "output": self.out,
+                "tts_disk_cache": True,
+                "tts_precache_from": "5",
+                "tts_precache_to": 9,
+            })
+        self.assertEqual(r.status_code, 201, r.get_data(as_text=True))
+        job_id = r.get_json()["job"]["id"]
+        params = r.get_json()["job"]["params"]
+        self.assertEqual(params["tts_precache_from"], 5)
+        self.assertEqual(params["tts_precache_to"], 9)
+
+        job = self.registry.get(job_id)
+        job.status = "stopped"
+        self.registry.save(job)
+
+        # The editor can move the window, and blanks mean "the whole book".
+        r = self.client.patch(f"/api/v2/jobs/{job_id}",
+                              json={"tts_precache_from": 7, "tts_precache_to": ""})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        params = r.get_json()["job"]["params"]
+        self.assertEqual(params["tts_precache_from"], 7)
+        self.assertIsNone(params["tts_precache_to"])
+
+        # An inverted window is refused instead of rendered as nothing.
+        r = self.client.patch(f"/api/v2/jobs/{job_id}",
+                              json={"tts_precache_from": 9, "tts_precache_to": 3})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("tts_precache_to", r.get_json()["error"])
+
+        with mock.patch("webui.core_runner.start_job"):
+            r = self.client.post("/api/v2/jobs", json={
+                "engine": "openai", "input": self.src, "output": self.out,
+                "tts_precache_from": 4, "tts_precache_to": 2,
+            })
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("tts_precache_to", r.get_json()["error"])
+
     def test_a_job_created_with_segment_caps_can_be_edited(self):
         """Saving an edit used to fail with "unsupported job properties:
         segment_max_chars, segment_max_segments" — the caps are set when the

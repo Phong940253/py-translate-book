@@ -232,6 +232,9 @@ export type JobParams = {
   disable_resume?: boolean;
   tts_disk_cache?: boolean;
   tts_voice?: string | null;
+  // Allowed pre-cache window (chapter numbers); blank = the whole book.
+  tts_precache_from?: number | null;
+  tts_precache_to?: number | null;
   global_rules_path?: string | null;
   segment_max_chars?: number | null;
   segment_max_segments?: number | null;

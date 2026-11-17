@@ -454,6 +454,8 @@ export function JobPage() {
               ["to_chapter", "Chương kết thúc"],
               ["segment_max_chars", "Tối đa ký tự mỗi request"],
               ["segment_max_segments", "Tối đa segment mỗi request"],
+              ["tts_precache_from", "Pre-cache TTS từ chương"],
+              ["tts_precache_to", "Pre-cache TTS đến chương"],
             ] as const).map(([key, label]) => (
               <label key={key} className="space-y-1">
                 <span className="label">{label}</span>
@@ -461,6 +463,7 @@ export function JobPage() {
                   className="input"
                   type={
                     key.includes("chapter") || key.startsWith("segment_max")
+                      || key.startsWith("tts_precache")
                       ? "number"
                       : "text"
                   }
@@ -469,6 +472,7 @@ export function JobPage() {
                     ...prev,
                     [key]:
                       key.includes("chapter") || key.startsWith("segment_max")
+                        || key.startsWith("tts_precache")
                         ? (event.target.value ? Number(event.target.value) : null)
                         : event.target.value,
                   }))}
@@ -483,7 +487,7 @@ export function JobPage() {
               checked={Boolean(editParams.tts_disk_cache)}
               onChange={(event) => setEditParams((prev) => ({ ...prev, tts_disk_cache: event.target.checked }))}
             />
-            <span><span className="font-medium text-ink">Tạo disk cache TTS theo từng chapter</span><span className="mt-0.5 block text-xs text-faint">Chapter nào dịch xong sẽ cache chapter đó.</span></span>
+            <span><span className="font-medium text-ink">Tạo disk cache TTS theo từng chapter</span><span className="mt-0.5 block text-xs text-faint">Chapter nào dịch xong sẽ cache chapter đó, trong khoảng pre-cache ở trên (trống = cả sách).</span></span>
           </label>
           <label className="space-y-1">
             <span className="label">Giọng TTS</span>

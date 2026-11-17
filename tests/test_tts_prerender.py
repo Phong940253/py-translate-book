@@ -140,6 +140,28 @@ class TestFollowPreRender(_FollowCase):
             inv = eng.inspect_cache(doc, n, "v1")
             self.assertEqual(inv["cached"], inv["pieces"], f"chapter {n} incomplete")
 
+    def test_the_pre_cache_window_is_respected(self):
+        """Job option: only chapters 2-3 may be pre-cached, even though the
+        translator finished chapters 1-4."""
+        eng, _stub, _tmp = self._engine()
+        doc = self._doc({n: [TEXT % n] for n in (1, 2, 3, 4)}, ready={1, 2, 3, 4})
+        eng.start_cache(doc, "v1", 2, 2, book="book.epub", workers=1,
+                        follow=True, is_finished=lambda: True)
+        job = eng._job
+        job.poll_interval = 0.02
+        job.wait_timeout = 30
+        st = self._wait(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(st["ch_from"], 2)
+        self.assertEqual(st["ch_done"], 2)
+        self.assertEqual(eng.inspect_cache(doc, 1, "v1")["cached"], 0,
+                         "chapter before the window was rendered")
+        self.assertEqual(eng.inspect_cache(doc, 4, "v1")["cached"], 0,
+                         "chapter after the window was rendered")
+        for n in (2, 3):
+            inv = eng.inspect_cache(doc, n, "v1")
+            self.assertEqual(inv["cached"], inv["pieces"], f"chapter {n} incomplete")
+
     def test_two_finished_chapters_share_one_queue(self):
         """Both chapters are handed to the engines at once, so no engine sits
         idle on its own chapter while the other chapter waits."""
@@ -380,3 +402,57 @@ class TestPreRenderEngineLog(unittest.TestCase):
                                         "active": [{"slot": 1, "ch": 266}]}),
             "TTS pre-render engines: 1) ch 266",
         )
+
+class TestPreRenderWindow(unittest.TestCase):
+    """Job options `tts_precache_from` / `tts_precache_to` bound the pool."""
+
+    def _run_prerender(self, ch_from=None, ch_to=None, chapters=10):
+        from webui import reader
+
+        doc = mock.Mock()
+        doc.chapters = [{"title": f"Chương {n}"} for n in range(1, chapters + 1)]
+        engine = mock.Mock()
+        engine.state = "ready"
+        engine.error = None
+        engine.cache_status.return_value = {"job": {"state": "done"}}
+        engine.start_cache.return_value = mock.Mock()
+        lines = []
+        prerender = TtsPreRender("out.epub", lambda: False, lines.append,
+                                 workers=3, ch_from=ch_from, ch_to=ch_to)
+        with mock.patch.object(reader, "ENGINE", engine),                      mock.patch.object(reader, "load_book", return_value=doc):
+            prerender._run()
+        return engine, lines
+
+    def test_the_window_is_handed_to_the_cache_job(self):
+        engine, lines = self._run_prerender(5, 7)
+        kwargs = engine.start_cache.call_args.kwargs
+        self.assertEqual(kwargs["ch_from"], 5)
+        self.assertEqual(kwargs["chapters"], 3)
+        self.assertTrue(kwargs["follow"])
+        self.assertIn("chapters 5-7 of 10", lines[0])
+
+    def test_no_window_means_the_whole_book(self):
+        engine, lines = self._run_prerender()
+        kwargs = engine.start_cache.call_args.kwargs
+        self.assertEqual(kwargs["ch_from"], 1)
+        self.assertEqual(kwargs["chapters"], 10)
+        self.assertIn("chapters 1-10 of 10", lines[0])
+
+    def test_the_end_is_clamped_to_the_book(self):
+        engine, _lines = self._run_prerender(8, 99)
+        kwargs = engine.start_cache.call_args.kwargs
+        self.assertEqual(kwargs["ch_from"], 8)
+        self.assertEqual(kwargs["chapters"], 3)
+
+    def test_an_inverted_window_renders_nothing(self):
+        engine, lines = self._run_prerender(8, 3)
+        engine.start_cache.assert_not_called()
+        self.assertIn("range 8-3 is empty", lines[0])
+
+    def test_blank_bounds_mean_unset(self):
+        self.assertIsNone(core_runner._as_chapter(None))
+        self.assertIsNone(core_runner._as_chapter(""))
+        self.assertIsNone(core_runner._as_chapter(0))
+        self.assertIsNone(core_runner._as_chapter("abc"))
+        self.assertEqual(core_runner._as_chapter("12"), 12)
+        self.assertEqual(core_runner._as_chapter(4.9), 4)
