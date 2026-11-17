@@ -229,8 +229,13 @@ html[data-theme="deep-yellow"] {
 }
 
 @keyframes scale-in {
-  from { opacity: 0; transform: translate(-50%, -48%) scale(0.96); }
-  to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  /* Animate the `opacity` and `scale` properties only.  The `transform`
+     shorthand here would add to Tailwind's `-translate-x-1/2` utility (which
+     compiles to the separate `translate` property in v4), shifting the dialog
+     by its full width and half its height — that is what put the reader's
+     search panel at x=-32, y=-73 on a 1280x800 window, off the screen. */
+  from { opacity: 0; scale: 0.96; }
+  to   { opacity: 1; scale: 1; }
 }
 
 .animate-fade-in {
