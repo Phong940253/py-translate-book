@@ -340,11 +340,6 @@ def run_translation(
         if isinstance(config, dict)
         else 3500
     )
-    html_structure_similarity_threshold = (
-        config.get("translation", {}).get("html_structure_similarity_threshold", 0.99)
-        if isinstance(config, dict)
-        else 0.99
-    )
     paragraph_completeness_ratio = (
         config.get("translation", {}).get("paragraph_completeness_ratio", 0.90)
         if isinstance(config, dict)
@@ -509,7 +504,6 @@ def run_translation(
         consistency_config=consistency_config,
         fallback_max_chunk_size=fallback_max_chunk_size,
         max_tries=max_tries,
-        html_structure_min_similarity=html_structure_similarity_threshold,
         paragraph_completeness_ratio=paragraph_completeness_ratio,
         global_rules_path=global_rules_path,
         segment_mode=segment_enabled,

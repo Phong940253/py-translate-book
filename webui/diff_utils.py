@@ -163,8 +163,8 @@ def chunk_structure(source, translated):
     ``tag_diff`` lists only structural divergences (``del`` = tag only in source,
     ``ins`` = tag only in translated); equal tags are omitted to reduce noise.
     ``coverage.missing`` are koboSpan ids present in source but dropped in the
-    translation -- exactly the kind of drift that makes a chunk fail the
-    "HTML structure changed" guard.
+    translation -- the drift the removed tag-equality guard used to reject.
+    The monitor still reports it so a bad chapter stays visible.
     """
     sig_s = structure_signature(source)
     sig_t = structure_signature(translated)

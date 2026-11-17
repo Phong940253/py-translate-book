@@ -106,7 +106,6 @@ ollama:
 # --- Translation behavior ---
 translation:
   fallback_max_chunk_size: 6000 # split oversized chunks to fit the model
-  html_structure_similarity_threshold: 0.7 # tolerate minor HTML drift after translate
   paragraph_completeness_ratio: 0.9 # reject responses missing more than 10% of source paragraphs
   max_tries: 1000 # 0 = use engine default cap (30 retries)
   custom_prompt: "" # optional global prompt override

@@ -38,14 +38,13 @@ REQUEST_TIMEOUT = 2
 BACKOFF_MULTIPLIER = 1.5
 MAX_BACKOFF_SECONDS = 60
 FALLBACK_MAX_CHUNK_SIZE = 3500
-DEFAULT_HTML_STRUCTURE_MIN_SIMILARITY = 0.90
 DEFAULT_PARAGRAPH_COMPLETENESS_RATIO = 0.90
 HTML_TAG_PATTERN = re.compile(r"</?[A-Za-z][^>]*>|<![^>]*>|<\?[^>]*\?>")
 DEFAULT_MANUAL_REVIEW_FILE = "manual_translation_queue.jsonl"
 
 # Guard against model outputs that echo the source instead of translating.
-# A verbatim (or near-verbatim) echo keeps every HTML tag intact, so the
-# structural guards above accept it -- these thresholds catch it instead.
+# A verbatim (or near-verbatim) echo keeps every HTML tag intact, so neither
+# the tag nor the paragraph guard sees it -- these thresholds catch it.
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 # Only chunks with substantial source CJK are subject to the residue check...
@@ -173,14 +172,6 @@ class _CalqueOutput(_UntranslatedOutput):
         super().__init__(message)
         self.hits = list(hits or [])
 
-# Tags whose boundaries are allowed to change between source and translated
-# output (paragraphs and page-anchor markers). Their presence/count is not
-# treated as a structural break.
-_IGNORABLE_STRUCTURE_TAGS = {
-    "<p>", "</p>", "<br>", "<br/>", "<br />", "<a>", "</a>",
-}
-
-
 class _TranslationStopped(Exception):
     """Raised inside the translation loop when a stop was requested.
 
@@ -188,15 +179,6 @@ class _TranslationStopped(Exception):
     job promptly, without waiting for the current chapter/retry to finish.
     """
 _TAG_NAME_RE = re.compile(r"^<(/?)([A-Za-z][A-Za-z0-9]*)")
-
-# Decisive attributes for EPUB structure. A change in any of these means the
-# translated chunk is NOT structurally equivalent (e.g. a koboSpan id keeps the
-# <span> name but its id anchors the Kobo reading CSS/JS -- dropping/renaming it
-# silently corrupts the kepub).
-_ID_RE = re.compile(r'\bid="([^"]*)"', re.IGNORECASE)
-_HREF_RE = re.compile(r'\bhref="([^"]*)"', re.IGNORECASE)
-_SRC_RE = re.compile(r'\bsrc="([^"]*)"', re.IGNORECASE)
-_CLASS_RE = re.compile(r'\bclass="([^"]*)"', re.IGNORECASE)
 
 
 def _normalize_tag_name(tag: str) -> str:
@@ -208,50 +190,6 @@ def _normalize_tag_name(tag: str) -> str:
     return f"<{slash}{name}>"
 
 
-def _tag_signature(tag: str) -> str:
-    """Attribute-aware structure token used by the mismatch guard.
-
-    Decisive attributes are folded into the token so a rewrite that keeps the
-    tag *name* but changes an anchor is still caught:
-
-      ``<span class="koboSpan" id="k1">`` -> ``<span#k1.koboSpan>``
-      ``<a href="u">``                    -> ``<a@u>``
-      ``<img src="x.png">``               -> ``<img@x.png>``
-      ``<span class="koboSpan">``         -> ``<span.koboSpan>``
-      ``<div>``                           -> ``<div>``
-
-    Only the ``koboSpan`` class is decisive (generic span classes are ignored to
-    avoid false positives); ``id`` is decisive for every tag, ``href``/``src``
-    only for their respective elements.
-    """
-    m = _TAG_NAME_RE.match(tag or "")
-    if not m:
-        return tag
-    slash, name = m.group(1), m.group(2).lower()
-    if slash:  # closing tags carry no attributes
-        return f"</{name}>"
-    cls = _CLASS_RE.search(tag)
-    kobo = bool(cls and "koboSpan" in cls.group(1))
-    id_m = _ID_RE.search(tag)
-    if id_m:
-        # id is decisive for every tag; keep the koboSpan marker so a class
-        # rewrite (koboSpan -> plain) with the id preserved is still caught.
-        return f"<{name}#{id_m.group(1)}" + (".koboSpan" if kobo else "") + ">"
-    if name == "a":
-        href = _HREF_RE.search(tag)
-        if href:
-            return f"<{name}@{href.group(1)}>"
-    if name == "img":
-        src = _SRC_RE.search(tag)
-        if src:
-            return f"<{name}@{src.group(1)}>"
-    if kobo:
-        return f"<{name}.koboSpan>"
-    return f"<{name}>"
-
-
-def _structural_tags(tags) -> list:
-    return [t for t in tags if t not in _IGNORABLE_STRUCTURE_TAGS]
 
 
 # Wrapper tags a model may "complete" by adding extra open/close pairs at the
@@ -279,12 +217,11 @@ def _repair_wrapper_balance(source: str, out: str) -> str:
     """Strip wrapper tags (div/section/body, h1-h6) the model added beyond the
     source chunk's own open/close balance, so chunks reassemble into valid
     HTML.  The heading case: the model re-wraps the kept 第N章 title in its own
-    <h2> pair (or just re-opens it), which — with retries unlimited — spun the
-    structural guard on chapter 146 forever.
+    <h2> pair (or just re-opens it), which with retries unlimited used to spin
+    a now-removed structure guard on chapter 146 forever.
 
-    Only *surplus* wrapper tags are removed. Tags the model genuinely dropped are
-    intentionally left in place so ``_has_html_structure_mismatch`` still rejects
-    the chunk (and the caller retries).
+    Only *surplus* wrapper tags are removed; a tag the model genuinely dropped
+    stays dropped (there is no structural-equality guard any more).
     """
     if not out:
         return out
@@ -386,9 +323,9 @@ def _repair_surplus_closes(source: str, out: str) -> str:
 # appends a matching run of stray "</p>" just before </body>, so one dropped
 # "</" turns into visible junk in the rendered book.
 #
-# Paragraph tags are exempt from the structural guard (models may legitimately
-# merge or split paragraphs), so a mangled closer passes every check unless it
-# is repaired here.  The lookbehind skips real tags (</p>, <p>) and entity
+# Paragraph tags are exempt from the tag guard (models may legitimately merge
+# or split paragraphs), so a mangled closer passes every check unless it is
+# repaired here.  The lookbehind skips real tags (</p>, <p>) and entity
 # text (&lt;p&gt;).
 _BARE_P_CLOSE_RE = re.compile(r"(?<![</;])p(?:>|&gt;)", re.IGNORECASE)
 
@@ -408,11 +345,6 @@ def _repair_bare_p_close(source: str, out: str) -> str:
     return repaired
 
 
-def _similarity_tags(tags) -> list:
-    # Keep everything except paragraph AND line-break boundaries for sequence
-    # similarity (models legitimately merge/split paragraphs and move <br>).
-    return [t for t in tags if t not in ("<p>", "</p>", "<br>")]
-
 
 class Translator:
     def __init__(
@@ -423,7 +355,6 @@ class Translator:
         consistency_config: dict | None = None,
         fallback_max_chunk_size: int = FALLBACK_MAX_CHUNK_SIZE,
         max_tries: int | None = DEFAULT_MAX_TRIES,
-        html_structure_min_similarity: float = DEFAULT_HTML_STRUCTURE_MIN_SIMILARITY,
         paragraph_completeness_ratio: float = DEFAULT_PARAGRAPH_COMPLETENESS_RATIO,
         global_rules_path: str | None = None,
         segment_mode: bool = True,
@@ -451,10 +382,6 @@ class Translator:
         else:
             parsed_max_tries = int(max_tries)
             self.max_tries = parsed_max_tries if parsed_max_tries > 0 else DEFAULT_MAX_TRIES
-        self.html_structure_min_similarity = min(
-            1.0,
-            max(0.0, float(html_structure_min_similarity)),
-        )
         self.paragraph_completeness_ratio = min(
             1.0,
             max(0.0, float(paragraph_completeness_ratio)),
@@ -1471,7 +1398,7 @@ class Translator:
                 result = _repair_wrapper_balance(text, result)
 
                 if not (result or "").strip():
-                    # An empty answer passes every structural guard when the
+                    # An empty answer passes every tag guard when the
                     # source carries no tag (a single text segment), so it must
                     # be rejected explicitly or it would blank the chapter.
                     raise ValueError("Model output is empty")
@@ -1479,8 +1406,6 @@ class Translator:
                     raise ValueError("Model output lost HTML tags")
                 if self._has_paragraph_completeness_mismatch(text, result):
                     raise ValueError("Model output lost too many paragraphs")
-                if self._has_html_structure_mismatch(text, result):
-                    raise ValueError("Model output changed HTML structure")
                 if self._has_untranslated_content(text, result):
                     raise _UntranslatedOutput(
                         "Model output left source text untranslated"
@@ -2261,9 +2186,8 @@ class Translator:
     ) -> bool:
         """Reject truncated output while allowing a small amount of paragraph merging.
 
-        Paragraph boundaries are not part of the generic HTML structure guard,
-        but a response that ends halfway through a chunk commonly loses many
-        of them.  Require the translated response to retain at least the
+        Paragraph boundaries are not checked by the tag guard, but a response
+        that ends halfway through a chunk commonly loses many of them.  Require the translated response to retain at least the
         configured fraction of source paragraphs.
         """
         source_count = len(re.findall(r"<p\b", source_text or "", re.IGNORECASE))
@@ -2285,69 +2209,6 @@ class Translator:
         logging.warning("Output text with tags:\n%.500s...", output_text)
         return True
 
-    def _has_html_structure_mismatch(self, source_text: str, output_text: str) -> bool:
-        if not source_text or not output_text:
-            return False
-
-        source_raw = HTML_TAG_PATTERN.findall(source_text or "")
-        output_raw = HTML_TAG_PATTERN.findall(output_text or "")
-        if not source_raw:
-            return False
-        if not output_raw:
-            return True
-
-        source_tags = [_tag_signature(t) for t in source_raw]
-        output_tags = [_tag_signature(t) for t in output_raw]
-
-        # 1) Structural-tag integrity: div/section/span/strong/em/img must be
-        #    preserved. Paragraph/line-break boundaries are allowed to change
-        #    (models legitimately merge or split paragraphs).
-        if sorted(_structural_tags(source_tags)) != sorted(_structural_tags(output_tags)):
-            logging.warning(
-                "HTML structural tags changed | source=%s | output=%s",
-                sorted(_structural_tags(source_tags)),
-                sorted(_structural_tags(output_tags)),
-            )
-            logging.warning("Source text with tags:\n%.500s...", source_text)
-            logging.warning("Output text with tags:\n%.500s...", output_text)
-            return True
-
-        # 2) Gross content loss: model returned almost nothing.
-        source_text_len = len(HTML_TAG_PATTERN.sub("", source_text).strip())
-        output_text_len = len(HTML_TAG_PATTERN.sub("", output_text).strip())
-        if source_text_len > 0 and output_text_len < 0.3 * source_text_len:
-            logging.warning(
-                "HTML output lost too much text | source_chars=%s | output_chars=%s",
-                source_text_len,
-                output_text_len,
-            )
-            logging.warning("Source text with tags:\n%.500s...", source_text)
-            logging.warning("Output text with tags:\n%.500s...", output_text)
-            return True
-
-        # 3) Tag-sequence similarity ignoring paragraph boundaries.
-        similarity_src = _similarity_tags(source_tags)
-        similarity_out = _similarity_tags(output_tags)
-        if not similarity_src:
-            return False
-
-        similarity = SequenceMatcher(None, similarity_src, similarity_out).ratio()
-        mismatch = similarity < self.html_structure_min_similarity
-        if mismatch:
-            logging.warning(
-                "HTML tag similarity too low | similarity=%.4f | threshold=%.4f",
-                similarity,
-                self.html_structure_min_similarity,
-            )
-            logging.warning("Source text with tags:\n%.500s...", source_text)
-            logging.warning("Output text with tags:\n%.500s...", output_text)
-        else:
-            logging.debug(
-                "HTML tag similarity accepted | similarity=%.4f | threshold=%.4f",
-                similarity,
-                self.html_structure_min_similarity,
-            )
-        return mismatch
 
     def _detect_pinyin_names(self, source_text: str, output_text: str) -> list[str]:
         """Person names written as pinyin in a translated chunk.
@@ -2458,9 +2319,10 @@ class Translator:
         # are considered when one exists: the old code also accepted the ">" of
         # an *opening* tag and, because it kept the right-most match, it routinely
         # cut right after "<p>". The next part then began with naked paragraph
-        # text and no opener; models drop such leading fragments, and since <p>
-        # boundaries are not structural guards the loss passed validation
-        # (chapter 315 lost a spoken line this way after an echo split).
+        # text and no opener; models drop such leading fragments, and since a
+        # dangling <p> is not counted by the tag guard the loss passed
+        # validation (chapter 315 lost a spoken line this way after an echo
+        # split).
         semantic_tokens = ("</li>", "</p>", "<br>", "<br/>", "<br />")
 
         chunks: list[str] = []

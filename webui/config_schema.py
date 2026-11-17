@@ -15,7 +15,6 @@ import copy
 FIELDS: list[tuple[str, str, object, dict]] = [
     # --- translation ---
     ("translation.fallback_max_chunk_size", "int", 6000, {"min": 500, "max": 100000}),
-    ("translation.html_structure_similarity_threshold", "float", 0.7, {"min": 0.0, "max": 1.0, "step": 0.05}),
     ("translation.max_tries", "int", 0, {"min": 0}),
     ("translation.custom_prompt", "text", "", {}),
     # --- segment mode (translate text, not HTML) ---
@@ -57,7 +56,6 @@ FIELDS: list[tuple[str, str, object, dict]] = [
 
 FIELD_LABELS: dict[str, str] = {
     "translation.fallback_max_chunk_size": "settings.fallback_max_chunk_size",
-    "translation.html_structure_similarity_threshold": "settings.html_similarity",
     "translation.max_tries": "settings.max_tries",
     "translation.custom_prompt": "settings.custom_prompt",
     "translation.segment_translation.enabled": "settings.segment_enabled",
@@ -93,7 +91,6 @@ GROUPS: list[tuple[str, list[str]]] = [
         "settings.group.translation",
         [
             "translation.fallback_max_chunk_size",
-            "translation.html_structure_similarity_threshold",
             "translation.max_tries",
             "translation.custom_prompt",
         ],

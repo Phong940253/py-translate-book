@@ -3650,7 +3650,6 @@ writeWav(path.join(out, 'in.wav'), x);
             "/config/settings",
             data={
                 "translation.fallback_max_chunk_size": "8000",
-                "translation.html_structure_similarity_threshold": "0.8",
                 "translation.custom_prompt": "Dịch chuẩn",
                 "translation.illustration.enabled": "1",
                 "translation.illustration.width": "1024",
@@ -3663,7 +3662,6 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertEqual(rv.status_code, 302)
         cfg = cs.load_config(tmp_cfg)
         self.assertEqual(cfg["translation"]["fallback_max_chunk_size"], 8000)
-        self.assertAlmostEqual(cfg["translation"]["html_structure_similarity_threshold"], 0.8)
         self.assertEqual(cfg["translation"]["custom_prompt"], "Dịch chuẩn")
         self.assertIs(cfg["translation"]["illustration"]["enabled"], True)
         self.assertEqual(cfg["translation"]["illustration"]["width"], 1024)

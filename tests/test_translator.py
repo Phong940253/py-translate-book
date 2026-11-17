@@ -3,8 +3,8 @@
 Covers:
   TC-1   : retries are unlimited by default (max_tries=0 → never give up);
            an explicit positive max_tries still bounds structural failures.
-  TC-2..5: _has_html_structure_mismatch tolerates paragraph merges but still
-           rejects dropped structural tags and gross content loss.
+  TC-2..5: wrapper/heading repairs keep the chunk's tag balance intact
+           (the tag-equality accept/reject guard was removed).
   TC-9   : _split_oversized_chunk never splits an HTML tag in half.
   TC-10..: _has_untranslated_content rejects model echoes (verbatim or with
            trivial edits) while tolerating proper-noun residue and
@@ -24,6 +24,7 @@ from translator.translator import (
     Translator,
     DEFAULT_MAX_TRIES,
     _repair_wrapper_balance,
+    _tag_balance,
     _TranslationStopped,
 )
 from translator.engines.base import TranslationEngine
@@ -69,7 +70,6 @@ class TestRetryCap(unittest.TestCase):
         t = Translator(
             FakeEngine("empty"),
             max_tries=3,
-            html_structure_min_similarity=0.7,
             consistency_config={},
             segment_mode=False,
         )
@@ -93,7 +93,6 @@ class TestRetryCap(unittest.TestCase):
         # explicit stop of the job.
         t = Translator(
             FakeEngine("empty"),
-            html_structure_min_similarity=0.7,
             consistency_config={},
         )
         with mock.patch("time.sleep"):
@@ -116,35 +115,6 @@ SRC = (
 )
 
 
-class TestStructureMismatch(unittest.TestCase):
-    def setUp(self):
-        self.t = Translator(FakeEngine(), html_structure_min_similarity=0.7,
-                            consistency_config={})
-
-    def test_paragraph_merge_accepted(self):
-        out = ('<div><span class="x">Xin chào thế giới đây là bài kiểm tra</span>'
-               '<span class="x">Đoạn thứ hai ở đây</span></div>')
-        self.assertFalse(self.t._has_html_structure_mismatch(SRC, out))
-
-    def test_dropped_div_rejected(self):
-        out = '<span class="x">Xin chào thế giới</span><span class="x">Đoạn hai</span>'
-        self.assertTrue(self.t._has_html_structure_mismatch(SRC, out))
-
-    def test_empty_output_rejected(self):
-        out = '<a id="page-195"></a>'
-        self.assertTrue(self.t._has_html_structure_mismatch(SRC, out))
-
-    def test_faithful_translation_accepted(self):
-        out = ('<div><p><span class="x">Xin chào thế giới đây là bài kiểm tra</span></p>'
-               '<p><span class="x">Đoạn thứ hai ở đây</span></p></div>')
-        self.assertFalse(self.t._has_html_structure_mismatch(SRC, out))
-
-    def test_p_merge_with_spans_accepted(self):
-        src = '<p><span class="C">A</span></p><p><span class="C">B</span></p><p><span class="C">C</span></p>'
-        out = '<span class="C">A</span><span class="C">B</span><span class="C">C</span>'
-        self.assertFalse(self.t._has_html_structure_mismatch(src, out))
-
-
 class TestWrapperRepair(unittest.TestCase):
     """Cach B: model may append/complete outer wrapper tags (</section></div>);
     these must be repaired (not treated as a structural break) so chunks
@@ -152,8 +122,7 @@ class TestWrapperRepair(unittest.TestCase):
     """
 
     def setUp(self):
-        self.t = Translator(FakeEngine(), html_structure_min_similarity=0.7,
-                            consistency_config={})
+        self.t = Translator(FakeEngine(), consistency_config={})
 
     def test_repair_strips_surplus_wrapper_closes(self):
         # Source chunk opens <div><section> but has NO closing wrapper inside it.
@@ -166,8 +135,8 @@ class TestWrapperRepair(unittest.TestCase):
         repaired = _repair_wrapper_balance(src, out)
         self.assertNotIn("</section>", repaired)
         self.assertNotIn("</div>", repaired)
-        # After repair the tag balance matches the source -> no mismatch.
-        self.assertFalse(self.t._has_html_structure_mismatch(src, repaired))
+        # After repair the tag balance matches the source again.
+        self.assertEqual(_tag_balance(src), _tag_balance(repaired))
 
     def test_repair_handles_uppercase_wrapper_close(self):
         src = '<div class="galley-rw"><section id="c5"><p><span>x</span></p>'
@@ -175,7 +144,7 @@ class TestWrapperRepair(unittest.TestCase):
                '</SECTION></div> ')
         repaired = _repair_wrapper_balance(src, out)
         self.assertNotIn("</section>", repaired.lower())
-        self.assertFalse(self.t._has_html_structure_mismatch(src, repaired))
+        self.assertEqual(_tag_balance(src), _tag_balance(repaired))
 
     def test_repair_strips_surplus_wrapper_opens(self):
         src = '<p><span>x</span></p>'
@@ -199,7 +168,7 @@ class TestWrapperRepair(unittest.TestCase):
             self.assertEqual(
                 repaired, '<h2>Chương 146 【Giang Biệt】</h2><p>Một.</p>'
             )
-            self.assertFalse(self.t._has_html_structure_mismatch(src, repaired))
+            self.assertEqual(_tag_balance(src), _tag_balance(repaired))
 
     # --- surplus closes on tags the structural guard ignores (chapter 5 case)
 
@@ -211,7 +180,7 @@ class TestWrapperRepair(unittest.TestCase):
         out = '<h2>Chương 5</h2><p>Một.</p><p>Hai.</p></p>'
         repaired = _repair_wrapper_balance(src, out)
         self.assertEqual(repaired, '<h2>Chương 5</h2><p>Một.</p><p>Hai.</p>')
-        self.assertFalse(self.t._has_html_structure_mismatch(src, repaired))
+        self.assertEqual(_tag_balance(src), _tag_balance(repaired))
 
     def test_repair_keeps_legitimate_extra_paragraph_pair(self):
         # Splitting one source paragraph into two changes the counts but stays
@@ -249,8 +218,7 @@ class TestWrapperRepair(unittest.TestCase):
                 return (text.replace("Hello world test chunk", "Xin chào thế giới")
                             .replace("Second paragraph", "Đoạn thứ hai") + "</p>")
 
-        t = Translator(SurplusPCloseEngine(), html_structure_min_similarity=0.7,
-                       consistency_config={})
+        t = Translator(SurplusPCloseEngine(), consistency_config={})
         out = t._translate_chunk(src, chapter_number=5)
         self.assertEqual(t.engine.calls, 1)  # no retry
         self.assertTrue(out.endswith("</p>"))
@@ -267,18 +235,12 @@ class TestWrapperRepair(unittest.TestCase):
                 return ('<h2><h2>Chương 146 【Giang Biệt】</h2></h2>'
                         '<p>Đoạn một văn bản.</p>')
 
-        t = Translator(ReWrapHeadingEngine(), html_structure_min_similarity=0.7,
-                       consistency_config={})
+        t = Translator(ReWrapHeadingEngine(), consistency_config={})
         out = t._translate_chunk(src, chapter_number=146)
         self.assertEqual(t.engine.calls, 1)  # no retry
         self.assertNotIn("<h2><h2>", out)
         self.assertIn("Chương 146 【Giang Biệt】</h2><p>Đoạn một văn bản.</p>", out)
 
-    def test_real_leaf_tag_drop_still_rejected(self):
-        # Dropping a real <em> (leaf structural tag) is genuine content loss.
-        src = '<p><span>a</span><em><span>b</span></em><span>c</span></p>'
-        out = '<p><span>x</span><span>y</span><span>z</span></p>'
-        self.assertTrue(self.t._has_html_structure_mismatch(src, out))
 
     def test_translate_chunk_accepts_surplus_wrapper_close(self):
         # End-to-end through _translate_chunk: a surplus wrapper close must NOT
@@ -292,8 +254,7 @@ class TestWrapperRepair(unittest.TestCase):
                 return (text.replace("Hello world test chunk", "Xin chào thế giới đoạn kiểm tra")
                             + "</section></div>")
 
-        t = Translator(SurplusCloseEngine(), html_structure_min_similarity=0.7,
-                       consistency_config={})
+        t = Translator(SurplusCloseEngine(), consistency_config={})
         out = t._translate_chunk(src, chapter_number=5)
         self.assertEqual(t.engine.calls, 1)  # no retry
         self.assertNotIn("</section>", out)
@@ -301,13 +262,13 @@ class TestWrapperRepair(unittest.TestCase):
         self.assertIn("Xin chào thế giới đoạn kiểm tra", out)
 
     def test_translate_chunk_stops_on_should_stop(self):
-        # A chunk that would retry (structure mismatch) must abort via
+        # A chunk that would retry (output echoes the source) must abort via
         # _TranslationStopped instead of looping, when should_stop fires.
         class BadEngine(FakeEngine):
             def translate(self, text):
                 self.calls += 1
-                # drop spans -> structure mismatch -> would otherwise retry
-                return text.replace('<span class="x">', '').replace('</span>', '')
+                # only the first paragraph -> completeness mismatch -> retry
+                return text.split("</p>")[0] + "</p>"
 
         state = {"n": 0}
 
@@ -315,8 +276,7 @@ class TestWrapperRepair(unittest.TestCase):
             state["n"] += 1
             return state["n"] >= 2  # allow first attempt, then stop
 
-        t = Translator(BadEngine(), html_structure_min_similarity=0.7,
-                       consistency_config={})
+        t = Translator(BadEngine(), consistency_config={})
         with self.assertRaises(_TranslationStopped):
             t._translate_chunk(SRC, should_stop=should_stop)
         # Only the first attempt ran: no backoff sleep, no second attempt.
@@ -431,7 +391,6 @@ class TestMonitoring(unittest.TestCase):
         t = Translator(
             eng,
             consistency_config={},
-            html_structure_min_similarity=0.7,
             segment_mode=False,
         )
         out = t.translate_html(soup, chapter_number=3)
