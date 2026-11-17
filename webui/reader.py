@@ -1265,6 +1265,13 @@ _PARALLEL_MIN_CHARS = 1200
 _CACHE_MAX_ENTRIES = 64
 _CACHE_MAX_BYTES = 64 * 1024 * 1024   # cap the synthesis LRU at 64 MB
 
+# One walk of the disk cache index costs ~3 s on an 18 GB store and holds the
+# lock the panel needs, so a miss refreshes the index rarely and the reader
+# listing is reused for a moment. A single process keeps its own index exact
+# through ``put_item``; this only catches writes from another server process.
+_INDEX_REFRESH_SECS = 20.0
+_LISTING_TTL = 30.0
+
 # Cut after every sentence end AND after every comma/semicolon — the split the
 # reader shipped with. c47d63c narrowed this to sentence-first (clauses only on
 # overflow), which measurably changed the delivery: on a fixed 4-sentence ch373
@@ -1463,6 +1470,8 @@ class TTSChapterCache:
         self._index = None
         self._lock = threading.Lock()
         self._last_refresh = 0.0
+        # (book, voice) -> (timestamp, chapters) for the panel listing
+        self._chapter_listing = {}
 
     def warm_index(self) -> None:
         """Build the disk index before the first playback request."""
@@ -1473,9 +1482,15 @@ class TTSChapterCache:
             self._last_refresh = 0.0
 
     def _refresh_after_miss_locked(self) -> None:
-        """Notice cache entries written by another server process."""
+        """Notice cache entries written by another server process.
+
+        One walk of the whole store costs ~3 s on a 18 GB cache and it holds
+        the lock the panel needs, so a miss must not trigger one every second:
+        a pre-render misses on every new paragraph and used to spend most of
+        its time re-scanning rather than synthesizing.
+        """
         now = time.monotonic()
-        if now - self._last_refresh < 1.0:
+        if now - self._last_refresh < _INDEX_REFRESH_SECS:
             return
         self._index = None
         self._ensure_index_locked()
@@ -1551,13 +1566,18 @@ class TTSChapterCache:
             pass
         self._index = index
 
-    def _entry(self, voice, text: str):
-        """``(base, entry, sample_rate)`` of a cached paragraph, or None."""
+    def _entry(self, voice, text: str, refresh: bool = True):
+        """``(base, entry, sample_rate)`` of a cached paragraph, or None.
+
+        ``refresh=False`` keeps a miss cheap: the pre-render knows the store
+        it wrote to, and a cache written by another process is irrelevant to
+        a range that has not been rendered yet.
+        """
         h = self._para_hash(text)
         with self._lock:
             self._ensure_index_locked()
             hit = self._index.get((voice, h))
-            if hit is None:
+            if hit is None and refresh:
                 self._refresh_after_miss_locked()
                 hit = self._index.get((voice, h))
             if hit is None:
@@ -1606,9 +1626,10 @@ class TTSChapterCache:
         return True
 
     # -- reads -------------------------------------------------------------
-    def has_item(self, voice, text: str, pieces: int) -> bool:
+    def has_item(self, voice, text: str, pieces: int,
+                 refresh: bool = True) -> bool:
         """True when the paragraph is bundled with exactly its pieces."""
-        hit = self._entry(voice, text)
+        hit = self._entry(voice, text, refresh=refresh)
         if hit is None:
             return False
         _base, entry, sr = hit
@@ -1750,6 +1771,7 @@ class TTSChapterCache:
             except (OSError, ValueError, TypeError):
                 return False
             self._index[(voice, h)] = (base, entry, sr)
+            self._chapter_listing.pop((book or "", voice or ""), None)
             if self._stats is not None:
                 self._stats["files"] += ((0 if existed_audio else 1)
                                          + (0 if index_before else 1))
@@ -1766,35 +1788,48 @@ class TTSChapterCache:
             return dict(self._stats)
 
     def cached_chapters(self, book: str, voice: str) -> list[dict]:
-        """List chapter bundles for one book and voice without opening the EPUB."""
-        found = []
+        """List chapter bundles for one book and voice without opening the EPUB.
+
+        The walk is ~3 s on a big store and the panel polls this, so the answer
+        is reused for a short while — a pre-render invalidates it on write.
+        """
+        key = (book or "", voice or "")
+        cached = self._chapter_listing.get(key)
+        if cached is not None and time.monotonic() - cached[0] < _LISTING_TTL:
+            return list(cached[1])
         with self._lock:
-            try:
-                for dirpath, _dirs, names in os.walk(self.root):
-                    for name in names:
-                        if not name.endswith(_INDEX_EXT):
+            chapters = self._cached_chapters_locked(book, voice)
+        self._chapter_listing[key] = (time.monotonic(), chapters)
+        return list(chapters)
+
+    def _cached_chapters_locked(self, book: str, voice: str) -> list[dict]:
+        found = []
+        try:
+            for dirpath, _dirs, names in os.walk(self.root):
+                for name in names:
+                    if not name.endswith(_INDEX_EXT):
+                        continue
+                    path = os.path.join(dirpath, name)
+                    try:
+                        with open(path, encoding="utf-8") as fh:
+                            doc = json.load(fh)
+                        if (
+                            doc.get("v") != _CACHE_VER
+                            or (doc.get("voice") or "") != (voice or "")
+                            or doc.get("book") != book
+                            or not os.path.isfile(path[:-len(_INDEX_EXT)] + _AUDIO_EXT)
+                        ):
                             continue
-                        path = os.path.join(dirpath, name)
-                        try:
-                            with open(path, encoding="utf-8") as fh:
-                                doc = json.load(fh)
-                            if (
-                                doc.get("v") != _CACHE_VER
-                                or (doc.get("voice") or "") != (voice or "")
-                                or doc.get("book") != book
-                                or not os.path.isfile(path[:-len(_INDEX_EXT)] + _AUDIO_EXT)
-                            ):
-                                continue
-                            items = doc.get("items") or {}
-                            found.append({
-                                "n": int(doc["ch"]),
-                                "cached": len(items),
-                                "bytes": os.path.getsize(path[:-len(_INDEX_EXT)] + _AUDIO_EXT),
-                            })
-                        except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                            continue
-            except OSError:
-                pass
+                        items = doc.get("items") or {}
+                        found.append({
+                            "n": int(doc["ch"]),
+                            "cached": len(items),
+                            "bytes": os.path.getsize(path[:-len(_INDEX_EXT)] + _AUDIO_EXT),
+                        })
+                    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                        continue
+        except OSError:
+            pass
         return sorted(found, key=lambda item: item["n"])
 
     def clear(self) -> dict:
@@ -2340,6 +2375,7 @@ class TTSCacheJob:
         self.finished = None
         self._plock = threading.Lock()    # progress fields, read by requests
         self.ch_now = ch_from             # chapter being rendered now
+        self._active = {}                 # slot number -> what it renders now
         self.ch_done = 0
         self.pieces_done = 0              # pieces completed in ch_now
         self.pieces_total = 0             # pieces of ch_now (exact once built)
@@ -2524,7 +2560,11 @@ class TTSCacheJob:
         voice = self.voice
         todo, pending_chars = [], 0
         for text, plan in items:
-            if eng.disk is not None and eng.disk.has_item(voice, text, len(plan)):
+            # refresh=False: a pre-render misses on every new paragraph, and
+            # re-scanning the whole 18 GB index for each one stalled the job
+            # for seconds per paragraph (the panel waited on the same lock).
+            if (eng.disk is not None
+                    and eng.disk.has_item(voice, text, len(plan), refresh=False)):
                 with self._plock:
                     self.pieces_done += len(plan)
                     self.chars_done += sum(len(part)
@@ -2545,34 +2585,71 @@ class TTSCacheJob:
                 slots = None
         if slots is None:
             slot = eng.synth_slots(1, voice)[0]
-            for text, plan in todo:
-                if not self._render_paragraph(eng, slot, voice, text, plan, ch):
+            for piece_no, (text, plan) in enumerate(todo, 1):
+                if not self._render_paragraph(eng, slot, voice, text, plan, ch,
+                                              slot_no=1, piece=piece_no,
+                                              pieces=len(todo)):
                     return False
             return True
 
+        slot_no = {id(slot): index + 1 for index, slot in enumerate(slots)}
         free = queue.Queue()
         for slot in slots:
             free.put(slot)
 
-        def render(text, plan):
+        def render(piece_no, text, plan):
             slot = free.get()
             try:
-                return self._render_paragraph(eng, slot, voice, text, plan, ch)
+                return self._render_paragraph(
+                    eng, slot, voice, text, plan, ch,
+                    slot_no=slot_no[id(slot)], piece=piece_no, pieces=len(todo),
+                )
             finally:
                 free.put(slot)
 
         with concurrent.futures.ThreadPoolExecutor(
                 max_workers=len(slots), thread_name_prefix="tts-render") as pool:
-            futures = [pool.submit(render, text, plan) for text, plan in todo]
+            futures = [pool.submit(render, piece_no, text, plan)
+                       for piece_no, (text, plan) in enumerate(todo, 1)]
             for future in futures:
                 if not future.result():
                     return False
         return True
 
-    def _render_paragraph(self, eng, slot, voice, text, plan, ch) -> bool:
+    def _set_active(self, slot_no: int, ch, piece=None, pieces=None,
+                    chars: int = 0) -> None:
+        """Publish what one engine instance is rendering right now.
+
+        The panel names the chapter *and* the paragraph per engine, so two
+        engines rendering the same chapter are distinguishable.
+        """
+        with self._plock:
+            if piece is None:
+                self._active.pop(slot_no, None)
+                return
+            self._active[slot_no] = {
+                "slot": slot_no,
+                "ch": ch,
+                "piece": piece,
+                "pieces": pieces or 0,
+                "chars": chars,
+            }
+
+    def _render_paragraph(self, eng, slot, voice, text, plan, ch,
+                          slot_no: int = 1, piece: int = 0,
+                          pieces: int = 0) -> bool:
         """Synthesize + bundle one paragraph; False when a stop was requested."""
         if self._stop.is_set():
             return False
+        chars = sum(len(part) for part, _s, _e in plan)
+        self._set_active(slot_no, ch, piece, pieces, chars)
+        try:
+            return self._render_paragraph_body(eng, slot, voice, text, plan, ch)
+        finally:
+            self._set_active(slot_no, ch)
+
+    def _render_paragraph_body(self, eng, slot, voice, text, plan, ch) -> bool:
+        """Synthesize, bundle and account for one paragraph."""
         started = time.time()
         wavs = []
         for part, _s, _e in plan:
@@ -2622,6 +2699,7 @@ class TTSCacheJob:
                 "chars_done": self.chars_done,
                 "chars_total": self.chars_total,
                 "workers": self.workers,
+                "active": [self._active[key] for key in sorted(self._active)],
                 "waiting_chapter": self.waiting_chapter,
                 "skipped_chapters": list(self.skipped_chapters),
                 "eta": eta,

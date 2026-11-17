@@ -2149,6 +2149,22 @@
     if (n) n.textContent = text || '';
   }
 
+  /* One line per engine instance: chapter + paragraph it renders right now.
+     Two engines working on the same chapter would otherwise look like one. */
+  function ttsCacheActiveLines(job) {
+    var active = job && job.active;
+    if (!active || !active.length) return '';
+    var lines = [];
+    for (var i = 0; i < active.length; i++) {
+      var a = active[i];
+      if (!a || !a.ch || !a.piece) continue;
+      lines.push(fmt('read.cache_engine', {
+        n: a.slot || (i + 1), ch: a.ch, piece: a.piece, pieces: a.pieces || 0
+      }));
+    }
+    return lines.join('\n');
+  }
+
   function ttsCacheBar(pct) {
     pct = clamp(Math.round(Number(pct) || 0), 0, 100);
     var bar = el('rd-cache-bar'), wrap = el('rd-cache-pbar');
@@ -2195,9 +2211,10 @@
       } else {
         var par = (job.workers || 1) > 1
           ? ' · ' + fmt('read.cache_workers', { n: job.workers }) : '';
+        var engines = ttsCacheActiveLines(job);
         ttsCacheNote(fmt('read.cache_run', {
           ch: job.ch_now, done: job.pieces_done, total: job.pieces_total
-        }) + par + eta);
+        }) + par + eta + (engines ? '\n' + engines : ''));
       }
     } else {
       var f = ttsCache.fill;

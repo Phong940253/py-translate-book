@@ -2197,6 +2197,114 @@ class TestWebUI(unittest.TestCase):
         slot = eng.synth_slots(1, "v1")[0]
         self.assertIs(slot.tts, eng._tts)
 
+    def test_status_names_the_chapter_and_piece_each_engine_renders(self):
+        """The panel must show both engines: chapter *and* paragraph."""
+        import threading
+
+        from webui import reader
+
+        tmp = tempfile.mkdtemp(prefix="tts_active_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        seen = []
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self, name):
+                self.name = name
+
+            def infer(self, text, voice=None):
+                job = eng._job
+                if job is not None:
+                    with job._plock:
+                        seen.append([dict(item) for item in job._active.values()])
+                time.sleep(0.02)
+                return [0.05] * 4800
+
+        build = {"n": 0}
+
+        def factory():
+            build["n"] += 1
+            return _Stub(f"extra{build['n']}")
+
+        eng = reader.TTSEngine(cache_dir=tmp)
+        eng._tts = _Stub("warm")
+        eng.state = "ready"
+        eng.default_voice = "v1"
+        eng.voices = [{"id": "v1", "label": "v1"}]
+        eng.prefetch_workers = 2
+        eng._synth_factory = factory
+
+        texts = [f"Đoạn số {i} của chương, đủ dài để thành một mảnh riêng biệt."
+                 for i in range(40)]
+        doc = _FakeBookDoc({1: texts})
+        eng.start_cache(doc, "v1", 1, 1)
+        st = self._wait_job(eng)
+        self.assertEqual(st["state"], "done", st)
+
+        # The two engines were visible at the same moment, on the same chapter,
+        # on different paragraphs.
+        overlapping = [row for row in seen if len(row) >= 2]
+        self.assertTrue(overlapping, "both engines never reported at once")
+        row = overlapping[0]
+        self.assertEqual(sorted(item["slot"] for item in row), [1, 2])
+        for item in row:
+            self.assertEqual(item["ch"], 1)
+            self.assertGreaterEqual(item["piece"], 1)
+            self.assertGreaterEqual(item["pieces"], item["piece"])
+        self.assertNotEqual(row[0]["piece"], row[1]["piece"])
+        self.assertEqual(st["active"], [])         # cleared when the job ends
+
+    def test_a_miss_does_not_rescan_the_whole_cache(self):
+        """A pre-render misses on every new paragraph: re-walking the big index
+        for each one (~3 s, under the lock the panel needs) is what made
+        chapter 232 look stuck."""
+        eng, _stub, _tmp = self._disk_engine()
+        disk = eng.disk
+        walks = {"n": 0}
+        real = disk._ensure_index_locked
+
+        def counting():
+            if disk._index is None:      # count real rebuilds only
+                walks["n"] += 1
+            return real()
+
+        disk._ensure_index_locked = counting
+        disk._index = {}                 # already warm
+        disk._last_refresh = 0.0
+
+        for index in range(50):
+            self.assertFalse(
+                disk.has_item("v1", f"đoạn {index}", 1, refresh=False))
+        self.assertEqual(walks["n"], 0)  # no rebuild on the render path
+
+        # A plain miss still refreshes, but at most once per interval.
+        self.assertFalse(disk.has_item("v1", "đoạn mới", 1))
+        self.assertEqual(walks["n"], 1)
+        for index in range(50):
+            disk.has_item("v1", f"đoạn lạ {index}", 1)
+        self.assertEqual(walks["n"], 1)  # second walk throttled
+
+    def test_chapter_listing_is_reused_between_polls(self):
+        eng, _stub, _tmp = self._disk_engine()
+        doc = _FakeBookDoc({1: ["Một đoạn."]})
+        eng.start_cache(doc, "v1", 1, 1, book="b.epub")
+        self.assertEqual(self._wait_job(eng)["state"], "done")
+
+        walks = {"n": 0}
+        real = os.walk
+
+        def counting(*args, **kwargs):
+            walks["n"] += 1
+            return real(*args, **kwargs)
+
+        with mock.patch("webui.reader.os.walk", counting):
+            first = eng.disk.cached_chapters("b.epub", "v1")
+            second = eng.disk.cached_chapters("b.epub", "v1")
+        self.assertEqual(walks["n"], 1)
+        self.assertEqual(first, second)
+        self.assertTrue(first)
+
     def test_short_chapter_stays_on_one_engine(self):
         """A short pre-render never pays the ~9 s extra-engine load."""
         from webui import reader

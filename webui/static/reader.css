@@ -204,6 +204,7 @@ input[type="checkbox"]:focus-visible, input[type="file"]:focus-visible {
   transition: width var(--t-fast) var(--ease);
 }
 .rd-cbar.full span { background: var(--ok, var(--accent)); }
+#rd-cache-note { white-space: pre-line; }
 .seg-wrap { flex-wrap: wrap; }
 .rd-custom-colors {
   display: grid;

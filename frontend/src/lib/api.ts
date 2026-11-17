@@ -387,6 +387,16 @@ export type TtsCacheJob = {
   skipped_chapters?: number[];
   /** engine instances used in parallel */
   workers?: number;
+  /** per engine: the chapter and paragraph it is rendering right now */
+  active?: TtsCacheActive[];
+};
+
+export type TtsCacheActive = {
+  slot: number;
+  ch: number;
+  piece: number;
+  pieces: number;
+  chars?: number;
 };
 
 export type TtsCacheStatus = {

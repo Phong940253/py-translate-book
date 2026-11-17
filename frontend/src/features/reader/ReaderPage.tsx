@@ -1363,6 +1363,15 @@ export function ReaderPage() {
                       <span>{cacheJob.ch_done || 0}/{cacheJob.chapters || 0} ch · ETA {formatEta(cacheJob.eta)}</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full bg-accent transition-all" style={{ width: `${cachePercent}%` }} /></div>
+                    {cacheJob.state === "running" && cacheJob.active?.length ? (
+                      <ul className="space-y-0.5 text-[10px] text-muted">
+                        {cacheJob.active.map((slot) => (
+                          <li key={slot.slot}>
+                            Máy {slot.slot}: chương {slot.ch} · đoạn {slot.piece}/{slot.pieces}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
                   </div>
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-end gap-2">
