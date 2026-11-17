@@ -116,6 +116,64 @@ def _live_job(job_id: str):
     return job
 
 
+# A worker rewrites its record and log continuously (progress events, log
+# lines, the pre-render engine report). A "running" job that has been silent
+# this long, with no process behind it, is a dead record.
+JOB_STALE_SECS = float(os.environ.get("PYTB_JOB_STALE", "180"))
+
+
+def _pid_alive(pid) -> bool:
+    """True when a process with this PID still exists (any process, not just
+    one this server started)."""
+    try:
+        pid = int(pid or 0)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        # SYNCHRONIZE lets us wait; QUERY_LIMITED_INFORMATION is enough to open.
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            # WAIT_TIMEOUT (0x102) = still running.
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _takeover_stale_run(job) -> bool:
+    """Relabel a "running" job whose worker is gone as "interrupted".
+
+    Reported: "cannot resume a running job c803063f". The record is written by
+    the worker itself, so a server that watched it die — or a second server
+    sharing ``webui/jobs`` — keeps reading "running" with nothing behind it and
+    Resume answers 409 forever. A record is taken over only when no worker owns
+    it: not one of this process's workers, its recorded PID is gone, and both
+    the record and the log have been silent for ``JOB_STALE_SECS``.
+    """
+    if job.status not in ("running", "queued"):
+        return False
+    if core_runner.job_is_alive(job.id):
+        return False
+    if _pid_alive(getattr(job, "worker_pid", None)):
+        return False
+    if time.time() - registry.last_activity(job.id) < JOB_STALE_SECS:
+        return False
+    job.status = "interrupted"
+    registry.save(job)
+    return True
+
+
 @app.after_request
 def _no_cache(resp):
     """Never let the browser serve HTML pages or JSON API responses from cache.
@@ -469,6 +527,7 @@ def job_resume(job_id):
     if not job:
         abort(404)
     # Only continue jobs that are not actively running and not freshly done.
+    _takeover_stale_run(job)
     if job.status not in ("stopped", "interrupted", "error"):
         return redirect(url_for("job_view", job_id=job_id))
     # Reset per-run state so this run starts clean, but keep the same job id

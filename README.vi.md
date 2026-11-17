@@ -243,6 +243,17 @@ chương đã cache và cho xoá từng chương.
 **Dừng job:** nút Dừng dừng an toàn tại **ranh giới chương** (không ngắt giữa một
 chunk đang gọi API).
 
+**Tiếp tục job khi worker đã chết:** file trạng thái do chính worker ghi, nên khi
+worker bị giết (crash, `Ctrl+C`, hoặc một tiến trình server thứ hai dùng chung
+`webui/jobs`) file có thể còn "running" mà không còn gì chạy phía sau — bấm Tiếp
+tục khi đó chỉ nhận *"cannot resume a running job"* mãi. Bây giờ file ghi PID của
+worker, và được coi là job chết khi tiến trình đó không còn **và** cả file trạng
+thái lẫn log đều im lặng quá `PYTB_JOB_STALE` giây (mặc định 180, để một lần gọi
+API chậm không bị hiểu nhầm là crash); khi đó Tiếp tục sẽ tiếp quản job. Job đang
+chạy thật vẫn bị từ chối, và phản hồi từ chối kèm trạng thái hiện tại để trang nào
+đang giữ snapshot cũ tự cập nhật thay vì bấm lại. Trang job cũng tiếp tục poll sau
+khi job kết thúc (15 s ở v1, 4 s ở v2) nên job được resume từ tab khác sẽ hiện ra.
+
 ---
 
 ## WebUI v2 (React, cổng 5000)

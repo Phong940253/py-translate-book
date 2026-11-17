@@ -41,6 +41,10 @@ class Job:
         self.result = None
         self.error = None
         self.stop_requested = False
+        # PID of the worker process that owns this run, written when it starts
+        # and cleared when it ends. A second server process (or the same one
+        # after a restart) uses it to tell a live run from a dead record.
+        self.worker_pid = None
         self._lock = threading.Lock()
 
     def meta(self) -> dict:
@@ -53,6 +57,7 @@ class Job:
             "result": self.result,
             "error": self.error,
             "stop_requested": self.stop_requested,
+            "worker_pid": self.worker_pid,
         }
 
 
@@ -70,6 +75,22 @@ class JobRegistry:
 
     def _log_path(self, jid: str) -> str:
         return os.path.join(self.job_dir, jid + ".log")
+
+    def last_activity(self, jid: str) -> float:
+        """Epoch seconds of the newest write to this job's record or log.
+
+        The worker rewrites its JSON on every progress event and appends to the
+        log constantly, so this doubles as a heartbeat that any server process
+        can read — the in-memory ``_THREADS``/``_PROCS`` map only knows about
+        runs this process started.
+        """
+        newest = 0.0
+        for path in (self._meta_path(jid), self._log_path(jid)):
+            try:
+                newest = max(newest, os.path.getmtime(path))
+            except OSError:
+                pass
+        return newest
 
     def _load_all(self) -> None:
         for fn in os.listdir(self.job_dir):
@@ -94,6 +115,10 @@ class JobRegistry:
                 job.result = m.get("result")
                 job.error = m.get("error")
                 job.stop_requested = m.get("stop_requested", False)
+                try:
+                    job.worker_pid = int(m.get("worker_pid") or 0) or None
+                except (TypeError, ValueError):
+                    job.worker_pid = None
                 self.jobs[job.id] = job
                 self.save(job)
             except Exception:  # noqa: BLE001

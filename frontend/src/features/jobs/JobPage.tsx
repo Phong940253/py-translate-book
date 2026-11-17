@@ -31,6 +31,7 @@ import {
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { pickEditableParams } from "./editParams.mjs";
+import { jobErrorText } from "./jobErrors.mjs";
 
 const terminal = new Set<JobStatus>(["done", "error", "stopped", "interrupted"]);
 
@@ -282,7 +283,9 @@ export function JobPage() {
           result: state.result,
           error: state.error,
         } : prev);
-        if (terminal.has(state.status)) window.clearInterval(timer);
+        // Never stop polling on a terminal status: a job resumed from
+        // another tab or another server process would otherwise leave this
+        // page showing a Resume button that can only answer 409.
       } catch {
         setConnection("polling");
       }
@@ -306,6 +309,20 @@ export function JobPage() {
   });
   const resume = useMutation({
     mutationFn: () => resumeJob(id),
+    onError: () => {
+      // Most likely "cannot resume a running job": the run is live elsewhere.
+      // Pull the real status so the Resume button disappears.
+      void getJobState(id).then((state) => {
+        setJob((prev) => prev ? {
+          ...prev,
+          status: state.status,
+          progress: state.progress,
+          result: state.result,
+          error: state.error,
+        } : prev);
+      }).catch(() => undefined);
+      void queryClient.invalidateQueries({ queryKey: ["job", id] });
+    },
     onSuccess: ({ job: next }) => {
       setJob(next);
       setLogs((prev) => [...prev, "— Job được tiếp tục —"]);
@@ -433,7 +450,11 @@ export function JobPage() {
         </div>
       </div>
 
-      {(stop.error || resume.error || remove.error) ? <p className="text-sm text-danger">{String((stop.error || resume.error || remove.error) instanceof Error ? (stop.error || resume.error || remove.error)?.message : "")}</p> : null}
+      {(stop.error || resume.error || remove.error) ? (
+        <p className="text-sm text-danger">
+          {jobErrorText(stop.error || resume.error || remove.error)}
+        </p>
+      ) : null}
       {editing ? (
         <section className="card space-y-4 p-5">
           <div>

@@ -281,6 +281,18 @@ WAL journaled — no index refresh interval, no listing TTL.
 **Stopping a job:** the Stop button halts safely at a **chapter boundary** (it will
 not abort a chunk that is mid-API-call).
 
+**Resuming a job whose worker is gone:** the job record is written by the worker
+itself, so a killed worker (crash, `Ctrl+C`, a second server process sharing
+`webui/jobs`) can leave it at "running" with nothing behind it — Resume then used
+to answer *"cannot resume a running job"* forever. The record now carries the
+owning PID and is treated as a dead run once that process is gone **and** both the
+record and its log have been silent for `PYTB_JOB_STALE` seconds (default 180, so
+a slow API call is never mistaken for a crash); Resume takes it over. A genuinely
+live run is still refused, and the refusal carries the current state so a page
+holding a stale snapshot refreshes instead of retrying. The job page also keeps
+polling after a job ends (idle 15 s in v1, 4 s in v2) so a job resumed from
+another tab shows up.
+
 ---
 
 ## WebUI v2 (React, port 5000)

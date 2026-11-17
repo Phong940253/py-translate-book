@@ -3233,6 +3233,85 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertEqual(r.status_code, 409)
         self.assertEqual(started.call_count, 0)
 
+    def test_a_running_record_with_no_worker_is_taken_over(self):
+        """Reported: "cannot resume a running job c803063f".
+
+        The record is written by the worker, so a server that watched it die
+        (or a second server sharing webui/jobs) reads "running" with nothing
+        behind it. A record that has been silent for JOB_STALE_SECS and has no
+        live PID belongs to no run: Resume takes it over.
+        """
+        import time as _time
+
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "running"
+        job.worker_pid = None
+        self.registry.save(job)
+        # Silence: both the record and its log are older than the threshold.
+        stale = _time.time() - 3600
+        for name in (f"{job.id}.json", f"{job.id}.log"):
+            path = os.path.join(self.registry.job_dir, name)
+            with open(path, "a", encoding="utf-8"):
+                pass
+            os.utime(path, (stale, stale))
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(started.call_count, 1)
+        self.assertEqual(self.registry.get(job.id).status, "running")
+
+    def test_a_running_record_with_a_live_worker_pid_is_refused(self):
+        """The PID in the record may belong to another server process, so the
+        OS check wins over the local worker map: never start a second run."""
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "running"
+        job.worker_pid = os.getpid()          # this process is alive
+        self.registry.save(job)
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.app.JOB_STALE_SECS", 0),                 mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(started.call_count, 0)
+        body = r.get_json()
+        self.assertIn("cannot resume a running job", body["error"])
+        # The refusal carries the live state so a stale page can refresh.
+        self.assertEqual(body["job"]["status"], "running")
+
+    def test_a_recently_active_running_record_is_not_taken_over(self):
+        """A slow API call is not a dead worker: silence must exceed the
+        threshold before a "running" record is relabelled."""
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "running"
+        self.registry.save(job)                # fresh mtime right now
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(started.call_count, 0)
+
+    def test_the_v1_page_also_takes_over_a_dead_running_record(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "running"
+        self.registry.save(job)
+
+        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.app.JOB_STALE_SECS", 0),                 mock.patch("webui.core_runner.start_job") as started:
+            r = self.client.post(f"/jobs/{job.id}/resume", follow_redirects=False)
+
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(started.call_count, 1)
+
     def test_a_dead_running_job_can_be_deleted(self):
         job = self.registry.create(
             {"engine": "openai", "input": self.src, "output": self.out}

@@ -522,8 +522,8 @@
         lastError = msg.error;
         appendLog('\n' + i18n('job.view.error_line') + msg.error + '\n');
       }
-      stopPolling();
       setConn(null);
+      schedulePoll(IDLE_POLL_MS);
     }
   }
 
@@ -589,7 +589,10 @@
       .then(function (msg) {
         pollDelay = 2000;
         applyProgress(msg);
-        if (!isTerminal(msg.status)) schedulePoll(pollDelay);
+        // A finished job is re-checked now and then instead of being frozen:
+        // it may be resumed from another tab or another server process, and
+        // the page would otherwise keep claiming it is stopped.
+        schedulePoll(isTerminal(msg.status) ? IDLE_POLL_MS : pollDelay);
       })
       .catch(function () {
         // Fallback polling is best-effort; keep the last progress visible and
@@ -598,6 +601,9 @@
         schedulePoll(pollDelay);
       });
   }
+
+  // Slow re-check interval for a job whose status is already terminal.
+  var IDLE_POLL_MS = 15000;
 
   function startPolling() {
     if (pollTimer || !data.id) return;
@@ -644,8 +650,10 @@
         }
       } else if (msg.type === 'end') {
         src.close();
-        stopPolling();
         if (es === src) es = null;
+        // Idle re-check instead of freezing: the job can be resumed from
+        // another tab or another server process sharing webui/jobs.
+        schedulePoll(IDLE_POLL_MS);
       }
     };
     src.onerror = function () {

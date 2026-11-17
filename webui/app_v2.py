@@ -34,6 +34,7 @@ from webui.app import (
     _engine_info,
     _live_job,
     _model_suggestions,
+    _takeover_stale_run,
     api_reader_doc,
     app,
     fetch_models,
@@ -446,8 +447,17 @@ def api_v2_job_resume(job_id: str):
     job = _live_job(job_id)
     if not job:
         return jsonify({"error": "job not found"}), 404
+    # A record left at "running" by a worker that no longer exists is a dead
+    # run, not a live one: take it over instead of refusing to resume.
+    _takeover_stale_run(job)
     if job.status not in ("stopped", "interrupted", "error"):
-        return jsonify({"error": f"cannot resume a {job.status} job"}), 409
+        # Return the live state with the refusal so a page holding a stale
+        # "stopped" snapshot can refresh itself instead of retrying forever.
+        meta = _job_meta(job_id) or job.meta()
+        return jsonify({
+            "error": f"cannot resume a {job.status} job",
+            "job": _job_payload(meta),
+        }), 409
     job.stop_requested = False
     registry.clear_stop_request(job_id)
     job.error = None

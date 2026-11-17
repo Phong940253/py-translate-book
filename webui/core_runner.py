@@ -283,6 +283,13 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
     except Exception:  # noqa: BLE001
         pass
     job.status = "running"
+    # Stamp the owning process: another server (or the one restarting after a
+    # crash) can then tell a live run from a stale "running" record, which used
+    # to make Resume answer 409 "cannot resume a running job" forever.
+    try:
+        job.worker_pid = os.getpid()
+    except Exception:  # noqa: BLE001
+        pass
     registry.save(job)
 
     handler = JobLogHandler(job, registry)
@@ -345,6 +352,7 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
             prerender.signal_finished()
             prerender.stop()
         root.removeHandler(handler)
+        job.worker_pid = None
         registry.save(job)
 
 
