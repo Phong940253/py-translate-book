@@ -520,6 +520,45 @@ def _normalize_payload(data) -> tuple[dict[int, str], set[int]]:
     return mapping, duplicates
 
 
+# Strong markers only: a shape a translation never produces by accident.
+# ``3.``/``3)``/``3:`` are deliberately absent — a date or a list at the start
+# of a sentence must stay text.
+_INLINE_MARKER_RE = re.compile(
+    r"\*\*\s*(\d{1,7})\s*[:.\-–]?\s*\*\*"     # **12** or **12:**
+    r"|\[\s*(\d{1,7})\s*\]"                   # [12]
+    r"|(?<![\w*])#\s*(\d{1,7})(?![\w])"       # #12
+)
+
+
+def _split_inline(line: str, limit: int) -> list[tuple[int | None, str]] | None:
+    """Split a line at strong markers, wherever they are.
+
+    Models join blocks more often than they should: ``…đã chứ**110** Trịnh Hạo
+    …`` puts the next marker in the middle of the previous value instead of on
+    its own line.  Reading that line as one value duplicates a segment's text
+    at the wrong place and leaks ``**110**`` into the finished book, so the
+    markers are split out here.  A marker whose id is outside ``1..limit``
+    (a chapter number, a year) is dropped instead of being kept as text, which
+    is the other way the ``**N**`` prefix used to end up in a chapter.
+
+    Returns ``[(id|None, text)]`` — ``None`` marks text that continues the
+    current segment — or ``None`` when the line holds no strong marker.
+    """
+    marks = list(_INLINE_MARKER_RE.finditer(line))
+    if not marks:
+        return None
+    chunks: list[tuple[int | None, str]] = []
+    pos = 0
+    current: int | None = None
+    for match in marks:
+        chunks.append((current, line[pos:match.start()]))
+        seg_id = int(match.group(1) or match.group(2) or match.group(3))
+        current = seg_id if 1 <= seg_id <= limit else None
+        pos = match.end()
+    chunks.append((current, line[pos:]))
+    return chunks
+
+
 def _marker_id(line: str, max_id: int) -> tuple[int, str] | None:
     """``(id, text)`` when *line* starts with a segment marker, else None.
 
@@ -554,6 +593,10 @@ def _parse_numbered(
     lines continue the current segment; the first value for an id wins and a
     repeated id is reported as a duplicate.  Prose before the first marker is
     ignored.
+
+    Markers are also recognised in the middle of a line (see ``_split_inline``):
+    a model that joins two blocks is then reported as a duplicate instead of
+    silently merging two segments into one value.
     """
     mapping: dict[int, str] = {}
     duplicates: set[int] = set()
@@ -574,18 +617,33 @@ def _parse_numbered(
         mapping[current] = value
         blocks += 1
 
+    limit = max_id + slack
     for raw_line in (text or "").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("```"):
             continue
-        marker = _marker_id(line, max_id + slack)
-        if marker is None:
-            if current is not None:
-                parts.append(line)
+        chunks = _split_inline(line, limit)
+        if chunks is None:
+            # No strong marker: a weak ``3. text`` at the start of a line is
+            # still a marker, anything else continues the current segment.
+            marker = _marker_id(line, limit)
+            if marker is None:
+                if current is not None:
+                    parts.append(line)
+                continue
+            flush()
+            current, first = marker
+            parts = [first]
             continue
-        flush()
-        current, first = marker
-        parts = [first]
+        for seg_id, chunk in chunks:
+            chunk = chunk.strip()
+            if seg_id is None:
+                if chunk and current is not None:
+                    parts.append(chunk)
+                continue
+            flush()
+            current = seg_id
+            parts = [chunk]
     flush()
     return mapping, duplicates, blocks
 
@@ -645,7 +703,10 @@ def parse_segment_output(
 
     Missing/empty/HTML ids are fatal for those ids (``retry_ids()``), and the
     ids that did parse are kept in ``partial`` so only the broken ones are asked
-    for again.  Nothing here loops: the caller bounds the retries.
+    for again.  Duplicated or out-of-range ids are never kept: they are exactly
+    what a model produces when it restarts its numbering mid-answer, and the
+    value it left behind is usually a truncated sentence.  Nothing here loops:
+    the caller bounds the retries.
     """
     expected = list(expected_ids)
     mapping, duplicates, blocks = _load_payload(output, expected)
@@ -665,6 +726,12 @@ def parse_segment_output(
         if re.search(r"</?[A-Za-z][^>]*>", value):
             invalid.append(seg_id)
             continue
+        if _INLINE_MARKER_RE.search(value):
+            # A marker that survived parsing would be printed in the book.
+            invalid.append(seg_id)
+            continue
+        if seg_id in duplicates:
+            continue
         values[seg_id] = value
 
     extra = sorted(set(mapping) - set(expected))
@@ -681,7 +748,7 @@ def parse_segment_output(
         if empty:
             parts.append(f"empty ids: {_preview(empty)}")
         if invalid:
-            parts.append(f"ids with HTML tags: {_preview(invalid)}")
+            parts.append(f"ids with markup leftovers: {_preview(invalid)}")
         if extra:
             parts.append(f"unexpected ids: {_preview(extra)}")
         if duplicates:

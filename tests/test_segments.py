@@ -250,6 +250,70 @@ class TestNumberedFormat(unittest.TestCase):
         self.assertEqual(ctx.exception.missing, [40])
 
 
+class TestJoinedAndStrayMarkers(unittest.TestCase):
+    """A marker written mid-line used to corrupt a chapter (job c803063f).
+
+    The model joins blocks (``…đã chứ**110** Trịnh Hạo …``) or restarts its
+    numbering (``**1** …`` again, ``**234**`` for a chapter number).  A marker
+    is only a marker at the start of a line, so the next block was appended to
+    the previous value: the text was duplicated at the wrong place and the
+    ``**N**`` prefix was printed in the book.
+    """
+
+    def test_marker_in_the_middle_of_a_line_starts_a_new_segment(self):
+        out = "**1** một\n**2** hai**3** ba"
+        self.assertEqual(
+            parse_segment_output(out, [1, 2, 3]),
+            {1: "một", 2: "hai", 3: "ba"},
+        )
+
+    def test_joined_blocks_are_detected_as_duplicates(self):
+        # A restart of the numbering: the second copy of id 1 is glued to the
+        # tail of id 2, and its value is a cut-off sentence.
+        out = "**1** Chương 16: Nữ sinh\n**2** Khoảng thời**1** Chương 16: Nữ sinh"
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output(out, [1, 2])
+        self.assertEqual(ctx.exception.duplicates, [1])
+        self.assertNotIn(1, ctx.exception.partial)
+
+    def test_chapter_number_marker_is_dropped_instead_of_printed(self):
+        # The chapter number is far outside the requested ids; it is not a
+        # segment marker, but it must not survive as text either.
+        out = "**1** Chương 234: Lớp của tôi\n**2** Cô ấy nói\n**234** Chương 234: Lớp của tôi"
+        value = parse_segment_output(out, [1, 2])
+        self.assertEqual(value[1], "Chương 234: Lớp của tôi")
+        self.assertTrue(value[2].startswith("Cô ấy nói"))
+        self.assertNotIn("**", value[2])
+
+    def test_a_finished_value_never_contains_a_marker(self):
+        # JSON answers bypass the numbered parser, so the residue check is the
+        # only thing standing between a marker and the page.
+        out = json.dumps({"segments": [{"id": 1, "text": "a **7** b"}]})
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output(out, [1])
+        self.assertEqual(ctx.exception.invalid, [1])
+
+    def test_real_joined_answer_splits_without_glue(self):
+        out = (
+            "**111** Trần Trứ cười hì hì an ủi: \"Đừng vội đã chứ"
+            "**110** Trịnh Hạo nhớ tới sức ảnh hưởng của Trần Trứ trong tập thể này,"
+            " liền vội vàng giải thích với Trần Trứ trước.\n"
+            "**112** \"Cảm ơn anh Trứ.\""
+        )
+        value = parse_segment_output(out, [110, 111, 112])
+        # The joined block is split instead of being appended to 111, and no
+        # marker survives.  The cut sentence left behind on 111 is caught by
+        # the truncation check in the translator (see test_translator).
+        self.assertEqual(
+            value[110],
+            "Trịnh Hạo nhớ tới sức ảnh hưởng của Trần Trứ trong tập thể này, "
+            "liền vội vàng giải thích với Trần Trứ trước.",
+        )
+        self.assertEqual(value[111], 'Trần Trứ cười hì hì an ủi: "Đừng vội đã chứ')
+        for text in value.values():
+            self.assertNotIn("**", text)
+
+
 def numbered_request(text: str) -> list:
     """Read the ``**N** text`` request the translator sends (test helper)."""
     body = text.split("Input:")[-1]
@@ -449,6 +513,38 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertEqual(engine.payloads[1], [1])
         self.assertIn("VI:第一章 你好", out)
         self.assertEqual(t.stats["segment_map_errors"], 1)
+
+    def test_a_joined_answer_that_cuts_a_sentence_is_retried(self):
+        """The ch232 failure end to end: the cut block must not be written."""
+
+        def answer(rows, call):
+            if call == 1:
+                # Block 2's marker lands mid-line and block 1 is cut after its
+                # first clause — the shape that produced
+                # "…Đừng vội đã chứ**110** Trịnh Hạo …" in the book.
+                return (
+                    "**1** VI:Xin chào thế giới"
+                    "**2** VI:Chúng ta là bạn bè của nhau đấy.\n"
+                    "**3** VI:Tạm biệt nhé.\n"
+                )
+            return "\n".join(
+                f"**{seg_id}** VI:{seg_text}" for seg_id, seg_text in rows
+            )
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        html = (
+            "<html><body><p>你好世界朋友们。</p><p>我们是朋友。</p>"
+            "<p>再见吧。</p></body></html>"
+        )
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(html, "html.parser"), chapter_number=1
+            )
+        self.assertNotIn("**", out)
+        first = out.split("<p>")[1]
+        self.assertNotIn("Chúng ta là bạn bè", first)          # not glued
+        self.assertTrue(first.startswith("VI:你好世界朋友们。"))  # re-asked cleanly
 
     def test_stuck_segment_is_handed_to_the_chunk_pipeline(self):
         # id 3 never comes back -> after two rejections the chunk path takes it.

@@ -1037,11 +1037,16 @@ class Translator:
                 issue, names, hits = self._segment_issues(
                     sources[seg_id].core, value
                 )
-                if issue is None and seg_id == pending[-1] and _looks_truncated(
+                if issue is None and _looks_truncated(
                     sources[seg_id].core, value
                 ):
-                    # The last line is where a max_tokens cut lands; the count
-                    # is still right, so only this check can catch it.
+                    # A max_tokens cut keeps every number, so only the sentence
+                    # ending tells the story.  It used to be checked on the last
+                    # id only, which missed a model that joins blocks mid-line
+                    # ("…đã chứ**110** Trịnh Hạo …"): the cut segment then keeps
+                    # half a sentence at the wrong place.  Measured on 24k real
+                    # paragraphs, the rule flags 0.02% — and 5 of those 6 are
+                    # genuinely corrupt.
                     logging.warning(
                         "Segment %s looks cut off (%s -> %s chars) — retrying",
                         seg_id,
