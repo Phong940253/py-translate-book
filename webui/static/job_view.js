@@ -298,6 +298,17 @@
     fetchRules();
   }
 
+  // "người yêu" | {type, label} → the line shown for one relationship
+  function relationText(info) {
+    if (!info) return '';
+    if (typeof info === 'string') return info;
+    var type = String(info.type || '').trim();
+    var label = String(info.label || '').trim();
+    if (!label) return type;
+    if (!type || label === type || label.indexOf(type) === 0) return label;
+    return type + ': ' + label;
+  }
+
   function renderRules(rules) {
     if (!rulesContent) return;
     rulesContent.textContent = '';
@@ -365,6 +376,27 @@
           callsEl.appendChild(row);
         });
         card.appendChild(callsEl);
+      }
+
+      // quan hệ (bố con, vợ chồng, hàng xóm, bạn thân, người yêu, …)
+      if (entry.relations && Object.keys(entry.relations).length > 0) {
+        var relWrap = document.createElement('div');
+        relWrap.className = 'rules-rels';
+        var relLabel = document.createElement('div');
+        relLabel.className = 'muted small';
+        relLabel.textContent = 'Quan hệ';
+        relWrap.appendChild(relLabel);
+        var relList = document.createElement('div');
+        relList.className = 'rules-calls';
+        Object.keys(entry.relations).forEach(function (target) {
+          var row = document.createElement('div');
+          row.className = 'rules-call-row';
+          row.innerHTML = esc(name) + ' ↔ <b>' + esc(target) + '</b>: ' +
+            esc(relationText(entry.relations[target]));
+          relList.appendChild(row);
+        });
+        relWrap.appendChild(relList);
+        card.appendChild(relWrap);
       }
 
       charList.appendChild(card);

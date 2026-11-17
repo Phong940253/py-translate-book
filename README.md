@@ -13,7 +13,12 @@ editing `config.yaml`, and browsing illustrations.
 
 ## Features
 
-- **Translate EPUB** while preserving HTML structure (split on `<p>` / `<br>`, reassemble).
+- **Translate EPUB** without ever sending HTML to the model: the chapter is cut
+  into numbered text segments (`{"segments":[{"id":1,"text":"..."}]}`) and put
+  back into the untouched markup by id. Missing/extra/duplicate ids are
+  detected and retried, so a chapter can never be silently corrupted; set
+  `translation.segment_translation.enabled: false` for the legacy raw-HTML
+  chunk pipeline.
 - **Multiple engines**: `openai`, `gemini`, `webai` (local proxy), plus any
   **OpenAI-compatible provider** (Groq, DeepSeek, OpenRouter, Ollama, …) added
   purely via config (`type: openai_compatible`).
@@ -27,16 +32,49 @@ editing `config.yaml`, and browsing illustrations.
   **"Fetch from provider"** button, and lets you **add / remove**
   OpenAI-compatible providers from the UI.
 - **Settings page** (`/config/settings`): form-based (GUI) editor for the
-  translation / illustration / consistency / Discord settings — API keys stay
-  on the API Keys page.
+  translation / segment mode / illustration / consistency / Discord settings —
+  API keys stay on the API Keys page.
 - **Checkpoint / resume**: an interrupted job can continue from the last completed chapter.
-- **Consistency**: extracts translation rules (honorifics, character names) to stay
-  consistent across chapters.
+- **Consistency**: extracts translation rules (forms of address, **character
+  relationships** — parent/child, spouses, neighbours, close friends,
+  childhood sweethearts, lovers, … — and proper names) to stay consistent
+  across chapters. Stored in `*.rules.json` and hand-editable.
 - **Illustration** (optional): generates illustrations into `images/generated`.
 - **Discord notifications**: ping when a job finishes (+ chunk/file stats).
 - **Web UI**: dashboard, job creation, realtime log (SSE), book library, chapter
   preview, resume, `config.yaml` editor (API keys masked), Discord test, image gallery.
 - **Offline tests**: a `unittest` suite that costs no AI tokens.
+
+---
+
+## How a chapter is translated (segment mode)
+
+The model never sees your HTML. A chapter is cut into **numbered text
+segments** and sent as JSON:
+
+```json
+{"segments": [{"id": 1, "text": "..."}, {"id": 2, "text": "..."}]}
+```
+
+The model must return the same shape with the same ids. Every answer is
+validated before anything is written:
+
+- **missing id** → only that segment is re-requested
+- **extra / duplicate / renumbered id** → reported in the log, never written
+- **empty value or HTML inside a value** → that segment is re-requested
+- pinyin names and word-by-word Hán-Việt calque are still rejected per segment
+  (same guards as before), and the retry points at the offending names/markers
+
+Then the translated text is substituted back into the stored markup, so tags,
+attributes, `koboSpan` ids, illustrations and `<script>`/`<style>` blocks cannot
+change. Requests are capped at **2000 source characters** and 80 segments by
+default (`translation.segment_translation`, and per job on the create-job form,
+field *Request size (characters)*). A segment that keeps failing (or a model
+that cannot produce JSON) is handed to the old chunk pipeline, which retries it
+as plain text — so a job always progresses.
+
+Illustration generation is skipped in segment mode (set
+`translation.segment_translation.enabled: false` to use it).
 
 ---
 
@@ -221,12 +259,128 @@ Open **http://127.0.0.1:5000/v2/**.
 
 ---
 
+## Global translation rules — `*.rules.json`
+
+Every job owns a rules file sitting next to its output:
+
+```
+book.epub.translated.epub          ← translated book
+book.epub.translated.rules.json    ← rules: address + relationships + names
+```
+
+The path is `os.path.splitext(output)[0] + ".rules.json"` (`translator/job.py`),
+or set explicitly through the **Global rules path** job field — several jobs /
+editions can **share one rules.json** to stay consistent across the whole
+series. The file is committed (only the `*.rules.json.bak-*` backups are
+git-ignored).
+
+### Extraction — how rules reach the translation prompt
+
+1. **Chapter analysis** — before a chapter is translated the engine calls
+   `chapter_consistency_prompt()` (`translator/engines/base.py`), which demands
+   exactly these sections, in order:
+
+   | Section | Content |
+   |---------|---------|
+   | `1) Characters:` | character names (`Chinese=Vietnamese`), nicknames |
+   | `2) Address rules:` | forms of address per pair: `A -> B: xung ho` |
+   | `3) Narration:` | 1st/2nd person defaults when the speaker is unclear |
+   | `4) Default fallback:` | fallback for ambiguous cases |
+   | `5) Relationships:` | `A -> B: parent/child, spouses, neighbours, close friends, childhood sweethearts, lovers, coworkers, master/disciple` |
+
+2. **Merge** — `GlobalRulesManager.merge_from_analysis()` parses each section
+   into state. Merging **only ever adds**: the first value wins, later ones are
+   dropped with a conflict log entry.
+3. **Persist** — `save()` rewrites the file (UTF-8, `indent=2`);
+   `_chapter_analyses` + `_analysis_hashes` keep each chapter's raw output and
+   content hash so a restarted job reuses it instead of paying for another
+   analysis call.
+4. **Inject** — `to_prompt_text(only=<this chapter's characters>, budget=<rules_prompt_max_chars>)`
+   renders `<CHAPTER_RULES>`: the name header → address rules → **relationships**
+   → narration/fallback (always reserved). Scoping + budget keep the prompt
+   small even after tens of thousands of characters accumulate.
+
+### File layout
+
+```jsonc
+{
+  "characters": {
+    "Bùi Duật": {
+      "names": [],                                  // aliases / other spellings
+      "calls": { "Thẩm Lê Sơ": "anh -> em" },       // how this character addresses others
+      "pronouns": {},                               // pronouns per context
+      "relations": {                                // RELATIONSHIPS — merged into the entry
+        "Thẩm Lê Sơ": { "type": "người yêu", "label": "người yêu: xưng anh/em" },
+        "Tạ Trường Yến": { "type": "bạn thân", "label": "bạn thân" },
+        "cha của Bùi Duật": { "type": "bố con", "label": "bố -> con" }
+      },
+      "notes": "",
+      "last_seen": 229                              // chapter that last mentioned them
+    }
+  },
+  "narration_defaults": { "Bùi Duật": "tôi / cậu ấy" },
+  "fallback": "tôi - người khác",
+  "name_glossary": [                                // source of truth for spellings
+    { "canonical": "Bạch Thanh Hạ", "variants": [], "cn": ["白清夏"], "pinyin": [] }
+  ],
+  "name_whitelist": [],                             // "not pinyin, keep as-is"
+  "_chapter_analyses": { "1": "1) Characters: …" },  // raw per-chapter output
+  "_analysis_hashes": { "1": "sha1(chapter text)" },
+  "_pending_names": { "Bai Qing Xia": "pinyin" }     // names waiting for repair
+}
+```
+
+- **Relationships live inside the character** (`characters.<name>.relations`)
+  rather than in a sibling block: renaming a character carries its relations
+  along, `--sanitize` drops unmapable endpoints, and the address rule (`calls`)
+  stays an independent fact from the relationship behind it.
+- `type`: the relationship category — parent/child, spouses, neighbours, close
+  friends, childhood sweethearts, lovers, coworkers, master/disciple, sworn
+  siblings, … (stored in the book's language, e.g. Vietnamese).
+- `label`: free-text detail rendered into the prompt. A bare string works too,
+  `"Vân Hạ": "hàng xóm"` → normalised on load into
+  `{ "type": "hàng xóm", "label": "hàng xóm" }`.
+
+### Hand-editing rules.json
+
+`name_glossary`, `name_whitelist` and each character's `relations` are
+**user-owned**: before every `save()` the job re-reads the file when it changed
+on disk (`_refresh_user_fields_from_disk`), so your edits are never reverted.
+Deleting a wrong relationship/address rule from the file sticks, and a
+character entry you add by hand (with `relations`) survives the next save.
+
+### API & Web UI
+
+- `GET /api/jobs/<id>/rules` → everything; `?chapter=5` → just that chapter's
+  characters (with `calls`/`relations`) plus its raw analysis — keeps the
+  payload small for long books.
+- The **Rules** tab on the job page (v1 `/jobs/<id>`, v2 `/v2`) shows one card
+  per character with their **address rules** and **relationships**.
+
+### Maintenance tool (`names_tool.py`)
+
+```bat
+python names_tool.py                # read-only report: characters, relations,
+                                    # glossary, pending, dangling targets
+python names_tool.py --sanitize     # fold names onto canonicals, drop targets
+                                    # that cannot be mapped (backs up first)
+python names_tool.py --remerge      # replay every stored analysis
+python names_tool.py --rename "Trương Nhữ" "Trương Như"   # rename everywhere,
+                                    # including relation keys
+python names_tool.py --variant "Trương Như" "Trương Nhu"   # record a spelling variant
+python names_tool.py --apply        # normalise names inside the translated EPUB
+```
+
+---
+
 ## Project structure
 
 ```
 main.py                  CLI entry (calls translator.job.run_translation)
 translator/
   translator.py          Translator core: split -> translate -> reassemble, retry, consistency
+  global_rules.py        rules.json: character dictionary (address + relationships)
+                         + name glossary — load/merge/render into the prompt
   job.py                 run_translation(): shared orchestration for CLI & web
                          (checkpoint/resume, illustration, discord, stats, progress_cb)
   epub_utils.py          read/write EPUB, iterate chapters, inject manifest

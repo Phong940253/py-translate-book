@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
+  AudioLines,
   Clock3,
   Download,
   ListMusic,
@@ -13,14 +14,21 @@ import {
   SkipBack,
   SkipForward,
   Trash2,
+  Heart,
+  Pencil,
+  Repeat,
+  Repeat1,
   Volume2,
 } from "lucide-react";
 import {
   cancelImport,
+  bulkDeleteTracks,
   deleteTrack,
   formatBytes,
   formatDuration,
   getMusic,
+  updateTrack,
+  uploadMusic,
   type ImportJob,
   type Track,
 } from "../../lib/api";
@@ -40,6 +48,9 @@ export function MusicPage() {
   const [query, setQuery] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [sort, setSort] = useState("added");
+  const [mood, setMood] = useState("");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const tracks = usePlayerStore((state) => state.tracks);
   const setTracks = usePlayerStore((state) => state.setTracks);
   const playing = usePlayerStore((state) => state.playing);
@@ -52,12 +63,43 @@ export function MusicPage() {
   const prev = usePlayerStore((state) => state.prev);
   const setVolume = usePlayerStore((state) => state.setVolume);
   const setLoop = usePlayerStore((state) => state.setLoop);
+  const backgroundMode = usePlayerStore((state) => state.backgroundMode);
+  const setBackgroundMode = usePlayerStore((state) => state.setBackgroundMode);
+  const toggleBackgroundMode = () => {
+    const enabled = !backgroundMode;
+    window.dispatchEvent(new CustomEvent("v2-bgm-background-mode", { detail: { enabled } }));
+    setBackgroundMode(enabled);
+  };
   const removeFromPlayer = usePlayerStore((state) => state.removeTrack);
 
   const musicQuery = useQuery({
     queryKey: ["music"],
     queryFn: getMusic,
     refetchInterval: (queryState) => (activeJob(queryState.state.data?.import) ? 800 : false),
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: uploadMusic,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["music"] });
+      setNotice("Đã thêm file vào thư viện nhạc.");
+    },
+    onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
+  });
+  const updateMutation = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: Parameters<typeof updateTrack>[1] }) => updateTrack(id, patch),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["music"] }),
+    onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
+  });
+  const bulkDeleteMutation = useMutation({
+    mutationFn: bulkDeleteTracks,
+    onSuccess: (result) => {
+      selectedIds.forEach((id) => removeFromPlayer(id));
+      setSelectedIds([]);
+      void queryClient.invalidateQueries({ queryKey: ["music"] });
+      setNotice(`Đã xoá ${result.deleted} bài.`);
+    },
+    onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
   });
 
   useEffect(() => {
@@ -85,11 +127,15 @@ export function MusicPage() {
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return tracks;
-    return tracks.filter((track) =>
+    let result = !needle ? [...tracks] : tracks.filter((track) =>
       `${track.title} ${track.artist}`.toLowerCase().includes(needle),
     );
-  }, [tracks, query]);
+    if (mood) result = result.filter((track) => track.moods.includes(mood));
+    if (sort === "title") result.sort((a, b) => a.title.localeCompare(b.title));
+    if (sort === "duration") result.sort((a, b) => (a.duration || 0) - (b.duration || 0));
+    if (sort === "favorites") return result.filter((track) => track.favorite);
+    return result;
+  }, [tracks, query, sort, mood]);
 
   const totalMinutes = Math.round(
     tracks.reduce((sum, track) => sum + (track.duration || 0), 0) / 60,
@@ -108,10 +154,33 @@ export function MusicPage() {
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{copy.music.title}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{copy.music.subtitle}</p>
         </div>
-        <button className="btn btn-primary shrink-0" onClick={() => setImportOpen(true)} disabled={importing}>
-          <Plus className="h-4 w-4" />
-          {importing ? "Đang tải…" : copy.music.import}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            className={cn("btn btn-secondary shrink-0", backgroundMode && "border-accent text-accent")}
+            onClick={toggleBackgroundMode}
+            aria-pressed={backgroundMode}
+            title={backgroundMode ? "Tắt chế độ phát nền tương thích YouTube" : "Bật chế độ phát nền tương thích YouTube"}
+          >
+            <AudioLines className="h-4 w-4" />
+            {backgroundMode ? "Phát nền tương thích: bật" : "Phát nền tương thích"}
+          </button>
+          <label className="btn btn-secondary shrink-0 cursor-pointer">
+            <Plus className="h-4 w-4" /> Thêm file
+            <input
+              className="sr-only"
+              type="file"
+              accept="audio/*"
+              multiple
+              onChange={(event) => {
+                Array.from(event.target.files || []).forEach((file) => uploadMutation.mutate(file));
+                event.target.value = "";
+              }}
+            />
+          </label>
+          <button className="btn btn-primary shrink-0" onClick={() => setImportOpen(true)} disabled={importing}>
+            <Download className="h-4 w-4" /> {importing ? "Đang tải…" : copy.music.import}
+          </button>
+        </div>
       </div>
 
       {notice ? (
@@ -138,10 +207,35 @@ export function MusicPage() {
               <Clock3 className="h-3.5 w-3.5" />
               {totalMinutes} phút
             </div>
+            <select className="input w-full sm:w-auto" value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp">
+              <option value="added">Mới nhất</option>
+              <option value="title">Tiêu đề</option>
+              <option value="duration">Thời lượng</option>
+              <option value="favorites">Yêu thích</option>
+            </select>
+            <select className="input w-full sm:w-auto" value={mood} onChange={(event) => setMood(event.target.value)} aria-label="Playlist theo mood">
+              <option value="">Mọi mood</option>
+              <option value="tập trung">Tập trung</option>
+              <option value="ngủ">Ngủ</option>
+              <option value="hành động">Hành động</option>
+            </select>
           </div>
+          {selectedIds.length ? (
+            <div className="border-b border-line px-4 py-3">
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  if (window.confirm(`Xoá ${selectedIds.length} bài đã chọn?`)) bulkDeleteMutation.mutate(selectedIds);
+                }}
+              >
+                <Trash2 className="h-4 w-4" /> Xoá đã chọn ({selectedIds.length})
+              </button>
+            </div>
+          ) : null}
 
           <div className="border-b border-line p-4">
-            <div className="relative">
+          <div className="flex gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
               <input
                 className="input pl-9"
@@ -151,6 +245,7 @@ export function MusicPage() {
                 onChange={(event) => setQuery(event.target.value)}
               />
             </div>
+          </div>
           </div>
 
           {musicQuery.isLoading ? (
@@ -175,25 +270,57 @@ export function MusicPage() {
           ) : (
             <ul className="divide-y divide-line">
               {filtered.map((track, index) => {
-                const selected = track.id === current?.id;
+                const selectedTrack = track.id === current?.id;
+                const checked = selectedIds.includes(track.id);
                 return (
-                  <li key={track.id} className={cn("group flex min-w-0 items-center gap-3 px-4 py-3 transition-colors sm:px-5", selected ? "bg-accent-soft/40" : "hover:bg-surface-2/70")}>
+                  <li key={track.id} className={cn("group flex min-w-0 items-center gap-3 px-4 py-3 transition-colors sm:px-5", selectedTrack ? "bg-accent-soft/40" : "hover:bg-surface-2/70")}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => setSelectedIds((ids) => checked ? ids.filter((id) => id !== track.id) : [...ids, track.id])}
+                      aria-label={`Chọn ${track.title}`}
+                    />
                     <span className="hidden w-5 shrink-0 text-center text-xs tabular-nums text-faint sm:block">{index + 1}</span>
                     <button
                       className={cn(
                         "focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-full",
-                        selected ? "bg-accent text-accent-ink" : "bg-surface-2 text-muted group-hover:text-ink",
+                        selectedTrack ? "bg-accent text-accent-ink" : "bg-surface-2 text-muted group-hover:text-ink",
                       )}
-                      onClick={() => (selected ? toggle() : playTrack(track))}
-                      aria-label={selected && playing ? copy.music.pause : copy.music.play}
+                      onClick={() => (selectedTrack ? toggle() : playTrack(track))}
+                      aria-label={selectedTrack && playing ? copy.music.pause : copy.music.play}
                     >
-                      {selected && playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
+                      {selectedTrack && playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
                     </button>
                     <button className="min-w-0 flex-1 text-left" onClick={() => playTrack(track)}>
-                      <div className={cn("truncate text-sm font-semibold", selected ? "text-accent" : "text-ink")}>{track.title}</div>
+                      <div className={cn("truncate text-sm font-semibold", selectedTrack ? "text-accent" : "text-ink")}>{track.title}</div>
                       <div className="mt-0.5 truncate text-xs text-muted">{track.artist || copy.music.local}</div>
                     </button>
                     <span className="shrink-0 text-xs tabular-nums text-faint">{formatDuration(track.duration)}</span>
+                    <button
+                      className={cn("focus-ring rounded-lg p-2", track.favorite ? "text-red-500" : "text-faint hover:text-red-500")}
+                      onClick={() => updateMutation.mutate({ id: track.id, patch: { favorite: !track.favorite } })}
+                      aria-label={track.favorite ? "Bỏ yêu thích" : "Yêu thích"}
+                    >
+                      <Heart className="h-4 w-4" fill={track.favorite ? "currentColor" : "none"} />
+                    </button>
+                    <button
+                      className="focus-ring rounded-lg p-2 text-faint hover:text-ink"
+                      onClick={() => {
+                        const title = window.prompt("Tiêu đề", track.title);
+                        if (title === null) return;
+                        const artist = window.prompt("Nghệ sĩ", track.artist);
+                        if (artist !== null) {
+                          const moods = window.prompt("Mood (phân cách bằng dấu phẩy)", track.moods.join(", "));
+                          updateMutation.mutate({
+                            id: track.id,
+                            patch: { title, artist, moods: moods === null ? track.moods : moods.split(",").map((value) => value.trim()).filter(Boolean) },
+                          });
+                        }
+                      }}
+                      aria-label="Sửa metadata"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
                     <button
                       className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-faint opacity-100 hover:bg-red-500/10 hover:text-danger sm:opacity-0 sm:group-hover:opacity-100"
                       onClick={() => {
@@ -255,13 +382,16 @@ export function MusicPage() {
                 <button
                   className={cn(
                     "focus-ring flex w-full items-center justify-between rounded-xl border px-3 py-2 text-sm font-medium",
-                    loop ? "border-accent/30 bg-accent-soft text-accent" : "border-line bg-surface-2 text-muted",
+                    loop !== "off" ? "border-accent/30 bg-accent-soft text-accent" : "border-line bg-surface-2 text-muted",
                   )}
-                  onClick={() => setLoop(!loop)}
-                  aria-pressed={loop}
+                  onClick={() => setLoop(loop === "off" ? "one" : loop === "one" ? "all" : "off")}
+                  aria-pressed={loop !== "off"}
                 >
-                  <span>{copy.music.loop}</span>
-                  <span className={cn("h-2.5 w-2.5 rounded-full", loop ? "bg-accent" : "bg-faint")} />
+                  <span className="flex items-center gap-2">
+                    {loop === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
+                    {loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
+                  </span>
+                  <span className={cn("h-2.5 w-2.5 rounded-full", loop !== "off" ? "bg-accent" : "bg-faint")} />
                 </button>
               </div>
             </div>

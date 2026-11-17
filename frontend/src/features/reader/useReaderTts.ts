@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getTtsStatus, synthesizeTts, synthesizeTtsStream } from "../../lib/api";
+import { registerMediaSource } from "../mediaController.mjs";
 import {
   clearMarks,
   highlightParagraph,
@@ -55,6 +56,10 @@ export function useReaderTts({
   onEnd?: () => void;
 }) {
   const [state, setState] = useState<TtsState>("idle");
+  const stateRef = useRef(state);
+  const pauseRef = useRef<() => void>(() => undefined);
+  const resumeRef = useRef<() => void>(() => undefined);
+  stateRef.current = state;
   const [error, setError] = useState("");
   const [currentItem, setCurrentItemState] = useState<number | null>(null);
   const [voice, setVoiceState] = useState(storedVoice);
@@ -437,6 +442,14 @@ export function useReaderTts({
     try { localStorage.setItem(RATE_KEY, String(clamped)); } catch { /* ignore */ }
     if (audioRef.current) audioRef.current.playbackRate = clamped;
   }, []);
+
+  pauseRef.current = pause;
+  resumeRef.current = resume;
+  useEffect(() => registerMediaSource("tts", {
+    isPlaying: () => stateRef.current === "playing",
+    pause: () => pauseRef.current(),
+    resume: () => resumeRef.current(),
+  }), []);
 
   useEffect(() => () => { stop(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

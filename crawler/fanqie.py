@@ -178,12 +178,17 @@ def load_archive_dump(session, bid, chapters):
     if not meta:
         print("[fanqie] archive.org dump unavailable; using reader pages")
         return
-    names = [f["name"] for f in meta.get("files", []) if f.get("name", "").endswith(".txt")]
-    if not names:
+    dumps = [f for f in meta.get("files", []) if f.get("name", "").endswith(".txt")]
+    if not dumps:
         return
-    urls = [f"https://archive.org/download/fanqienovel-{bid}/{quote(names[0])}"]
+    # The archive keeps daily snapshots.  Always take the newest one: the
+    # first file is the oldest and can predate the final chapters.
+    latest = max(dumps, key=lambda f: (f.get("mtime") or 0, f.get("name", "")))
+    latest_name = latest["name"]
+    print(f"[fanqie] archive dump: {latest_name} ({latest.get('size', '?')} bytes)")
+    urls = [f"https://archive.org/download/fanqienovel-{bid}/{quote(latest_name)}"]
     if meta.get("d1"):
-        urls.append(f"https://{meta['d1']}/0/items/fanqienovel-{bid}/{quote(names[0])}")
+        urls.append(f"https://{meta['d1']}/0/items/fanqienovel-{bid}/{quote(latest_name)}")
     text = None
     for url in urls:
         for attempt in range(3):

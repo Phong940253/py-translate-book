@@ -12,18 +12,23 @@ Covers:
           old rules.json files (string keys, no hash, no last_seen) still load.
   GR-7  : Translator injects scoped rules within rules_prompt_max_chars and
           skips the analysis LLM call when the stored hash matches.
+  GR-8  : section 5) Relationships lands in the owning character's entry
+          (type + label), is rendered/scoped/budgeted in the prompt, survives a
+          save/load round trip and keeps hand-edits winning.
 """
 import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from translator.engines.base import TranslationEngine
 from translator.global_rules import (
+    RELATION_HEAD,
     CharacterEntry,
     GlobalRulesManager,
 )
@@ -40,9 +45,22 @@ CHAPTER_ANALYSIS = (
     "4) Default fallback: tôi - người khác"
 )
 
+CHAPTER_ANALYSIS_WITH_RELATIONS = CHAPTER_ANALYSIS + (
+    "\n5) Relationships:\n"
+    "Bạch Thanh Hạ -> Lục Viễn Thu: người yêu: xưng anh/em\n"
+    "Lục Viễn Thu -> Bạch Thanh Hạ: thanh mai trúc mã\n"
+)
+
 
 def _manager(tmpdir, name="rules.json"):
     return GlobalRulesManager(path=os.path.join(tmpdir, name))
+
+
+def _bump_mtime(path):
+    """Force a visible mtime change — hand-edit detection is mtime based and
+    a file rewritten twice inside the same clock tick looks untouched."""
+    now = time.time()
+    os.utime(path, (now, now + 5))
 
 
 def _fill(mgr, count, calls_per_char=8):
@@ -154,6 +172,11 @@ class TestCharsInAnalysis(unittest.TestCase):
         )
         self.assertEqual(GlobalRulesManager.chars_in_analysis(""), set())
 
+    def test_relationships_section_yields_names_but_never_the_header(self):
+        found = GlobalRulesManager.chars_in_analysis(CHAPTER_ANALYSIS_WITH_RELATIONS)
+        self.assertEqual(found, {"Bạch Thanh Hạ", "Lục Viễn Thu"})
+        self.assertNotIn("Relationships", found)
+
 
 class TestAnalysisPersistence(unittest.TestCase):
     def setUp(self):
@@ -215,9 +238,165 @@ class TestAnalysisPersistence(unittest.TestCase):
         self.assertEqual(mgr.state.characters["Bạch Thanh Hạ"].last_seen, 9)
 
 
+class TestRelations(unittest.TestCase):
+    """GR-8: relationships share the character entry (merged schema)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "book.rules.json")
+        self.mgr = GlobalRulesManager(self.path)
+        self.mgr.merge_from_analysis(
+            CHAPTER_ANALYSIS_WITH_RELATIONS, chapter_number=4, content_hash="h4"
+        )
+
+    def test_merge_lands_in_the_owning_character_entry(self):
+        entry = self.mgr.state.characters["Bạch Thanh Hạ"]
+        self.assertEqual(
+            entry.relations["Lục Viễn Thu"],
+            {"type": "người yêu", "label": "người yêu: xưng anh/em"},
+        )
+        # "A -> B: kind" without a detail → type and label are the kind
+        back = self.mgr.state.characters["Lục Viễn Thu"]
+        self.assertEqual(
+            back.relations["Bạch Thanh Hạ"],
+            {"type": "thanh mai trúc mã", "label": "thanh mai trúc mã"},
+        )
+        # addresses and relationships stay independent facts
+        self.assertEqual(entry.calls["Lục Viễn Thu"], "tôi - anh")
+
+    def test_relation_targets_outside_section_1_become_characters(self):
+        mgr = _manager(self.tmp)
+        mgr.merge_from_analysis(
+            "1) Characters: Bạch Thanh Hạ\n"
+            "5) Relationships:\n"
+            "Bạch Thanh Hạ -> Tài xế: hàng xóm\n",
+            chapter_number=2,
+        )
+        self.assertIn("Tài xế", mgr.state.characters)
+        # …so the pair is not scoped out of a chapter that mentions both
+        self.assertIn(
+            "Tài xế",
+            mgr.to_prompt_text(only={"Bạch Thanh Hạ", "Tài xế"}),
+        )
+
+    def test_prompt_renders_the_relationship_section(self):
+        text = self.mgr.to_prompt_text()
+        self.assertIn(RELATION_HEAD, text)
+        self.assertIn("Bạch Thanh Hạ -> Lục Viễn Thu: người yêu: xưng anh/em", text)
+        self.assertIn("Lục Viễn Thu -> Bạch Thanh Hạ: thanh mai trúc mã", text)
+
+    def test_prompt_scopes_out_a_pair_that_is_half_in_the_chapter(self):
+        one = self.mgr.to_prompt_text(only={"Bạch Thanh Hạ"})
+        self.assertNotIn(RELATION_HEAD, one)
+        both = self.mgr.to_prompt_text(only={"Bạch Thanh Hạ", "Lục Viễn Thu"})
+        self.assertIn(RELATION_HEAD, both)
+
+    def test_budget_drops_the_relation_block_before_the_tail(self):
+        _fill(self.mgr, count=60)
+        text = self.mgr.to_prompt_text(budget=400)
+        self.assertLessEqual(len(text), 400)
+        self.assertNotIn(RELATION_HEAD, text)   # newest rules are the first cut
+        self.assertIn("Default fallback: tôi - người khác", text)
+
+    def test_conflicting_relation_keeps_the_first_value(self):
+        self.mgr.merge_from_analysis(
+            "1) Characters: Bạch Thanh Hạ, Lục Viễn Thu\n"
+            "5) Relationships:\n"
+            "Bạch Thanh Hạ -> Lục Viễn Thu: vợ chồng\n",
+            chapter_number=9,
+        )
+        entry = self.mgr.state.characters["Bạch Thanh Hạ"]
+        self.assertEqual(entry.relations["Lục Viễn Thu"]["type"], "người yêu")
+
+    def test_round_trip_through_the_json_file(self):
+        self.mgr.save()
+        reloaded = GlobalRulesManager(self.path)
+        reloaded.load()
+        self.assertEqual(
+            reloaded.state.characters["Bạch Thanh Hạ"].relations["Lục Viễn Thu"],
+            {"type": "người yêu", "label": "người yêu: xưng anh/em"},
+        )
+        # the file itself carries relations inside the character object
+        with open(self.path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertIn(
+            "relations", data["characters"]["Bạch Thanh Hạ"],
+            "relations must be merged into characters, not stored top-level",
+        )
+        self.assertNotIn("relations", data)
+
+    def test_hand_edited_relations_win_over_the_next_save(self):
+        self.mgr.save()
+        with open(self.path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        chars = data["characters"]
+        chars["Bạch Thanh Hạ"]["relations"] = {
+            "Lục Viễn Thu": "bạn thân",
+            "Người lạ": {"type": "hàng xóm", "label": "hàng xóm cũ"},
+        }
+        chars["Tân Nhân Vật"] = {"names": [], "calls": {}, "pronouns": {},
+                                 "relations": {"Bạch Thanh Hạ": "con nuôi"},
+                                 "notes": "", "last_seen": 0}
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+        _bump_mtime(self.path)
+
+        self.mgr.save()   # machine save must not revert the hand edits
+
+        reloaded = GlobalRulesManager(self.path)
+        reloaded.load()
+        relations = reloaded.state.characters["Bạch Thanh Hạ"].relations
+        self.assertEqual(relations["Lục Viễn Thu"], {"type": "bạn thân",
+                                                     "label": "bạn thân"})
+        self.assertEqual(relations["Người lạ"]["type"], "hàng xóm")
+        self.assertIn("Tân Nhân Vật", reloaded.state.characters)
+        self.assertEqual(
+            reloaded.state.characters["Tân Nhân Vật"].relations,
+            {"Bạch Thanh Hạ": {"type": "con nuôi", "label": "con nuôi"}},
+        )
+
+    def test_sanitize_drops_unmappable_relation_targets_and_keeps_known_ones(self):
+        self.mgr.state.characters["Bạch Thanh Hạ"].relations["白清夏"] = {
+            "type": "người yêu", "label": "người yêu",
+        }
+        stats = self.mgr.sanitize()
+        entry = self.mgr.state.characters["Bạch Thanh Hạ"]
+        self.assertNotIn("白清夏", entry.relations)
+        self.assertEqual(stats["relations_dropped"], 1)
+        # a dangling (still unknown) target is materialised, not lost
+        entry.relations["Người lạ"] = {"type": "hàng xóm", "label": "hàng xóm"}
+        self.mgr.sanitize()
+        self.assertIn("Người lạ", self.mgr.state.characters)
+
+    def test_rename_moves_relationship_alongside_the_character(self):
+        from names_tool import _rename_key, _rename_relations
+
+        renamed = _manager(self.tmp)
+        renamed.state.characters["Bạch Thanh Hạ"] = CharacterEntry(
+            relations={"Lục Viễn Thu": {"type": "người yêu", "label": "người yêu"}},
+        )
+        renamed.state.characters["Lục Viễn Thu"] = CharacterEntry(
+            relations={"Bạch Thanh Hạ": {"type": "người yêu", "label": "người yêu"}},
+        )
+        state = renamed.state
+        self.assertTrue(_rename_key(state, "Bạch Thanh Hạ", "Bạch Hạ"))
+        # the owner's own pairs travelled with the entry…
+        self.assertEqual(
+            state.characters["Bạch Hạ"].relations["Lục Viễn Thu"]["type"],
+            "người yêu",
+        )
+        # …and everyone else's relation *to* it was repointed
+        self.assertEqual(_rename_relations(state, "Bạch Thanh Hạ", "Bạch Hạ"), 1)
+        self.assertEqual(
+            state.characters["Lục Viễn Thu"].relations["Bạch Hạ"]["type"],
+            "người yêu",
+        )
+        self.assertNotIn("Bạch Thanh Hạ", state.characters["Lục Viễn Thu"].relations)
+
+
 class AnalyzingEngine(TranslationEngine):
     """Engine that can analyse — records how often it was asked to."""
-
     def __init__(self):
         super().__init__(from_lang="ZH", to_lang="VI")
         self.analysis_calls = 0
@@ -238,6 +417,14 @@ class PlainEngine(TranslationEngine):
 
     def translate(self, text):
         return text
+
+
+class RelationsEngine(AnalyzingEngine):
+    """Analyses return a chapter that carries section 5) Relationships."""
+
+    def analyze_chapter_consistency(self, excerpt):
+        self.analysis_calls += 1
+        return CHAPTER_ANALYSIS_WITH_RELATIONS
 
 
 class TestChapterRulesPrompt(unittest.TestCase):
@@ -267,6 +454,20 @@ class TestChapterRulesPrompt(unittest.TestCase):
         self.assertLessEqual(len(rules), 4000)
         self.assertIn("Bạch Thanh Hạ", rules)
         self.assertIn("Default fallback: tôi - người khác", rules)
+
+    def test_relations_reach_the_chapter_rules_prompt(self):
+        rules = self._translator(RelationsEngine())._analyze_chapter_consistency(
+            self.content, chapter_number=7
+        )
+        self.assertIn(RELATION_HEAD, rules)
+        self.assertIn("Bạch Thanh Hạ -> Lục Viễn Thu: người yêu: xưng anh/em", rules)
+        # …and they are persisted inside the character entry of the rules file
+        with open(self.path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+        self.assertEqual(
+            saved["characters"]["Bạch Thanh Hạ"]["relations"]["Lục Viễn Thu"]["type"],
+            "người yêu",
+        )
 
     def test_second_run_reuses_the_stored_analysis(self):
         first = AnalyzingEngine()

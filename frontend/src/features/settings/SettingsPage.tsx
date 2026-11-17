@@ -10,6 +10,7 @@ const themes: { id: Theme; label: string; swatch: string }[] = [
   { id: "light", label: "Sáng", swatch: "bg-[#f3f5f8]" },
   { id: "sepia", label: "Sepia", swatch: "bg-[#f3ead9]" },
   { id: "dark", label: "Tối", swatch: "bg-[#151a22]" },
+  { id: "dark-sepia", label: "Tối · Sepia", swatch: "bg-[linear-gradient(135deg,#11100d_55%,#d3a66a_55%)]" },
   { id: "black", label: "Đen", swatch: "bg-black" },
   { id: "system", label: "Theo hệ thống", swatch: "bg-[linear-gradient(135deg,#f3f5f8_50%,#151a22_50%)]" },
   { id: "custom", label: "Tự chọn", swatch: "bg-[linear-gradient(135deg,#f7f3e8_50%,#312b22_50%)]" },

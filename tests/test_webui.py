@@ -155,6 +155,7 @@ class TestWebUI(unittest.TestCase):
         dn_mod.DiscordNotifier.send_translation_completed = staticmethod(lambda **k: None)
 
         from webui import app as webui_app
+        from webui import app_v2
         from webui.jobs import JobRegistry
 
         # Isolate jobs in a temp registry so test jobs don't persist in the real
@@ -162,6 +163,9 @@ class TestWebUI(unittest.TestCase):
         self._orig_registry = webui_app.registry
         webui_app.registry = JobRegistry(self.tmp)
         self.addCleanup(setattr, webui_app, "registry", self._orig_registry)
+        self._orig_v2_registry = app_v2.registry
+        app_v2.registry = webui_app.registry
+        self.addCleanup(setattr, app_v2, "registry", self._orig_v2_registry)
 
         self.app = webui_app.app
         self.app.config["TESTING"] = True
@@ -1977,6 +1981,47 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(st["state"], "stopped")
         self.assertEqual(len(stub.calls), 1)   # held piece done, then stopped
 
+    def test_translation_enqueues_tts_cache_without_waiting_for_it(self):
+        import threading
+
+        from webui import core_runner
+
+        job = self.registry.create({
+            "engine": "openai",
+            "input": self.src,
+            "output": self.out,
+            "tts_disk_cache": True,
+        })
+        cache_started = threading.Event()
+        release_cache = threading.Event()
+        translation_progressed = threading.Event()
+
+        def fake_cache(*_args, **_kwargs):
+            cache_started.set()
+            self.assertTrue(release_cache.wait(2))
+
+        def fake_translation(_config, progress_cb, **_kwargs):
+            progress_cb("chapter_done", {"chapter_number": 1})
+            progress_cb("chapter_done", {"chapter_number": 2})
+            translation_progressed.set()
+            return {"chapters": 2}
+
+        worker = threading.Thread(
+            target=core_runner._run,
+            args=(self.registry, job, dict(job.params)),
+            daemon=True,
+        )
+        with mock.patch.object(core_runner, "run_translation", fake_translation), \
+                mock.patch.object(core_runner, "_pre_render_tts_chapter_cache", fake_cache):
+            worker.start()
+            self.assertTrue(cache_started.wait(2))
+            self.assertTrue(translation_progressed.wait(2))
+            release_cache.set()
+            worker.join(2)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(job.status, "done")
+
     def test_read_page_bootstraps_tts_disk_cache(self):
         path = self._reader_epub()
         with self._warm_noop():
@@ -2494,6 +2539,25 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertIn('status: "running"', body)
         self.assertIn('"current_chapter": 4', body)
 
+    def test_job_update_returns_persisted_payload_for_stopped_job(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": self.out}
+        )
+        job.status = "stopped"
+        self.registry.save(job)
+
+        response = self.client.patch(
+            f"/api/v2/jobs/{job.id}",
+            json={"description": "resume later", "tts_disk_cache": True},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_json()
+        self.assertEqual(body["job"]["id"], job.id)
+        self.assertEqual(body["job"]["status"], "stopped")
+        self.assertEqual(body["job"]["params"]["description"], "resume later")
+        self.assertTrue(body["job"]["params"]["tts_disk_cache"])
+
     def test_job_state_endpoint_reads_persisted_progress(self):
         job = self.registry.create(
             {"engine": "openai", "input": self.src, "output": self.out}
@@ -2546,6 +2610,14 @@ writeWav(path.join(out, 'in.wav'), x);
                             "names": ["Bạch Thanh Hạ"],
                             "calls": {"Lục Viễn Thu": "tôi - anh"},
                             "pronouns": {},
+                            # quan hệ nằm trong nhân vật (schema gộp)
+                            "relations": {
+                                "Lục Viễn Thu": {
+                                    "type": "người yêu",
+                                    "label": "người yêu: xưng anh/em",
+                                },
+                                "Người lạ": "hàng xóm",
+                            },
                             "notes": "",
                         },
                         "Lục Viễn Thu": {
@@ -2583,11 +2655,24 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertIsNone(data["meta"]["chapter"])
         self.assertEqual(data["meta"]["total_characters"], 3)
         self.assertIn("5", data["analyses"])
+        # relationships travel inside their character, never as a sibling key
+        self.assertNotIn("relations", data)
+        rels = data["characters"]["Bạch Thanh Hạ"]["relations"]
+        self.assertEqual(rels["Lục Viễn Thu"]["type"], "người yêu")
+        # a bare string written by hand is normalised on load
+        self.assertEqual(
+            rels["Người lạ"], {"type": "hàng xóm", "label": "hàng xóm"}
+        )
+        self.assertEqual(data["characters"]["Lục Viễn Thu"].get("relations", {}), {})
 
         # Scoped payload: only chapter 5's characters + only its analysis.
         data = self.client.get(f"/api/jobs/{job.id}/rules?chapter=5").get_json()
         self.assertEqual(set(data["characters"]), {"Bạch Thanh Hạ", "Lục Viễn Thu"})
         self.assertNotIn("Người lạ", data["characters"])
+        # a returned character keeps its whole relationship profile
+        self.assertIn(
+            "Lục Viễn Thu", data["characters"]["Bạch Thanh Hạ"]["relations"]
+        )
         self.assertEqual(data["meta"]["chapter"], 5)
         self.assertEqual(data["meta"]["returned_characters"], 2)
         self.assertTrue(data["meta"]["has_analysis"])

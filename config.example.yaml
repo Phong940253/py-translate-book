@@ -9,9 +9,9 @@
 
 # --- OpenAI (engine: "openai") ---
 openai:
-  api_key: "sk-..."          # required for the openai engine
-  model: gpt-5.4-mini        # default model (form "Model" trên Job có thể để trống hoặc ghi đè)
-  models:                    # danh sách gợi ý cho dropdown Model (tuỳ chọn)
+  api_key: "sk-..." # required for the openai engine
+  model: gpt-5.4-mini # default model (form "Model" trên Job có thể để trống hoặc ghi đè)
+  models: # danh sách gợi ý cho dropdown Model (tuỳ chọn)
     - gpt-5.5
     - gpt-5.4-mini
     - gpt-5.3
@@ -21,9 +21,9 @@ openai:
 
 # --- Google Gemini (engine: "gemini") ---
 gemini:
-  api_key: "AIza..."         # required for the gemini engine
+  api_key: "AIza..." # required for the gemini engine
   model: gemini-3.5-flash-lite
-  analysis_model: gemini-3.5-flash-lite   # model dùng để phân tích consistency (tuỳ chọn)
+  analysis_model: gemini-3.5-flash-lite # model dùng để phân tích consistency (tuỳ chọn)
   models:
     - gemini-3.7-flash
     - gemini-3.6-flash
@@ -38,10 +38,10 @@ gemini:
 webai:
   base_url: "http://localhost:6969"
   endpoint: "/v1/chat/completions"
-  model: "gemini-flash"      # <- change to a name your WebAI server accepts
-  api_key: ""                # only if your server requires it
+  model: "gemini-flash" # <- change to a name your WebAI server accepts
+  api_key: "" # only if your server requires it
   timeout_seconds: 240
-  chat_mode: true            # keep conversation state across chunks
+  chat_mode: true # keep conversation state across chunks
   chat_start_endpoint: "/gemini"
   chat_continue_endpoint: "/gemini-chat"
   chat_reset_every_chunks: 30
@@ -105,15 +105,26 @@ ollama:
 
 # --- Translation behavior ---
 translation:
-  fallback_max_chunk_size: 6000          # split oversized chunks to fit the model
-  html_structure_similarity_threshold: 0.7  # tolerate minor HTML drift after translate
-  max_tries: 0                            # 0 = use engine default cap (30 retries)
-  custom_prompt: ""                       # optional global prompt override
+  fallback_max_chunk_size: 6000 # split oversized chunks to fit the model
+  html_structure_similarity_threshold: 0.7 # tolerate minor HTML drift after translate
+  paragraph_completeness_ratio: 0.9 # reject responses missing more than 10% of source paragraphs
+  max_tries: 1000 # 0 = use engine default cap (30 retries)
+  custom_prompt: "" # optional global prompt override
+
+  # --- Segment mode (default) ---
+  # The chapter is cut into numbered text segments, sent as JSON
+  # {"segments":[{"id":1,"text":"..."}]} and put back into the untouched
+  # HTML by id. No tag ever reaches the model, and a missing/extra/duplicate
+  # id is detected and retried instead of corrupting the chapter.
+  segment_translation:
+    enabled: true # false = legacy raw-HTML chunk pipeline
+    max_chars: 2000 # max source characters per JSON request
+    max_segments: 80 # max segments per JSON request
 
   illustration:
     enabled: false
-    provider: "webai"                     # which engine produces images
-    model: "gemini-flash"                 # image model name forwarded to WebAI
+    provider: "webai" # which engine produces images
+    model: "gemini-flash" # image model name forwarded to WebAI
     webai_image_endpoint: "/v1/chat/completions"
     every_n_chunks: 3
     max_images_per_chapter: 3
@@ -127,7 +138,7 @@ translation:
     default_alt_text: "Minh hoa noi dung"
 
   consistency:
-    enabled: true                         # keep names/address-forms consistent across chapters
+    enabled: true # keep names/address-forms consistent across chapters
     previous_translated_window: 1
     next_source_window: 1
     analysis_max_chars: 30000
@@ -137,5 +148,5 @@ translation:
 # --- Discord notifications ---
 discord:
   enabled: true
-  webhook_url: "https://discord.com/api/webhooks/..."   # your webhook URL
-  mention_user_id: ""                      # optional Discord user ID to @mention on finish
+  webhook_url: "https://discord.com/api/webhooks/..." # your webhook URL
+  mention_user_id: "" # optional Discord user ID to @mention on finish

@@ -15,6 +15,7 @@ import { MusicPage } from "./features/music/MusicPage";
 import { MusicPlayer } from "./features/music/MusicPlayer";
 import { ReaderPage } from "./features/reader/ReaderPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { StatisticsPage } from "./features/statistics/StatisticsPage";
 import { ThemeProvider } from "./lib/theme";
 import { LanguageProvider, useLanguage } from "./lib/language";
 import { translateDocument } from "./lib/copy";
@@ -75,6 +76,7 @@ export default function App() {
                 <Route path="config/settings" element={<ConfigSettingsPage />} />
                 <Route path="config" element={<AdvancedConfigPage />} />
                 <Route path="settings" element={<SettingsPage />} />
+                <Route path="statistics" element={<StatisticsPage />} />
                 <Route path="*" element={<NotFound />} />
               </Route>
               <Route path="read" element={<ReaderPage />} />

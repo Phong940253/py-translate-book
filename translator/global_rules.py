@@ -1,8 +1,12 @@
 """Global cross-chapter rules manager for translation consistency.
 
-Maintains a cumulative character dictionary + addressing rules that evolve
-as the translator processes each chapter.  Rules are persisted to disk so
-they survive server restarts and can be inspected/edited by the user.
+Maintains a cumulative character dictionary that evolves as the translator
+processes each chapter.  Each entry holds the xưng-hô rules (``calls``), the
+pronoun defaults (``pronouns``) **and its relationships** (``relations``:
+bố con, vợ chồng, hàng xóm, bạn thân, thanh mai trúc mã, người yêu, …), so a
+character and everything known about them live in one object.  Rules are
+persisted to disk so they survive server restarts and can be inspected/edited
+by the user.
 
 The dictionary grows without bound (78k+ characters on a long book), so the
 prompt text is *scoped* to the characters of the chapter being translated
@@ -85,6 +89,9 @@ _MIXED_GARBLE_RE = re.compile(
 # Latin letters incl. Vietnamese: a CJK string carrying any of these is
 # mixed-script garble from the engine ("Thẩm梨初"), not source text.
 _LATIN_RE = re.compile(r"[A-Za-zÀ-ỹ]")
+
+# Section header for the relationship block inside <CHAPTER_RULES>.
+RELATION_HEAD = "Relationships (quan hệ — global, must follow consistently):"
 
 
 def has_cjk(text: str) -> bool:
@@ -270,12 +277,66 @@ def _target_in_scope(target: str, scope: set[str]) -> bool:
     return any(part.strip() in scope for part in target.split(","))
 
 
+def _norm_relations(raw) -> dict[str, dict[str, str]]:
+    """Keep one character's relationship map well-formed: ``{other: {"type", "label"}}``.
+
+    ``type`` is the short category the model/user picked (bố con, vợ chồng,
+    hàng xóm, bạn thân, thanh mai trúc mã, người yêu, đồng nghiệp, …), ``label``
+    the free-text line rendered into the prompt.  A bare string value
+    (``{"Thẩm Lê Sơ": "người yêu"}``) is accepted — hand-editing
+    ``rules.json`` is the normal way to add a relation the analysis never saw.
+    """
+    out: dict[str, dict[str, str]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for target, info in raw.items():
+        target_key = str(target or "").strip()
+        if not target_key:
+            continue
+        if isinstance(info, str):
+            info = {"type": info, "label": info}
+        if not isinstance(info, dict):
+            continue
+        rel_type = str(info.get("type") or "").strip()
+        label = str(info.get("label") or "").strip()
+        if not rel_type and label:
+            # "người yêu: xưng anh/em" → type "người yêu"
+            rel_type = label.split(":", 1)[0].strip()
+        if not rel_type and not label:
+            continue
+        out[target_key] = {"type": rel_type, "label": label}
+    return out
+
+
+def _relation_text(info: dict) -> str:
+    """Render one relation for the prompt without repeating the category.
+
+    ``type="người yêu", label="xưng anh/em"`` → ``"người yêu: xưng anh/em"``;
+    a label that already carries the category (or is the only value) is
+    printed verbatim.
+    """
+    rel_type = str((info or {}).get("type") or "").strip()
+    label = str((info or {}).get("label") or "").strip()
+    if not label:
+        return rel_type
+    if not rel_type or label == rel_type or label.startswith(rel_type):
+        return label
+    return f"{rel_type}: {label}"
+
+
 @dataclass
 class CharacterEntry:
-    """A single character's addressing profile."""
+    """A single character's addressing + relationship profile."""
     names: list[str] = field(default_factory=list)       # aliases / names used in text
     calls: dict[str, str] = field(default_factory=dict)  # {target_name: "xung hô"}
     pronouns: dict[str, str] = field(default_factory=dict)  # {context: "pronoun"}
+    # Quan hệ với nhân vật khác — {other_name: {"type", "label"}} where "type"
+    # is a short category (bố con, vợ chồng, hàng xóm, bạn thân, thanh mai
+    # trúc mã, người yêu, đồng nghiệp, sư phụ - đồ đệ, …) and "label" the
+    # free-text detail.  Lives next to ``calls`` on purpose: the relationship
+    # ("hai người là người yêu") and the xưng hô derived from it are separate
+    # facts and are edited independently.
+    relations: dict[str, dict[str, str]] = field(default_factory=dict)
     notes: str = ""
     last_seen: int = 0   # chapter that last mentioned this character (recency)
 
@@ -337,6 +398,7 @@ class GlobalRulesState:
                 names=entry_d.get("names", []),
                 calls=entry_d.get("calls", {}),
                 pronouns=entry_d.get("pronouns", {}),
+                relations=_norm_relations(entry_d.get("relations")),
                 notes=entry_d.get("notes", ""),
                 last_seen=int(entry_d.get("last_seen", 0) or 0),
             )
@@ -411,10 +473,10 @@ class GlobalRulesManager:
             self._state = GlobalRulesState()
 
     def _refresh_user_fields_from_disk(self) -> None:
-        """Let hand-edits win: re-read ``name_glossary``/``name_whitelist``
-        from disk when the file changed under us, so saving the (machine
-        owned) analyses never reverts an edit the user made in their editor.
-        Lock held."""
+        """Let hand-edits win: re-read ``name_glossary``/``name_whitelist`` and
+        every character's ``relations`` from disk when the file changed under
+        us, so saving the (machine owned) analyses never reverts an edit the
+        user made in their editor.  Lock held."""
         try:
             mtime = os.path.getmtime(self._path)
         except OSError:
@@ -425,7 +487,7 @@ class GlobalRulesManager:
             with open(self._path, encoding="utf-8") as f:
                 data = json.load(f)
         except Exception as exc:
-            logging.warning("Could not re-read user name fields: %s", exc)
+            logging.warning("Could not re-read user-owned fields: %s", exc)
             return
         if "name_glossary" in data:
             disk_glossary = _norm_glossary(data.get("name_glossary"))
@@ -441,6 +503,33 @@ class GlobalRulesManager:
                 logging.info("Adopting hand-edited name_whitelist from disk (%d entries)",
                              len(disk_whitelist))
                 self._state.name_whitelist = disk_whitelist
+        # Relationships live inside ``characters`` now, so they are adopted
+        # per character: an edited pair wins, a pair the user deleted stays
+        # deleted, and a character entry the user added by hand survives too.
+        # Entries without a ``relations`` key (legacy files) are left alone.
+        disk_characters = data.get("characters")
+        if isinstance(disk_characters, dict):
+            adopted = 0
+            for name, raw in disk_characters.items():
+                if not isinstance(raw, dict) or "relations" not in raw:
+                    continue
+                disk_relations = _norm_relations(raw.get("relations"))
+                entry = self._state.characters.get(name)
+                if entry is None:
+                    if disk_relations:
+                        self._state.characters[name] = CharacterEntry(
+                            relations=disk_relations
+                        )
+                        adopted += 1
+                    continue
+                if disk_relations != entry.relations:
+                    entry.relations = disk_relations
+                    adopted += 1
+            if adopted:
+                logging.info(
+                    "Adopting hand-edited relations from disk (%d characters)",
+                    adopted,
+                )
 
     def save(self) -> None:
         """Persist state to disk."""
@@ -481,6 +570,7 @@ class GlobalRulesManager:
                陆远秋 -> 白清夏: xưng "ta", gọi "Lục Viễn Thu"
             3) Narration: Bạch Thanh Hạ → "hắn"
             4) Default fallback: xưng "ta"
+            5) Relationships: 白清夏 -> 陆远秋: bạn thân
 
         Every name goes through :meth:`canonical_name` first: a spelling the
         glossary already knows folds onto the canonical one, Chinese/pinyin
@@ -513,6 +603,7 @@ class GlobalRulesManager:
             address_rules = self._parse_address_rules(llm_output)
             narration = self._parse_narration(llm_output)
             fallback = self._parse_fallback(llm_output)
+            relations = self._parse_relations(llm_output)
 
             # Merge characters
             for char_name, aliases in characters.items():
@@ -553,6 +644,35 @@ class GlobalRulesManager:
                             "Rule conflict %s→%s: keeping '%s', new '%s' ignored",
                             speaker_key, target_key, entry.calls[target_key], form,
                         )
+
+            # Merge relationships (bố con, vợ chồng, hàng xóm, bạn thân,
+            # thanh mai trúc mã, người yêu, …) into the owning character's
+            # entry: same contract as address rules — only ADD, the first value
+            # wins, conflicts are logged.  Both endpoints are materialised as
+            # character entries so the pair survives chapter scoping (a target
+            # that is not a dictionary key would be scoped out of the prompt).
+            for owner, targets in relations.items():
+                owner_key = self._resolve_locked(owner)
+                if owner_key is None:
+                    continue
+                entry = self._state.characters.setdefault(owner_key, CharacterEntry())
+                self._touch(entry, chapter_number)
+                for target, info in targets.items():
+                    target_key = self._resolve_target_locked(target)
+                    if target_key is None:
+                        continue
+                    if target_key not in entry.relations:
+                        entry.relations[target_key] = info
+                    elif entry.relations[target_key] != info:
+                        logging.info(
+                            "Relation conflict %s→%s: keeping '%s', new '%s' ignored",
+                            owner_key, target_key, entry.relations[target_key], info,
+                        )
+                    if "," not in target_key:
+                        other = self._state.characters.setdefault(
+                            target_key, CharacterEntry()
+                        )
+                        self._touch(other, chapter_number)
 
             # Merge narration defaults (only fill missing)
             for ctx, pronoun in narration.items():
@@ -1045,6 +1165,8 @@ class GlobalRulesManager:
             "targets_dropped": 0,
             "aliases_cleaned": 0,
             "narration_fixed": 0,
+            "relations_fixed": 0,
+            "relations_dropped": 0,
         }
         with self._lock:
             # 1) keys → canonical spelling (or park).  A key that only differs
@@ -1152,6 +1274,25 @@ class GlobalRulesManager:
                     )
                     stats["narration_fixed"] += 1
 
+            # 6) relationship targets: rewrite what we know, park what we don't,
+            #    and materialise bare keys so scoped prompts keep the pair.
+            for entry in list(self._state.characters.values()):
+                for target in list(entry.relations):
+                    resolved = self._resolve_target_locked(target)
+                    if resolved is None:
+                        del entry.relations[target]
+                        stats["relations_dropped"] += 1
+                        continue
+                    if resolved != target:
+                        if resolved not in entry.relations:
+                            entry.relations[resolved] = entry.relations.pop(target)
+                        else:
+                            del entry.relations[target]
+                        stats["relations_fixed"] += 1
+                    if "," not in resolved and resolved not in self._state.characters:
+                        self._state.characters[resolved] = CharacterEntry()
+                        stats["relations_fixed"] += 1
+
         return stats
 
     # Lock held.
@@ -1169,6 +1310,8 @@ class GlobalRulesManager:
                 dst.calls.setdefault(other, form)
             for context, pronoun in src.pronouns.items():
                 dst.pronouns.setdefault(context, pronoun)
+            for other, info in src.relations.items():
+                dst.relations.setdefault(other, info)
             if src.notes and not dst.notes:
                 dst.notes = src.notes
             if src.last_seen > dst.last_seen:
@@ -1177,6 +1320,9 @@ class GlobalRulesManager:
             if source in entry.calls:
                 form = entry.calls.pop(source)
                 entry.calls.setdefault(target, form)
+            if source in entry.relations:
+                info = entry.relations.pop(source)
+                entry.relations.setdefault(target, info)
         if source in self._state.narration_defaults:
             self._state.narration_defaults.setdefault(
                 target, self._state.narration_defaults.pop(source)
@@ -1198,9 +1344,9 @@ class GlobalRulesManager:
                  falls back to the full dictionary rather than an empty block.
         budget — hard cap in characters.  The small narration/fallback block
                  is reserved first, then the name header, then as many address
-                 rules as fit (most recently active characters first), so the
-                 prompt never grows past the cap no matter how many characters
-                 accumulate.
+                 rules as fit (most recently active characters first), then the
+                 relationship block, so the prompt never grows past the cap no
+                 matter how many characters accumulate.
         """
         with self._lock:
             scope = None
@@ -1220,6 +1366,25 @@ class GlobalRulesManager:
             lines = self._header_lines(names, limit)
             used = sum(len(line) + 1 for line in lines) + reserve
             for line in self._rule_lines(scope):
+                size = len(line) + 1
+                if limit is not None and used + size > limit:
+                    break
+                lines.append(line)
+                used += size
+
+            # Relationships (quan hệ) — the header travels with the first pair
+            # so a truncated block can never leave a dangling section title.
+            first_relation = True
+            for line in self._relation_lines(scope):
+                if first_relation:
+                    first_relation = False
+                    block = ([""] if lines else []) + [RELATION_HEAD, line]
+                    size = sum(len(item) + 1 for item in block)
+                    if limit is not None and used + size > limit:
+                        break
+                    lines.extend(block)
+                    used += size
+                    continue
                 size = len(line) + 1
                 if limit is not None and used + size > limit:
                     break
@@ -1253,6 +1418,17 @@ class GlobalRulesManager:
                 items = [kv for kv in items if _target_in_scope(kv[0], scope)]
             for target, form in items:
                 yield f"  {name} -> {target}: {form}"
+
+    # Relationship lines for one scope: one pass over the character entries
+    # that carry any, both parties must be in scope (same rationale as the
+    # address rules above). Lock held.
+    def _relation_lines(self, scope: set[str] | None):
+        for owner in self._ordered_names(scope):
+            items = list(self._state.characters[owner].relations.items())
+            if scope is not None:
+                items = [kv for kv in items if _target_in_scope(kv[0], scope)]
+            for target, info in items:
+                yield f"  {owner} -> {target}: {_relation_text(info)}"
 
     # "Characters: …" + section header; the name list shrinks to fit ``limit``.
     def _header_lines(self, names: list[str], limit: int | None) -> list[str]:
@@ -1327,8 +1503,9 @@ class GlobalRulesManager:
                             found.add(name)
                 continue
             low = line.lower()
-            if low.startswith(("2)", "3)", "4)", "address", "narration",
-                               "default", "fallback")):
+            if low.startswith(("2)", "3)", "4)", "5)", "address", "narration",
+                               "default", "fallback", "relationship",
+                               "quan hệ")):
                 continue                            # other sections, not names
             if low.startswith("1)") or low.startswith("characters"):
                 body = line.split(":", 1)[1] if ":" in line else line
@@ -1457,7 +1634,14 @@ class GlobalRulesManager:
                 in_section = True
                 continue
             if in_section:
-                if re.match(r"^\d+\)", stripped) or stripped.lower().startswith("default") or stripped.lower().startswith("fallback"):
+                low = stripped.lower()
+                if (
+                    re.match(r"^\d+\)", stripped)
+                    or low.startswith("default")
+                    or low.startswith("fallback")
+                    or low.startswith("relationship")
+                    or low.startswith("quan hệ")
+                ):
                     break
                 # parse "char: pronoun" or "char → pronoun"
                 match = re.match(r"(.+?):\s*(.+)", stripped)
@@ -1467,6 +1651,48 @@ class GlobalRulesManager:
                     key = match.group(1).strip()
                     val = match.group(2).strip()
                     result[key] = val
+        return result
+
+    @staticmethod
+    def _parse_relations(text: str) -> dict[str, dict[str, dict[str, str]]]:
+        """Extract the '5) Relationships:' section.
+
+        One line per pair, ``A -> B: quan hệ`` (``A -> B: loại: mô tả`` also
+        works — the part before the first ':' inside the value becomes
+        ``type``), for example::
+
+            5) Relationships:
+               Bùi Duật -> Thẩm Lê Sơ: người yêu
+               Thẩm Lê Sơ -> Tạ Trường Yến: bạn thân: cùng bàn hồi cấp 3
+
+        Chinese/pinyin sides are dropped here; they are canonicalised by the
+        caller exactly like address rules (see :meth:`merge_from_analysis`).
+        """
+        result: dict[str, dict[str, dict[str, str]]] = {}
+        in_section = False
+        for line in text.splitlines():
+            stripped = line.strip()
+            low = stripped.lower()
+            if not in_section:
+                if low.startswith("5)") or low.startswith("relationship") or low.startswith(
+                    "quan hệ"
+                ):
+                    in_section = True
+                continue
+            if re.match(r"^\d+\)", stripped):
+                break                        # next numbered section ends it
+            match = re.match(r"(.+?)\s*->\s*(.+?):\s*(.+)", stripped)
+            if not match:
+                continue                     # section title / blank line
+            owner, target, value = (part.strip() for part in match.groups())
+            if not owner or not target or not value:
+                continue
+            if owner.lower().startswith(("relationship", "quan hệ")):
+                continue
+            result.setdefault(owner, {})[target] = {
+                "type": value.split(":", 1)[0].strip(),
+                "label": value,
+            }
         return result
 
     @staticmethod

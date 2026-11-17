@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
+  BookOpen,
   ChevronRight,
   Download,
   Pencil,
@@ -74,8 +75,12 @@ type RuleCharacter = {
   names?: string[];
   calls?: Record<string, string>;
   pronouns?: Record<string, string>;
+  /** quan hệ (bố con, vợ chồng, bạn thân, người yêu, …) — lives in the entry */
+  relations?: Record<string, RuleRelation | string>;
   notes?: string;
 };
+
+type RuleRelation = { type?: string; label?: string };
 
 type RulePayload = {
   characters?: Record<string, RuleCharacter>;
@@ -84,6 +89,16 @@ type RulePayload = {
   analyses?: Record<string, string>;
   meta?: { chapter?: number | null; total_characters?: number; returned_characters?: number; has_analysis?: boolean };
 };
+
+function relationText(info: RuleRelation | string | undefined): string {
+  if (!info) return "";
+  if (typeof info === "string") return info;
+  const type = (info.type || "").trim();
+  const label = (info.label || "").trim();
+  if (!label) return type;
+  if (!type || label === type || label.startsWith(type)) return label;
+  return `${type}: ${label}`;
+}
 
 function RulesView({ job }: { job: Job }) {
   const [chapter, setChapter] = useState("");
@@ -96,6 +111,10 @@ function RulesView({ job }: { job: Job }) {
   const data = (rules.data || {}) as RulePayload;
   const characters = data.characters || {};
   const analyses = data.analyses || {};
+  // quan hệ nằm ngay trong từng nhân vật — gom lại thành danh sách cặp để hiển thị
+  const relationEntries = Object.entries(characters).flatMap(([owner, entry]) =>
+    Object.entries(entry.relations || {}).map(([target, info]) => [owner, target, info] as const),
+  );
 
   return (
     <div className="space-y-4">
@@ -139,6 +158,18 @@ function RulesView({ job }: { job: Job }) {
             </article>
           ))}
         </div>
+      ) : null}
+      {relationEntries.length ? (
+        <section>
+          <h3 className="mb-2 text-sm font-semibold text-ink">Quan hệ ({relationEntries.length})</h3>
+          <div className="space-y-1 rounded-xl border border-line p-3 text-xs text-muted">
+            {relationEntries.map(([owner, target, info]) => (
+              <p key={`${owner}→${target}`}>
+                <span className="text-ink">{owner}</span> → <span className="text-ink">{target}</span>: {relationText(info)}
+              </p>
+            ))}
+          </div>
+        </section>
       ) : null}
       {data.narration_defaults && Object.keys(data.narration_defaults).length ? (
         <section>
@@ -362,6 +393,14 @@ export function JobPage() {
             <a className="btn btn-primary" href={`/download?path=${encodeURIComponent(job.params.output)}`}>
               <Download className="h-4 w-4" /> Tải EPUB
             </a>
+          ) : null}
+          {(job.params.output || job.params.input) ? (
+            <Link
+              className="btn btn-secondary"
+              to={`/read?path=${encodeURIComponent(job.status === "done" && job.params.output ? job.params.output : job.params.input!)}`}
+            >
+              <BookOpen className="h-4 w-4" /> Đọc {job.status === "done" && job.params.output ? "bản dịch" : "bản gốc"}
+            </Link>
           ) : null}
         </div>
       </div>

@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@media (max-width: 639px) {
+  .reader-tts-bar-mobile {
+    bottom: calc(124px + env(safe-area-inset-bottom));
+  }
+}
+
 @theme {
   --color-bg: #0d1015;
   --color-surface: #151a22;
@@ -64,6 +70,21 @@ html[data-theme="black"] {
   --color-accent: #38e0c8;
   --color-accent-soft: #0c2b27;
   --color-accent-ink: #031714;
+}
+
+html[data-theme="dark-sepia"] {
+  --color-bg: #11100d;
+  --color-surface: #1a1814;
+  --color-surface-2: #252119;
+  --color-surface-3: #30291e;
+  --color-line: #3b3326;
+  --color-line-strong: #554633;
+  --color-ink: #f0e5cf;
+  --color-muted: #b6a486;
+  --color-faint: #88795f;
+  --color-accent: #d3a66a;
+  --color-accent-soft: #3a2b1d;
+  --color-accent-ink: #21170d;
 }
 
 html[data-theme="custom"] {

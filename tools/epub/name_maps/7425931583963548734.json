@@ -1,0 +1,20 @@
+{
+  "book": "拒绝你表白，你找黑道千金同居？",
+  "source": "fanqie 7425931583963548734",
+  "note": "Canonical ML = Thẩm U (沈悠), FL = Lạc Thanh Hàn (洛清寒), actress = Trình Lâm Lâm (程琳琳). The model glued name fragments onto the canonical forms; longest-first fixes also split the father/nickname merges (沈腾飞, 沈白周, 沈疯狗, 洛万城).",
+  "replacements": [
+    ["Thẩm U Hữu Hữu", "Thẩm U"],
+    ["Thẩm U Hữu U", "Thẩm U"],
+    ["Thẩm U Hữu Du", "Thẩm U"],
+    ["Thẩm U Hữu", "Thẩm U"],
+    ["Thẩm U Du", "Thẩm U"],
+    ["Thẩm U Hữuyên", "Thẩm U"],
+    ["Thẩm U Hữu Đằng Phi", "Thẩm Đằng Phi"],
+    ["Thẩm U Hữu Bạch Châu", "Thẩm Bạch Châu"],
+    ["Thẩm U Hữu Điên Cẩu", "Thẩm Điên Cẩu"],
+    ["Lạc Thanh Hàn Thanh Hàn Thanh Hàn", "Lạc Thanh Hàn"],
+    ["Lạc Thanh Hàn Thanh Hàn", "Lạc Thanh Hàn"],
+    ["Lạc Thanh Hàn Vạn Thành", "Lạc Vạn Thành"],
+    ["Trình Lâm Lâm Lâm", "Trình Lâm Lâm"]
+  ]
+}

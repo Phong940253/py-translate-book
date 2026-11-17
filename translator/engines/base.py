@@ -1,5 +1,8 @@
 from abc import ABC, abstractmethod
 
+PROMPT_MODE_HTML = "html"
+PROMPT_MODE_SEGMENTS = "segments"
+
 
 class TranslationEngine(ABC):
     def __init__(
@@ -13,10 +16,25 @@ class TranslationEngine(ABC):
         self.to_lang = to_lang
         self.description = description
         self.custom_prompt = custom_prompt
+        # "html" = the model gets a raw HTML chunk; "segments" = it gets
+        # numbered text segments as JSON (see translator.segmenter).  The
+        # Translator switches it per request, so one engine instance can serve
+        # both pipelines.
+        self.prompt_mode = PROMPT_MODE_HTML
 
     @abstractmethod
     def translate(self, text: str) -> str:
         pass
+
+    def set_prompt_mode(self, mode: str | None = None) -> str:
+        """Switch the prompt style; returns the previous mode."""
+        previous = getattr(self, "prompt_mode", PROMPT_MODE_HTML)
+        self.prompt_mode = (
+            PROMPT_MODE_SEGMENTS
+            if mode == PROMPT_MODE_SEGMENTS
+            else PROMPT_MODE_HTML
+        )
+        return previous
 
     def supports_batch(self) -> bool:
         return False
@@ -33,6 +51,16 @@ class TranslationEngine(ABC):
         chunk_index: int | None = None,
         total_chunks: int | None = None,
     ) -> str:
+        if getattr(self, "prompt_mode", PROMPT_MODE_HTML) == PROMPT_MODE_SEGMENTS:
+            return self.build_segment_context_input(
+                current_chunk=current_chunk,
+                chapter_rules=chapter_rules,
+                previous_translated=previous_translated,
+                next_source=next_source,
+                chunk_index=chunk_index,
+                total_chunks=total_chunks,
+            )
+
         previous_translated = previous_translated or []
         next_source = next_source or []
         rules_text = (chapter_rules or "").strip()
@@ -85,6 +113,61 @@ class TranslationEngine(ABC):
             "</CURRENT_CHUNK>"
         ).strip()
 
+    def build_segment_context_input(
+        self,
+        current_chunk: str,
+        chapter_rules: str | None = None,
+        previous_translated: list[str] | None = None,
+        next_source: list[str] | None = None,
+        chunk_index: int | None = None,
+        total_chunks: int | None = None,
+    ) -> str:
+        """Context wrapper for a segment (JSON) request.
+
+        Same reference blocks as the HTML pipeline, but the payload is the
+        numbered segment JSON, so the model never sees markup.
+        """
+        previous_translated = previous_translated or []
+        next_source = next_source or []
+        rules_text = (chapter_rules or "").strip()
+        if not rules_text and not previous_translated and not next_source:
+            return current_chunk
+
+        chunk_position = ""
+        if chunk_index is not None and total_chunks is not None and total_chunks > 0:
+            chunk_position = f"Segment batch position: {chunk_index}/{total_chunks}\n"
+
+        prev_block = "\n".join(previous_translated).strip()
+        next_block = "\n".join(next_source).strip()
+
+        return (
+            "Use the reference context to resolve pronouns and forms of address.\n"
+            "Translate only CURRENT_SEGMENTS and output the same JSON shape.\n"
+            "Do not output the REFERENCE sections.\n\n"
+            "ADDRESSING CONSISTENCY (critical):\n"
+            "- Resolve forms of address by speaker -> addressee for each utterance.\n"
+            "- Never apply a rule for A -> B to narration or to lines spoken by C.\n"
+            "- Keep first-person pronouns tied to who is speaking in CURRENT_SEGMENTS.\n"
+            "- Character names MUST be natural Vietnamese (Hán-Việt), e.g. Bạch Thanh Hạ, Lục Viễn Thu.\n"
+            "- NEVER write names as pinyin (Bai Qing Xia, Lu Yuan Qiu) and never leave Chinese characters.\n"
+            "- Keep intimate nicknames exactly as written (Tiểu Hạ, Hạ Hạ) and never expand them.\n"
+            "- Consecutive ids are usually parts of the same sentence (an inline tag\n"
+            "  split them), so keep the wording continuous across neighbours.\n\n"
+            f"{chunk_position}"
+            "<CHAPTER_RULES>\n"
+            f"{rules_text}\n"
+            "</CHAPTER_RULES>\n\n"
+            "<REFERENCE_PREVIOUS_TRANSLATED>\n"
+            f"{prev_block}\n"
+            "</REFERENCE_PREVIOUS_TRANSLATED>\n\n"
+            "<REFERENCE_NEXT_SOURCE>\n"
+            f"{next_block}\n"
+            "</REFERENCE_NEXT_SOURCE>\n\n"
+            "<CURRENT_SEGMENTS>\n"
+            f"{current_chunk}\n"
+            "</CURRENT_SEGMENTS>"
+        ).strip()
+
     def chapter_consistency_prompt(self, chapter_excerpt: str) -> str:
         return (
             "Analyze this chapter excerpt and create concise Vietnamese rules for consistent forms of address.\n"
@@ -108,8 +191,12 @@ class TranslationEngine(ABC):
             "   using exactly the same names as in section 1 (Chinese or Vietnamese form).\n"
             "3) Narration/inner monologue defaults: one short line for first-person and second-person fallback when speaker is unclear.\n"
             "4) Default fallback: one short line for ambiguous cases.\n"
+            "5) Relationships: one line per pair as 'A -> B: quan he', using exactly the same\n"
+            "   names as in section 1. Only state a relationship the text actually makes explicit,\n"
+            "   e.g. bố con, vợ chồng, hàng xóm, bạn thân, thanh mai trúc mã, người yêu,\n"
+            "   đồng nghiệp, sư phụ - đồ đệ. Optional detail after a colon: 'A -> B: bạn thân: cùng bàn'.\n"
             "Rules must be role-specific: do not mix first-person self-reference with second-person address forms.\n"
-            "Keep total output under 25 lines.\n\n"
+            "Keep total output under 30 lines.\n\n"
             "Chapter excerpt:\n"
             f"{chapter_excerpt}"
         )
@@ -140,13 +227,11 @@ class TranslationEngine(ABC):
         return ""
 
     def system_prompt(self) -> str:
+        if getattr(self, "prompt_mode", PROMPT_MODE_HTML) == PROMPT_MODE_SEGMENTS:
+            return self.segment_system_prompt()
+
         if self.custom_prompt:
-            prompt = self.custom_prompt.strip()
-            prompt = prompt.replace("{from_lang}", self.from_lang)
-            prompt = prompt.replace("{to_lang}", self.to_lang)
-            if self.description and "{description}" in prompt:
-                prompt = prompt.replace("{description}", self.description)
-            return prompt
+            return self._expand_custom_prompt()
 
         prompt = f"""
 You are an expert literary translator and post-editor.
@@ -188,30 +273,7 @@ Quality self-check before finalizing each chunk:
 - Ensure no source sentence is dropped.
 - Ensure no obvious mistranslation of idioms/slang.
 """
-        prompt += "Dịch thuần Việt, không pha tiếng Trung.\n"
-        prompt += "Nếu gặp tên riêng chưa rõ, ưu tiên âm Hán Việt nhất quán.\n"
-        prompt += (
-            "Tuyệt đối không dùng phiên âm pinyin cho tên người "
-            "(ví dụ Bai Qing Xia, Lu Yuan Qiu là sai, phải viết "
-            "Bạch Thanh Hạ, Lục Viễn Thu).\n"
-        )
-        prompt += (
-            "Giữ nguyên biệt danh thân mật dạng thuần Việt "
-            "(ví dụ Tiểu Hạ, Hạ Hạ, Thu Thu): không được viết thay "
-            "bằng họ tên đầy đủ của nhân vật đó.\n"
-        )
-        prompt += (
-            "Tuyệt đối không dịch từng chữ theo âm Hán Việt (\"calque\"): "
-            "đọc nguyên mỗi chữ Hán ra âm Việt rồi giữ nguyên thứ tự từ "
-            "của tiếng Trung là SAI.\n"
-            "  SAI: \"Từ hoả xa trạm xuất lai hậu, Trần Hữu Hợi tựu trực "
-            "tiếp tọa xa.\"\n"
-            "  ĐÚNG: \"Sau khi ra khỏi nhà ga, Trần Hữu Hợi và Tống Ngữ Vi "
-            "ngồi xe thẳng đến gần Đại học Bắc Du.\"\n"
-            "Từ ngữ pháp Trung phải được dịch: 的=của hoặc bỏ, "
-            "就=đã/liền, 我=tôi, 了=bỏ hoặc \"xong/rồi\", 和=và/với, "
-            "着=đang; câu văn phải theo ngữ pháp tiếng Việt tự nhiên.\n"
-        )
+        prompt += self.language_guidance()
 
 #         prompt += "A mysterious medieval setting in another world. "
 #         prompt += "Translate the story in the writing style of an 18+ light novel. "
@@ -288,4 +350,78 @@ Quality self-check before finalizing each chunk:
         if self.description:
             prompt += f"\nContext:\n{self.description}\n"
 
+        return prompt.strip()
+
+    def _expand_custom_prompt(self) -> str:
+        prompt = (self.custom_prompt or "").strip()
+        prompt = prompt.replace("{from_lang}", self.from_lang)
+        prompt = prompt.replace("{to_lang}", self.to_lang)
+        if self.description and "{description}" in prompt:
+            prompt = prompt.replace("{description}", self.description)
+        return prompt
+
+    def language_guidance(self) -> str:
+        """Language-only rules shared by the HTML and segment prompts."""
+        guidance = "Dịch thuần Việt, không pha tiếng Trung.\n"
+        guidance += "Nếu gặp tên riêng chưa rõ, ưu tiên âm Hán Việt nhất quán.\n"
+        guidance += (
+            "Tuyệt đối không dùng phiên âm pinyin cho tên người "
+            "(ví dụ Bai Qing Xia, Lu Yuan Qiu là sai, phải viết "
+            "Bạch Thanh Hạ, Lục Viễn Thu).\n"
+        )
+        guidance += (
+            "Giữ nguyên biệt danh thân mật dạng thuần Việt "
+            "(ví dụ Tiểu Hạ, Hạ Hạ, Thu Thu): không được viết thay "
+            "bằng họ tên đầy đủ của nhân vật đó.\n"
+        )
+        guidance += (
+            "Tuyệt đối không dịch từng chữ theo âm Hán Việt (\"calque\"): "
+            "đọc nguyên mỗi chữ Hán ra âm Việt rồi giữ nguyên thứ tự từ "
+            "của tiếng Trung là SAI.\n"
+            "  SAI: \"Từ hoả xa trạm xuất lai hậu, Trần Hữu Hợi tựu trực "
+            "tiếp tọa xa.\"\n"
+            "  ĐÚNG: \"Sau khi ra khỏi nhà ga, Trần Hữu Hợi và Tống Ngữ Vi "
+            "ngồi xe thẳng đến gần Đại học Bắc Du.\"\n"
+            "Từ ngữ pháp Trung phải được dịch: 的=của hoặc bỏ, "
+            "就=đã/liền, 我=tôi, 了=bỏ hoặc \"xong/rồi\", 和=và/với, "
+            "着=đang; câu văn phải theo ngữ pháp tiếng Việt tự nhiên.\n"
+        )
+        return guidance
+
+    def segment_system_prompt(self) -> str:
+        """System prompt for numbered-segment (JSON in / JSON out) requests."""
+        if self.custom_prompt:
+            base = self._expand_custom_prompt()
+        else:
+            base = (
+                "You are an expert literary translator and post-editor.\n"
+                f"Translate from {self.from_lang} to {self.to_lang}.\n"
+                "Tone: fluent, natural target-language prose — never word-by-word.\n"
+            )
+
+        contract = (
+            "\nSEGMENT CONTRACT (must follow exactly):\n"
+            "- The input is one JSON object: "
+            '{"segments": [{"id": 1, "text": "..."}, ...]}.\n'
+            "- Each \"text\" is one piece of a book chapter, in reading order.\n"
+            "  Consecutive ids usually belong to the same sentence or paragraph\n"
+            "  (an inline tag split them), so keep the wording continuous.\n"
+            "- Output ONE JSON object with the SAME shape and the SAME ids:\n"
+            '  {"segments": [{"id": 1, "text": "<translation>"}, ...]}.\n'
+            "- Output every input id exactly once. Never add, drop, merge, split,\n"
+            "  reorder or renumber ids. Ids are integers, not strings.\n"
+            "- Translate only \"text\" values; keep \"id\" values unchanged.\n"
+            "- No HTML (there is none in the input). No prose, no notes, no\n"
+            "  markdown, no code fences, no comments around the JSON.\n"
+            "- Keep entities (&amp;, &lt;), numbers, URLs, code-like tokens and\n"
+            "  transmission markers (<<...>>) unchanged.\n"
+            "- Within one text value: no line breaks. If the source text ends\n"
+            "  mid-sentence, keep the translation open-ended too.\n"
+            "- If a text is already target-language or is a name you must keep,\n"
+            "  return it unchanged rather than inventing content.\n"
+        )
+
+        prompt = base + "\n" + self.language_guidance() + contract
+        if self.description:
+            prompt += f"\nContext:\n{self.description}\n"
         return prompt.strip()

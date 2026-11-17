@@ -5,9 +5,9 @@ challenge, no font obfuscation), e.g. book 336003 ==
 好烦啊，高冷校花天天倒追我 (89 chapters, 完本).
 
 Verified endpoints:
-- TOC:   GET https://xszj.org/b/{bid}/cs/1 -> full chapter list in
-         div#content_1, links /b/{bid}/c/{chapter_id} (ascending ids
-         follow chapter order).
+- TOC:   GET https://xszj.org/b/{bid}/cs/1 -> chapter list in the page's
+         reading order (200 per page; pagination /cs/1..N, page past the end
+         is 404), links /b/{bid}/c/{chapter_id}.
 - Meta:  GET https://xszj.org/b/{bid} -> h1 title + author link /z/...
 - Page:  GET /b/{bid}/c/{chapter_id} ; a chapter may be split across
          several screens, the "下一页" link points at ?page={N}.
@@ -71,36 +71,33 @@ def get(session, url, timeout=20):
 
 
 def parse_toc_html(html, bid):
-    """Return chapter list [{ordernum,title,url}] from the /cs/1 page."""
+    """Return chapter list [{ordernum,title,url}] in the page's document order.
+
+    Document order is the reading order the site itself shows: chapter ids do
+    NOT always ascend with it (e.g. book 383110 inserts later-written chapters
+    out of id order, and sorting by id would shuffle 344 of 911 entries).
+    """
     soup = BeautifulSoup(html, "html.parser")
     seen = set()
-    rows = []
+    chapters = []
     for a in soup.find_all("a", href=True):
         m = re.match(rf"^/b/{re.escape(str(bid))}/c/(\d+)$", a["href"])
-        if not m or a.get("rel") != ["chapter"]:
+        if not m:
             continue
         cid = m.group(1)
         if cid in seen:
             continue
+        seen.add(cid)
         dd = a.find("dd")
-        title = dd.get_text(strip=True) if dd else ""
+        title = dd.get_text(strip=True) if dd else a.get_text(strip=True)
         # dd is "第N章 {title}" — drop the site's own sequence prefix only when
         # the real title already carries a "第xx章" of its own.
         m2 = _SEQ_PREFIX_RE.match(title)
         if m2 and _SEQ_PREFIX_RE.match(title[m2.end() :]):
             title = title[m2.end() :]
-        rows.append((int(cid), {"cid": cid, "title": title}))
-        seen.add(cid)
-    rows.sort(key=lambda r: r[0])  # chapter ids ascend with chapter order
-    chapters = []
-    for i, (_, row) in enumerate(rows, start=1):
-        chapters.append(
-            {
-                "ordernum": str(i),
-                "title": row["title"],
-                "url": f"{BASE}/b/{bid}/c/{row['cid']}",
-            }
-        )
+        chapters.append({"title": title, "url": f"{BASE}/b/{bid}/c/{cid}"})
+    for i, ch in enumerate(chapters, start=1):
+        ch["ordernum"] = str(i)  # per-page; fetch_toc renumbers across pages
     return chapters
 
 
@@ -110,11 +107,14 @@ def parse_meta_html(html, bid):
     h1 = soup.find("h1")
     book_title = h1.get_text(strip=True) if h1 else f"book-{bid}"
     author = ""
+    # preferred: the author link inside #info; some book pages (e.g. 383110)
+    # have no #info block, so fall back to the first /z/ author link on the page.
     info = soup.find(id="info")
-    if info:
-        p = info.find("a", href=re.compile(r"^/z/"))
-        if p:
-            author = p.get_text(strip=True)
+    a = info.find("a", href=re.compile(r"^/z/")) if info else None
+    if a is None:
+        a = soup.find("a", href=re.compile(r"^/z/"))
+    if a is not None:
+        author = a.get_text(strip=True)
     return book_title, author
 
 
@@ -161,17 +161,40 @@ def chapter_title_from_html(html):
 
 
 def fetch_toc(session, bid):
-    """Return (book_title, author, chapters)."""
+    """Return (book_title, author, chapters).
+
+    The catalogue is split across /cs/1..N (200 chapters per page); follow the
+    pagination links and merge in page order.  A page past the end is a 404.
+    """
     r = get(session, f"{BASE}/b/{bid}/cs/1")
     chapters = parse_toc_html(r.text, bid)
     if not chapters:
         raise RuntimeError(f"no chapters parsed for book {bid}")
+    pages = sorted(
+        {int(m) for m in re.findall(rf"/b/{re.escape(str(bid))}/cs/(\d+)", r.text)}
+    )
+    for page in range(2, max(pages or [1]) + 1):
+        time.sleep(0.4)
+        r = get(session, f"{BASE}/b/{bid}/cs/{page}")
+        more = parse_toc_html(r.text, bid)
+        if not more:
+            break  # safety: page exists but lists nothing
+        chapters.extend(more)
+    seen = set()
+    merged = []
+    for ch in chapters:
+        if ch["url"] in seen:
+            continue
+        seen.add(ch["url"])
+        merged.append(ch)
+    for i, ch in enumerate(merged, start=1):
+        ch["ordernum"] = str(i)
     info = get(session, f"{BASE}/b/{bid}")
     book_title, author = parse_meta_html(info.text, bid)
-    return book_title, author, chapters
+    return book_title, author, merged
 
 
-def fetch_chapter(session, url, timeout=20):
+def _fetch_chapter_once(session, url, timeout=20):
     """Return (page_title, paragraphs). Follows ?page=N screens."""
     r = get(session, url, timeout=timeout)
     title = chapter_title_from_html(r.text)
@@ -198,3 +221,20 @@ def fetch_chapter(session, url, timeout=20):
     if not paras:
         raise RuntimeError(f"empty chapter body: {url}")
     return title, paras
+
+
+# Qidian anti-piracy placeholder served by xszj for some chapters
+# ("我是一个失败者，几乎不怎么注意阳光灿烂...").
+_DECOY_RE = re.compile(r"我是一个失败者，几乎不怎么注意阳光灿烂")
+
+
+def fetch_chapter(session, url, timeout=20, attempts=3):
+    """Like _fetch_chapter_once, but retries when the site serves the
+    anti-piracy decoy placeholder instead of the real chapter text."""
+    for i in range(attempts):
+        title, paras = _fetch_chapter_once(session, url, timeout=timeout)
+        if not any(_DECOY_RE.search(p) for p in paras):
+            return title, paras
+        if i < attempts - 1:
+            time.sleep(3 * (i + 1))  # back off: 3s, 6s
+    raise RuntimeError(f"decoy placeholder content: {url}")

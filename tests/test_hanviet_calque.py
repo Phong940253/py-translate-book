@@ -154,7 +154,7 @@ class TestCalqueRetryLoop(unittest.TestCase):
 
     def test_calque_rejected_then_good_accepted(self):
         eng = CalqueThenGoodEngine(calque_times=1)
-        t = Translator(eng, max_tries=3, consistency_config={})
+        t = Translator(eng, max_tries=3, consistency_config={}, segment_mode=False)
         with mock.patch("time.sleep"):
             out = t.translate_html(
                 BeautifulSoup(self.ZH_SOUP, "html.parser"), chapter_number=1

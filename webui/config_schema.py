@@ -18,6 +18,10 @@ FIELDS: list[tuple[str, str, object, dict]] = [
     ("translation.html_structure_similarity_threshold", "float", 0.7, {"min": 0.0, "max": 1.0, "step": 0.05}),
     ("translation.max_tries", "int", 0, {"min": 0}),
     ("translation.custom_prompt", "text", "", {}),
+    # --- segment mode (translate text, not HTML) ---
+    ("translation.segment_translation.enabled", "bool", True, {}),
+    ("translation.segment_translation.max_chars", "int", 2000, {"min": 500, "max": 100000}),
+    ("translation.segment_translation.max_segments", "int", 80, {"min": 1, "max": 500}),
     # --- illustration ---
     ("translation.illustration.enabled", "bool", False, {}),
     ("translation.illustration.provider", "str", "webai", {}),
@@ -56,6 +60,9 @@ FIELD_LABELS: dict[str, str] = {
     "translation.html_structure_similarity_threshold": "settings.html_similarity",
     "translation.max_tries": "settings.max_tries",
     "translation.custom_prompt": "settings.custom_prompt",
+    "translation.segment_translation.enabled": "settings.segment_enabled",
+    "translation.segment_translation.max_chars": "settings.segment_max_chars",
+    "translation.segment_translation.max_segments": "settings.segment_max_segments",
     "translation.illustration.enabled": "settings.illustration_enabled",
     "translation.illustration.provider": "settings.illustration_provider",
     "translation.illustration.model": "settings.illustration_model",
@@ -89,6 +96,14 @@ GROUPS: list[tuple[str, list[str]]] = [
             "translation.html_structure_similarity_threshold",
             "translation.max_tries",
             "translation.custom_prompt",
+        ],
+    ),
+    (
+        "settings.group.segment",
+        [
+            "translation.segment_translation.enabled",
+            "translation.segment_translation.max_chars",
+            "translation.segment_translation.max_segments",
         ],
     ),
     (

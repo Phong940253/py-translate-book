@@ -14,7 +14,12 @@ English version: see [README.md](README.md).
 
 ## Tính năng
 
-- **Dịch EPUB** giữ nguyên cấu trúc HTML (split theo `<p>` / `<br>`, ghép lại).
+- **Dịch EPUB** mà **không gửi HTML cho model**: chương được cắt thành các
+  đoạn text có số thứ tự (`{"segments":[{"id":1,"text":"..."}]}`) rồi chèn
+  lại vào đúng chỗ trong HTML gốc theo id. Thiếu / thừa / trùng id đều được
+  phát hiện và retry, nên không thể làm hỏng cấu trúc chương một cách âm thầm.
+  Đặt `translation.segment_translation.enabled: false` để dùng lại cách cũ
+  (gửi nguyên chunk HTML).
 - **Nhiều engine**: `openai`, `gemini`, `webai` (proxy local), cộng **mọi provider
   OpenAI-compatible** (Groq, DeepSeek, OpenRouter, Ollama, …) chỉ cần khai báo
   `type: openai_compatible` trong config.
@@ -26,15 +31,49 @@ English version: see [README.md](README.md).
   base URL + model) — không cần sửa `config.yaml` bằng tay. Trang còn quản lý
   danh sách `models:` (textarea, 1 dòng/model) với nút **"Lấy danh sách từ nguồn"**,
   và cho phép **thêm / xoá** provider OpenAI-compatible ngay trên giao diện.
-- **Trang Cài đặt** (`/config/settings`): chỉnh các thông số dịch / minh họa /
-  consistency / Discord bằng form (GUI) — API key vẫn nằm riêng ở trang API Keys.
+- **Trang Cài đặt** (`/config/settings`): chỉnh các thông số dịch / chế độ
+  segment / minh họa / consistency / Discord bằng form (GUI) — API key vẫn nằm
+  riêng ở trang API Keys.
 - **Checkpoint / resume**: dịch dở có thể tiếp tục từ chương cuối cùng thành công.
-- **Consistency**: trích quy tắc dịch (cách xưng hô, tên riêng) để nhất quán xuyên chương.
+- **Consistency**: trích quy tắc dịch (cách xưng hô, **quan hệ giữa các nhân
+  vật** — bố con, vợ chồng, hàng xóm, bạn thân, thanh mai trúc mã, người yêu…,
+  và tên riêng) để nhất quán xuyên chương. Lưu ở `*.rules.json`, sửa tay được.
 - **Illustration** (tùy chọn): sinh ảnh minh họa vào `images/generated`.
 - **Discord notify**: báo khi xong job (+ thống kê chunk/file).
 - **Web UI**: dashboard, tạo job, log realtime (SSE), thư viện sách, preview chương,
   resume, editor `config.yaml` (che API key), test Discord, gallery ảnh.
 - **Offline tests**: suite `unittest` không tốn token AI.
+
+---
+
+## Một chương được dịch thế nào (chế độ segment)
+
+Model **không bao giờ nhận HTML**. Chương được cắt thành các **đoạn text có số
+thứ tự** và gửi dạng JSON:
+
+```json
+{"segments": [{"id": 1, "text": "..."}, {"id": 2, "text": "..."}]}
+```
+
+Model phải trả lại đúng cấu trúc đó với đúng các id. Mọi câu trả lời đều được
+kiểm tra trước khi ghi:
+
+- **thiếu id** → chỉ đoạn đó được gửi lại
+- **thừa / trùng / đánh số lại id** → báo trong log, không bao giờ ghi vào sách
+- **giá trị rỗng hoặc có HTML** → đoạn đó được gửi lại
+- pinyin và calque Hán-Việt từng chữ vẫn bị chặn **theo từng đoạn** (giữ nguyên
+  guard cũ), retry chỉ đúng tên/marker sai
+
+Sau đó text đã dịch được chèn lại vào markup đã lưu, nên tag, attribute,
+`koboSpan` id, hình minh họa và `<script>`/`<style>` không thể bị sửa. Mỗi
+request mặc định tối đa **2000 ký tự nguồn** và 80 đoạn
+(`translation.segment_translation`, và chỉnh được cho từng job ngay trên form
+tạo job — ô *Kích thước mỗi request (ký tự)*). Đoạn nào fail mãi (hoặc model
+không trả JSON nổi) sẽ được chuyển sang pipeline chunk cũ để retry dạng plain
+text — job không bao giờ bị treo.
+
+Chế độ segment **không** sinh ảnh minh họa (đặt
+`translation.segment_translation.enabled: false` nếu cần).
 
 ---
 
@@ -214,12 +253,127 @@ Mở **http://127.0.0.1:5000/v2/**.
 
 ---
 
+## Quy tắc dịch toàn cầu — `*.rules.json`
+
+Mỗi job có một file **rules.json** sống cạnh file output:
+
+```
+book.epub.translated.epub          ← bản dịch
+book.epub.translated.rules.json    ← quy tắc: xưng hô + quan hệ + tên riêng
+```
+
+Đường dẫn tính bằng `os.path.splitext(output)[0] + ".rules.json"`
+(`translator/job.py`), hoặc chỉ định thẳng qua ô **Global rules path** khi tạo
+job — nhiều job / bản dịch có thể **dùng chung một rules.json** để giữ nhất
+quản xuyên sách. File này **không** bị git-ignore (chỉ `*.rules.json.bak-*` bị
+ignore), nên bạn có thể commit rules của một bộ sách.
+
+### Luồng trích xuất — rules đi vào prompt dịch thế nào
+
+1. **Phân tích chương** — trước khi dịch mỗi chương, engine gọi
+   `chapter_consistency_prompt()` (`translator/engines/base.py`) yêu cầu LLM
+   trả về đúng 5 mục, theo thứ tự:
+
+   | Mục | Nội dung |
+   |-----|----------|
+   | `1) Characters:` | tên nhân vật (`Hán tự=Việt`), biệt danh |
+   | `2) Address rules:` | xưng hô theo cặp: `A -> B: xưng/gọi` |
+   | `3) Narration:` | đại từ ngôi 1/2 khi chưa rõ người nói |
+   | `4) Default fallback:` | mặc định cho trường hợp mơ hồ |
+   | `5) Relationships:` | quan hệ: `A -> B: bố con / vợ chồng / hàng xóm / bạn thân / thanh mai trúc mã / người yêu / đồng nghiệp / sư phụ - đồ đệ` |
+
+2. **Merge** — `GlobalRulesManager.merge_from_analysis()` parse từng mục và ghi
+   vào state. Merge **chỉ thêm, không ghi đè**: giá trị đầu tiên luôn thắng,
+   giá trị sau bị bỏ qua và chỉ ghi log conflict.
+3. **Lưu** — `save()` ghi lại file (UTF-8, `indent=2`); `_chapter_analyses` +
+   `_analysis_hashes` giữ output thô + sha1 của từng chương, nên job restart
+   tái sử dụng phân tích cũ (không tốn token phân tích lại).
+4. **Inject** — `to_prompt_text(only=<nhân vật của chương>, budget=<rules_prompt_max_chars>)`
+   dựng khối `<CHAPTER_RULES>`: danh sách tên → **xưng hô** → **quan hệ** →
+   narration/fallback (luôn được giữ chỗ trong budget). Nhờ `only=` + `budget=`,
+   sách dài tích lũy hàng chục nghìn nhân vật vẫn cho prompt gọn.
+
+### Cấu trúc file
+
+```jsonc
+{
+  "characters": {
+    "Bùi Duật": {
+      "names": [],                                  // biệt danh / cách viết khác
+      "calls": { "Thẩm Lê Sơ": "anh -> em" },       // xưng hô với từng người
+      "pronouns": {},                               // đại từ theo ngữ cảnh
+      "relations": {                                // QUAN HỆ — gộp trong nhân vật
+        "Thẩm Lê Sơ": { "type": "người yêu", "label": "người yêu: xưng anh/em" },
+        "Tạ Trường Yến": { "type": "bạn thân", "label": "bạn thân" },
+        "cha của Bùi Duật": { "type": "bố con", "label": "bố -> con" },
+        "Vân Hạ": { "type": "thanh mai trúc mã", "label": "thanh mai trúc mã" }
+      },
+      "notes": "",
+      "last_seen": 229                              // chương gần nhất nhắc tới
+    }
+  },
+  "narration_defaults": { "Bùi Duật": "tôi / cậu ấy" },
+  "fallback": "tôi - người khác",
+  "name_glossary": [                                // nguồn sự thật của cách viết tên
+    { "canonical": "Bạch Thanh Hạ", "variants": [], "cn": ["白清夏"], "pinyin": [] }
+  ],
+  "name_whitelist": [],                             // dạng "không phải pinyin, giữ nguyên"
+  "_chapter_analyses": { "1": "1) Characters: …" },  // output thô theo chương
+  "_analysis_hashes": { "1": "sha1(nội dung chương)" },
+  "_pending_names": { "Bai Qing Xia": "pinyin" }     // tên chờ bước sửa
+}
+```
+
+- **Quan hệ nằm ngay trong nhân vật** (`characters.<tên>.relations`), không
+  phải một mục tách rời: đổi tên nhân vật thì quan hệ đi theo, `--sanitize`
+  dọn target không map được, còn xưng hô (`calls`) và quan hệ là hai sự
+  thật độc lập — sửa riêng từng cái.
+- `type`: nhãn nhóm quan hệ — `bố con`, `mẹ con`, `vợ chồng`, `hàng xóm`,
+  `bạn thân`, `thanh mai trúc mã`, `người yêu`, `đồng nghiệp`,
+  `sư phụ – đồ đệ`, `anh em kết nghĩa`, `chị em`, …
+- `label`: dòng mô tả tự do đưa vào prompt. Viết chuỗi thuần cũng được,
+  `"Vân Hạ": "hàng xóm"` → khi đọc file hệ thống tự chuẩn hoá thành
+  `{ "type": "hàng xóm", "label": "hàng xóm" }`.
+
+### Sửa tay rules.json
+
+`name_glossary`, `name_whitelist` và `relations` của từng nhân vật là **phần
+bạn sở hữu**: trước khi `save()`, job đọc lại file trên đĩa nếu nó vừa thay đổi
+(`_refresh_user_fields_from_disk`) → sửa tay không bị job ghi đè. Muốn xoá một
+quan hệ/xưng hô phân tích nhầm thì xoá ngay trong file là được; thêm nhân vật
+mới kèm `relations` bằng tay cũng sống sót qua lần save kế tiếp.
+
+### API & Web UI
+
+- `GET /api/jobs/<id>/rules` → toàn bộ; `?chapter=5` → chỉ nhân vật (kèm
+  `calls`/`relations`) + analysis của chương 5 — giữ payload nhỏ cho sách dài.
+- Tab **Rules** ở trang job (WebUI v1 `/jobs/<id>`, WebUI v2 `/v2`) hiện thẻ
+  từng nhân vật kèm **xưng hô** và **quan hệ**.
+
+### Công cụ bảo trì (`names_tool.py`)
+
+```bat
+python names_tool.py                # báo cáo read-only: characters, relations,
+                                    # glossary, pending, tên treo (dangling)
+python names_tool.py --sanitize     # gộp tên về canonical, dọn target không map
+                                    # (tự back-up rules.json.bak-*)
+python names_tool.py --remerge      # phát lại toàn bộ analysis đã lưu
+python names_tool.py --rename "Trương Nhữ" "Trương Như"   # đổi tên ở mọi nơi,
+                                    # gồm cả khoá trong relations
+python names_tool.py --variant "Trương Như" "Trương Nhu"   # ghi biến thể tên
+python names_tool.py --apply        # chuẩn hoá tên trong EPUB dịch
+```
+
+---
+
 ## Cấu trúc dự án
 
 ```
 main.py                  CLI entry (gọi translator.job.run_translation)
 translator/
   translator.py          Translator.core: split -> translate -> ghép, retry, consistency
+  global_rules.py        rules.json: từ điển nhân vật (xưng hô + quan hệ),
+                         glossary tên — lưu/đọc/merge/inject vào prompt
   job.py                 run_translation(): orchestration chung cho CLI & web
                          (checkpoint/resume, illustration, discord, stats, progress_cb)
   epub_utils.py          đọc/ghi EPUB, duyệt chapter, inject manifest

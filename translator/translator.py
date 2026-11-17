@@ -15,6 +15,18 @@ from .global_rules import GlobalRulesManager
 # Markers/thresholds live in translator.calque so offline verify scripts can
 # run the exact check the job applies (no second, drifting copy of the list).
 from .calque import find_calque_markers, detect_hanviet_calque
+# Text-node segmentation: the model translates numbered JSON segments and the
+# chapter is rebuilt by substitution, so HTML is never sent to it.
+from .segmenter import (
+    DEFAULT_SEGMENT_MAX_CHARS,
+    DEFAULT_SEGMENT_MAX_SEGMENTS,
+    Segment,
+    SegmentMapError,
+    build_payload,
+    build_requests,
+    parse_segment_output,
+    segment_html,
+)
 
 # Retry budget per chunk.  0 (the default) means UNLIMITED: a chunk is
 # retried until it translates or the caller asks to stop — a bad output is
@@ -27,6 +39,7 @@ BACKOFF_MULTIPLIER = 1.5
 MAX_BACKOFF_SECONDS = 60
 FALLBACK_MAX_CHUNK_SIZE = 3500
 DEFAULT_HTML_STRUCTURE_MIN_SIMILARITY = 0.90
+DEFAULT_PARAGRAPH_COMPLETENESS_RATIO = 0.90
 HTML_TAG_PATTERN = re.compile(r"</?[A-Za-z][^>]*>|<![^>]*>|<\?[^>]*\?>")
 DEFAULT_MANUAL_REVIEW_FILE = "manual_translation_queue.jsonl"
 
@@ -73,6 +86,15 @@ PINYIN_UNKNOWN_AUTO_WHITELIST_AFTER = 3
 # then dropped, the form sanctioned and the chunk retried plainly: a
 # consistent legible name beats a hung job.
 PINYIN_MAPPING_REFUSAL_AFTER = 3
+
+# Segment mode: a segment that keeps failing (broken JSON id, echo, pinyin,
+# calque) is handed to the chunk pipeline after this many rejections — that
+# path owns the whitelist/repair policy, so no segment can loop forever.
+SEGMENT_HANDOFF_AFTER = 2
+# A segment batch whose ids keep coming back wrong is halved so the model has
+# less JSON to get right; the depth cap stops pathological recursion.
+SEGMENT_MAP_SPLIT_AFTER = 3
+SEGMENT_GROUP_MAX_SPLIT_DEPTH = 4
 
 # A Hán-Việt calque (the model reading every Chinese character as its
 # Sino-Vietnamese sound) is caught by the shared markers/thresholds in
@@ -319,6 +341,35 @@ def _repair_surplus_closes(source: str, out: str) -> str:
     return result
 
 
+# A mangled paragraph closer: the model occasionally drops the "</" of "</p>",
+# leaving the literal text "p>" (or its pre-escaped form "p&gt;") exactly where
+# the closing tag belonged.  When the chunk is merged into the chapter document,
+# bs4 escapes the raw form to "p&gt;" and -- because that "<p>" never closes --
+# appends a matching run of stray "</p>" just before </body>, so one dropped
+# "</" turns into visible junk in the rendered book.
+#
+# Paragraph tags are exempt from the structural guard (models may legitimately
+# merge or split paragraphs), so a mangled closer passes every check unless it
+# is repaired here.  The lookbehind skips real tags (</p>, <p>) and entity
+# text (&lt;p&gt;).
+_BARE_P_CLOSE_RE = re.compile(r"(?<![</;])p(?:>|&gt;)", re.IGNORECASE)
+
+
+def _repair_bare_p_close(source: str, out: str) -> str:
+    """Restore ``</p>`` where the model emitted a mangled ``p>``/``p&gt;``.
+
+    Only runs when the source chunk itself contains ``<p``: a paragraph-free
+    source can never legitimately produce a paragraph closer, so prose that
+    merely contains the letters "p" + ">" is left untouched.
+    """
+    if not out or "<p" not in (source or ""):
+        return out
+    repaired, count = _BARE_P_CLOSE_RE.subn("</p>", out)
+    if count:
+        logging.warning("Auto-repaired mangled </p> (bare p>): %d", count)
+    return repaired
+
+
 def _similarity_tags(tags) -> list:
     # Keep everything except paragraph AND line-break boundaries for sequence
     # similarity (models legitimately merge/split paragraphs and move <br>).
@@ -335,12 +386,25 @@ class Translator:
         fallback_max_chunk_size: int = FALLBACK_MAX_CHUNK_SIZE,
         max_tries: int | None = DEFAULT_MAX_TRIES,
         html_structure_min_similarity: float = DEFAULT_HTML_STRUCTURE_MIN_SIMILARITY,
+        paragraph_completeness_ratio: float = DEFAULT_PARAGRAPH_COMPLETENESS_RATIO,
         global_rules_path: str | None = None,
+        segment_mode: bool = True,
+        segment_max_chars: int | None = None,
+        segment_max_segments: int = DEFAULT_SEGMENT_MAX_SEGMENTS,
     ):
         self.engine = engine
         self.split_tag = split_tag
         self.illustration_manager = illustration_manager
         self.fallback_max_chunk_size = max(500, int(fallback_max_chunk_size))
+        # Segment mode (default): translate numbered text segments as JSON and
+        # rebuild the chapter by substitution — no HTML ever reaches the model.
+        # Disable it to use the legacy raw-HTML chunk pipeline.
+        self.segment_mode = bool(segment_mode)
+        self.segment_max_chars = max(
+            500,
+            int(segment_max_chars or DEFAULT_SEGMENT_MAX_CHARS),
+        )
+        self.segment_max_segments = max(1, int(segment_max_segments))
         # 0/None → self.max_tries = 0 → unlimited retries (never give up on a
         # chunk); a positive value bounds structural failures only — an echo
         # or pinyin output still bypasses it (see _UntranslatedOutput).
@@ -352,6 +416,10 @@ class Translator:
         self.html_structure_min_similarity = min(
             1.0,
             max(0.0, float(html_structure_min_similarity)),
+        )
+        self.paragraph_completeness_ratio = min(
+            1.0,
+            max(0.0, float(paragraph_completeness_ratio)),
         )
         self._translation_cache: dict[str, str] = {}
         self._chapter_rules_cache: dict[str, str] = {}
@@ -426,6 +494,11 @@ class Translator:
             "batch_results": 0,
             "failed_chunks": 0,
             "manual_review_skips": 0,
+            "segments_total": 0,
+            "segments_translated": 0,
+            "segment_groups": 0,
+            "segment_map_errors": 0,
+            "segment_handoffs": 0,
             "source_chars": 0,
             "translated_chars": 0,
             "api_calls": 0,
@@ -463,6 +536,17 @@ class Translator:
                     alternate_split_tag,
                 )
                 effective_split_tag = alternate_split_tag
+
+        if self.segment_mode:
+            return self._translate_html_segments(
+                content,
+                effective_split_tag=effective_split_tag,
+                chapter_number=chapter_number,
+                chapter_file_name=chapter_file_name,
+                chapter_title=chapter_title,
+                progress_callback=progress_callback,
+                should_stop=should_stop,
+            )
 
         chunk_records = split_html_with_metadata(content, effective_split_tag)
         chunks = [record["text"] for record in chunk_records]
@@ -562,6 +646,28 @@ class Translator:
         chapter_numbers = chapter_numbers or [None] * n
         chapter_file_names = chapter_file_names or [None] * n
         chapter_titles = chapter_titles or [None] * n
+
+        if self.segment_mode:
+            # Segment requests are per-batch JSON calls, so there is nothing to
+            # upload to the provider's batch endpoint: translate sequentially
+            # (the id/guard retries need the answers inline anyway).
+            logging.info(
+                "Segment mode: %d chapters translated sequentially instead of "
+                "through the batch API",
+                n,
+            )
+            return [
+                self.translate_html(
+                    soup,
+                    chapter_number=chapter_number,
+                    chapter_file_name=chapter_file_name,
+                    chapter_title=chapter_title,
+                    should_stop=should_stop,
+                )
+                for soup, chapter_number, chapter_file_name, chapter_title in zip(
+                    soups, chapter_numbers, chapter_file_names, chapter_titles
+                )
+            ]
 
         # Per-chapter state: list of (translatable, chunk_text, split_tag, cache_key)
         chapter_entries: list[list[tuple[bool, str, str, str | None]]] = []
@@ -681,6 +787,422 @@ class Translator:
             translated_chapters.append(assemble_html(translated, split_tag))
 
         return translated_chapters
+
+    # ------------------------------------------------------------------
+    # Segment mode: numbered text segments in JSON, HTML rebuilt by
+    # substitution (see translator/segmenter.py).
+    # ------------------------------------------------------------------
+
+    def _translate_html_segments(
+        self,
+        content: str,
+        *,
+        effective_split_tag: str,
+        chapter_number: int | None = None,
+        chapter_file_name: str | None = None,
+        chapter_title: str | None = None,
+        progress_callback: Callable[[int, int, int | None], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> str:
+        """Translate a chapter through numbered text segments.
+
+        Nothing but plain text leaves this method for the model: the markup is
+        kept here as an ordered list of pieces, so no translation answer can
+        break the HTML.  Every missing/extra/duplicate id is reported before
+        the chapter is rebuilt.
+        """
+        segmented = segment_html(content)
+        segments = segmented.translatable
+        self.stats["chapters_processed"] += 1
+        self.stats["segments_total"] += len(segments)
+
+        chapter_rules = (
+            self._analyze_chapter_consistency(content, chapter_number)
+            if self.consistency_enabled
+            else ""
+        )
+        if chapter_rules:
+            log_consistency_event("CHAPTER_RULES_READY", f"{len(chapter_rules)} chars")
+
+        groups = build_requests(
+            segments,
+            max_chars=self.segment_max_chars,
+            max_segments=self.segment_max_segments,
+        )
+        self.stats["chunks_total"] += len(groups)
+        self.stats["segment_groups"] += len(groups)
+        logging.info(
+            "Chapter %s: %s text segments (%s translatable) in %s requests",
+            chapter_number,
+            len(segmented.segments),
+            len(segments),
+            len(groups),
+        )
+
+        payloads = [build_payload(group) for group in groups]
+        translated: dict[int, str] = {}
+        translated_groups: list[str] = []
+
+        for index, group in enumerate(groups):
+            if should_stop and should_stop():
+                raise _TranslationStopped
+
+            previous_context = self._collect_previous_translated(
+                translated_groups, index
+            )
+            next_source_context = self._collect_next_source(payloads, index)
+            cache_key = "segments::" + self._build_cache_key(
+                chunk=payloads[index],
+                chapter_rules=chapter_rules,
+                previous_translated=previous_context,
+                next_source=next_source_context,
+            )
+
+            cached = self._translation_cache.get(cache_key)
+            if cached is not None:
+                self.stats["cache_hits"] += 1
+                group_result = {
+                    int(key): value for key, value in json.loads(cached).items()
+                }
+            else:
+                group_result = self._translate_segment_group(
+                    group,
+                    chapter_rules=chapter_rules,
+                    previous_translated=previous_context,
+                    next_source=next_source_context,
+                    chunk_index=index + 1,
+                    total_chunks=len(groups),
+                    chapter_number=chapter_number,
+                    chapter_file_name=chapter_file_name,
+                    chapter_title=chapter_title,
+                    should_stop=should_stop,
+                )
+                self._translation_cache[cache_key] = json.dumps(
+                    group_result, ensure_ascii=False
+                )
+
+            translated.update(group_result)
+            translated_groups.append(
+                "\n".join(group_result[seg_id] for seg_id in sorted(group_result))
+            )
+            self.stats["segments_translated"] += len(group_result)
+            self.stats["chunks_translated"] += 1
+            self.stats["source_chars"] += sum(len(seg.core) for seg in group)
+            self.stats["translated_chars"] += len(translated_groups[-1])
+            self.stats["current_chunk"] = {
+                "chapter": chapter_number,
+                "index": index + 1,
+                "total": len(groups),
+                "source": payloads[index][:4000],
+                "translated": translated_groups[-1][:4000],
+                "api_ms": self.stats["api_time_last_ms"] or None,
+            }
+            if progress_callback is not None:
+                progress_callback(index + 1, len(groups), chapter_number)
+
+        self._log_chapter_calque_check(content, translated, chapter_number)
+
+        if self.illustration_manager and self.illustration_manager.is_enabled():
+            logging.warning(
+                "Illustration injection is skipped in segment mode "
+                "(set translation.segment_translation.enabled: false to use it)"
+            )
+
+        chapter_html = segmented.assemble(translated)
+        return assemble_html([chapter_html], effective_split_tag)
+
+    def _translate_segment_group(
+        self,
+        group: list[Segment],
+        *,
+        chapter_rules: str,
+        previous_translated: list[str] | None,
+        next_source: list[str] | None,
+        chunk_index: int | None,
+        total_chunks: int | None,
+        chapter_number: int | None,
+        chapter_file_name: str | None,
+        chapter_title: str | None,
+        should_stop: Callable[[], bool] | None,
+        split_depth: int = 0,
+    ) -> dict[int, str]:
+        """Translate one request worth of segments, retrying only bad ids."""
+        sources = {segment.id: segment for segment in group}
+        results: dict[int, str] = {}
+        pending = [segment.id for segment in group]
+        attempts_by_id: dict[int, int] = {}
+        corrections: dict[str, str] = {}
+        calque_hits: list[str] = []
+        reason = "map"
+        map_failures = 0
+        attempt = 1
+
+        while pending:
+            if should_stop and should_stop():
+                raise _TranslationStopped
+
+            # A segment that keeps failing (either its id is never mapped or
+            # its text is rejected) is handed to the chunk pipeline, which owns
+            # the whitelist/repair policy and can never loop forever.
+            stubborn = [
+                seg_id
+                for seg_id in pending
+                if attempts_by_id.get(seg_id, 0) >= SEGMENT_HANDOFF_AFTER
+            ]
+            if stubborn:
+                for seg_id in stubborn:
+                    self.stats["segment_handoffs"] += 1
+                    logging.warning(
+                        "Segment %s given to the chunk pipeline after %s rejections",
+                        seg_id,
+                        attempts_by_id.get(seg_id),
+                    )
+                    results[seg_id] = self._translate_chunk(
+                        sources[seg_id].core,
+                        chapter_rules=chapter_rules,
+                        chunk_index=chunk_index,
+                        total_chunks=total_chunks,
+                        chunk_path=f"{chunk_index}.{seg_id}",
+                        chapter_number=chapter_number,
+                        chapter_file_name=chapter_file_name,
+                        chapter_title=chapter_title,
+                        should_stop=should_stop,
+                    )
+                pending = [seg_id for seg_id in pending if seg_id not in results]
+                continue
+
+            payload = build_payload([sources[seg_id] for seg_id in pending])
+            prepared = self.engine.build_contextual_input(
+                current_chunk=payload,
+                chapter_rules=chapter_rules,
+                previous_translated=previous_translated,
+                next_source=next_source,
+                chunk_index=chunk_index,
+                total_chunks=total_chunks,
+            )
+            if attempt == 1:
+                text_to_translate = prepared
+            else:
+                text_to_translate = self._build_segment_retry_input(
+                    prepared,
+                    reason=reason,
+                    to_lang=getattr(self.engine, "to_lang", "") or "",
+                    corrections=corrections,
+                    hits=calque_hits,
+                )
+
+            log_text("INPUT_CHUNK", payload)
+            if text_to_translate != payload:
+                log_text("INPUT_CHUNK_WITH_CONTEXT", text_to_translate)
+
+            before = len(results)
+            mapped: dict[int, str] = {}
+            map_error: SegmentMapError | None = None
+            try:
+                mapped = self._request_segments(text_to_translate, pending)
+            except SegmentMapError as error:
+                map_error = error
+                mapped = dict(error.partial)
+                self.stats["segment_map_errors"] += 1
+                logging.warning(
+                    "Segment batch %s/%s rejected (attempt %s): %s",
+                    chunk_index,
+                    total_chunks,
+                    attempt,
+                    error,
+                )
+
+            rejected: dict[int, str] = {}
+            for seg_id, value in mapped.items():
+                if seg_id not in sources or seg_id in results:
+                    continue
+                issue, names, hits = self._segment_issues(
+                    sources[seg_id].core, value
+                )
+                if issue is None:
+                    results[seg_id] = value
+                    continue
+                rejected[seg_id] = issue
+                if issue == "pinyin" and names and self.global_rules is not None:
+                    corrections = self.global_rules.pinyin_fixes(names)
+                elif issue == "calque" and hits:
+                    calque_hits = list(hits)
+
+            pending = [seg_id for seg_id in pending if seg_id not in results]
+
+            if rejected:
+                issues = list(rejected.values())
+                reason = max(set(issues), key=issues.count)
+            elif map_error is not None:
+                reason = "map"
+
+            if len(results) == before:
+                # Nothing landed: either the ids are unrecoverable or the model
+                # cannot produce this much JSON.  Halve the request (smaller
+                # JSON is easier to get right) before escalating per segment.
+                map_failures += 1
+                if (
+                    len(pending) > 1
+                    and map_failures >= 2
+                    and split_depth < SEGMENT_GROUP_MAX_SPLIT_DEPTH
+                ):
+                    middle = len(pending) // 2
+                    logging.warning(
+                        "Segment batch %s/%s split into %s + %s after %s failures",
+                        chunk_index,
+                        total_chunks,
+                        middle,
+                        len(pending) - middle,
+                        map_failures,
+                    )
+                    for half in (pending[:middle], pending[middle:]):
+                        results.update(
+                            self._translate_segment_group(
+                                [sources[seg_id] for seg_id in half],
+                                chapter_rules=chapter_rules,
+                                previous_translated=previous_translated,
+                                next_source=next_source,
+                                chunk_index=chunk_index,
+                                total_chunks=total_chunks,
+                                chapter_number=chapter_number,
+                                chapter_file_name=chapter_file_name,
+                                chapter_title=chapter_title,
+                                should_stop=should_stop,
+                                split_depth=split_depth + 1,
+                            )
+                        )
+                    pending = []
+                    continue
+                for seg_id in pending:
+                    attempts_by_id[seg_id] = attempts_by_id.get(seg_id, 0) + 1
+            else:
+                map_failures = 0
+
+            if should_stop and should_stop():
+                raise _TranslationStopped
+            attempt += 1
+
+        return results
+
+    def _request_segments(
+        self,
+        text_to_translate: str,
+        expected_ids: list[int],
+    ) -> dict[int, str]:
+        """One segment request: send, time, and validate the id mapping."""
+        setter = getattr(self.engine, "set_prompt_mode", None)
+        previous_mode = setter("segments") if setter is not None else None
+        started = time.perf_counter()
+        try:
+            output = self.engine.translate(text_to_translate)
+        finally:
+            if setter is not None:
+                setter(previous_mode)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self.stats["api_calls"] += 1
+        self.stats["api_time_total_ms"] += elapsed_ms
+        self.stats["api_time_last_ms"] = elapsed_ms
+        log_text("AI_RESPONSE", output or "")
+        return parse_segment_output(output, expected_ids)
+
+    def _segment_issues(
+        self,
+        source_text: str,
+        output_text: str,
+    ) -> tuple[str | None, list[str], list[str]]:
+        """Guards applied to one translated segment -> (issue, names, calque)."""
+        if HTML_TAG_PATTERN.search(output_text or ""):
+            logging.warning("Segment output contains HTML: %.200s", output_text)
+            return "structure", [], []
+        if self._has_untranslated_content(source_text, output_text):
+            return "untranslated", [], []
+        names = self._detect_pinyin_names(source_text, output_text)
+        if names:
+            return "pinyin", names, []
+        hits = self._detect_hanviet_calque(source_text, output_text)
+        if hits:
+            return "calque", [], hits
+        return None, [], []
+
+    @staticmethod
+    def _build_segment_retry_input(
+        text: str,
+        reason: str = "map",
+        to_lang: str = "",
+        corrections: dict[str, str] | None = None,
+        hits: list[str] | None = None,
+    ) -> str:
+        lang = to_lang or "the target language"
+        contract = (
+            'Reply with ONE JSON object: {"segments": [{"id": <id>, '
+            '"text": "<translation>"}, ...]}\n'
+            "- exactly the ids of the input below, each exactly once;\n"
+            "- JSON only: no prose, no markdown, no code fences.\n"
+        )
+        if reason == "pinyin":
+            correction_block = ""
+            if corrections:
+                correction_block = "NAME CORRECTIONS (mandatory):\n" + "".join(
+                    f"  {bad} -> {good}\n" for bad, good in corrections.items()
+                )
+            head = (
+                "Previous output REJECTED: person names were written as pinyin / "
+                "romanized Chinese. Rewrite EVERY name in natural Vietnamese "
+                "(Hán-Việt), e.g. Bai Qing Xia -> Bạch Thanh Hạ, and keep "
+                "nicknames (Tiểu Hạ, Hạ Hạ) unchanged.\n"
+                f"{correction_block}"
+            )
+        elif reason == "calque":
+            found = ", ".join(hits or []) or "Sino-Việt grammar particles"
+            head = (
+                "Previous output REJECTED: it was a word-by-word Hán-Việt calque "
+                f"(markers: {found}) — each Chinese character read as its sound "
+                "with Chinese word order. That is not Vietnamese: translate "
+                "grammar words (的=của/omit, 就=đã/liền, 我=tôi, 了=omit or "
+                "xong/rồi, 和=và/với, 着=đang) and use natural Vietnamese "
+                "word order. Hán-Việt readings are for proper nouns only.\n"
+            )
+        elif reason == "untranslated":
+            head = (
+                "Previous output REJECTED: it copied the source instead of "
+                f"translating. Every \"text\" value must be {lang}, with no "
+                "source-language sentence left in it.\n"
+            )
+        elif reason == "structure":
+            head = (
+                "Previous output REJECTED: a \"text\" value contained HTML or "
+                "other markup. Output plain text only.\n"
+            )
+        else:
+            head = (
+                "Previous output REJECTED: it was not valid segment JSON, or its "
+                "ids did not match the input (missing/extra/duplicate ids).\n"
+            )
+        return f"{head}CORRECTION REQUIRED:\n{contract}\nInput:\n{text}"
+
+    def _log_chapter_calque_check(
+        self,
+        source_content: str,
+        translated: dict[int, str],
+        chapter_number: int | None,
+    ) -> None:
+        """Chapter-level safety net for the per-segment calque guard.
+
+        Segments are short, so a few of them can each stay under the marker
+        threshold while the chapter as a whole reads like a calque.  This is a
+        report only (the offending ids were already retried individually).
+        """
+        if not self.calque_check or not translated:
+            return
+        joined = "\n".join(translated[seg_id] for seg_id in sorted(translated))
+        hits = detect_hanviet_calque(source_content, joined)
+        if hits:
+            logging.warning(
+                "Chapter %s still reads like a Hán-Việt calque after retries "
+                "(markers: %s) — check the translation quality",
+                chapter_number,
+                ", ".join(hits),
+            )
 
     def _translate_chunk(
         self,
@@ -808,8 +1330,15 @@ class Translator:
                 result = self._normalize_model_output(result, text)
                 result = _repair_wrapper_balance(text, result)
 
+                if not (result or "").strip():
+                    # An empty answer passes every structural guard when the
+                    # source carries no tag (a single text segment), so it must
+                    # be rejected explicitly or it would blank the chapter.
+                    raise ValueError("Model output is empty")
                 if self._is_html_tag_missing(text, result):
                     raise ValueError("Model output lost HTML tags")
+                if self._has_paragraph_completeness_mismatch(text, result):
+                    raise ValueError("Model output lost too many paragraphs")
                 if self._has_html_structure_mismatch(text, result):
                     raise ValueError("Model output changed HTML structure")
                 if self._has_untranslated_content(text, result):
@@ -1044,7 +1573,7 @@ class Translator:
                     raise _TranslationStopped
 
                 sleep_seconds = min(
-                    REQUEST_TIMEOUT * (BACKOFF_MULTIPLIER ** (attempt - 1)),
+                    REQUEST_TIMEOUT * (BACKOFF_MULTIPLIER ** min(attempt - 1, 12)),
                     MAX_BACKOFF_SECONDS,
                 )
                 time.sleep(sleep_seconds)
@@ -1547,6 +2076,9 @@ class Translator:
         if source_uses_entity_brackets and ("<<" in normalized or ">>" in normalized):
             normalized = normalized.replace("<<", "&lt;&lt;").replace(">>", "&gt;&gt;")
 
+        # Restore paragraph closers the model mangled ("p>" instead of "</p>").
+        normalized = _repair_bare_p_close(source_text, normalized)
+
         return normalized
 
     @staticmethod
@@ -1559,7 +2091,37 @@ class Translator:
             logging.warning("Source text with tags:\n%.500s...", source_text)
             logging.warning("Output text:\n%.500s...", output_text)
         return val
-    
+
+    def _has_paragraph_completeness_mismatch(
+        self,
+        source_text: str,
+        output_text: str,
+    ) -> bool:
+        """Reject truncated output while allowing a small amount of paragraph merging.
+
+        Paragraph boundaries are not part of the generic HTML structure guard,
+        but a response that ends halfway through a chunk commonly loses many
+        of them.  Require the translated response to retain at least the
+        configured fraction of source paragraphs.
+        """
+        source_count = len(re.findall(r"<p\b", source_text or "", re.IGNORECASE))
+        if source_count < 2:
+            return False
+
+        output_count = len(re.findall(r"<p\b", output_text or "", re.IGNORECASE))
+        minimum = max(1, int(source_count * self.paragraph_completeness_ratio + 0.999999))
+        if output_count >= minimum:
+            return False
+
+        logging.warning(
+            "Translation lost too many paragraphs | source=%s | output=%s | minimum=%s",
+            source_count,
+            output_count,
+            minimum,
+        )
+        logging.warning("Source text with tags:\n%.500s...", source_text)
+        logging.warning("Output text with tags:\n%.500s...", output_text)
+        return True
 
     def _has_html_structure_mismatch(self, source_text: str, output_text: str) -> bool:
         if not source_text or not output_text:

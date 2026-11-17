@@ -17,7 +17,9 @@ import atexit
 import logging
 import multiprocessing
 import os
+import queue
 import threading
+import time
 
 from translator.job import run_translation, read_config
 from translator.translator import _TranslationStopped
@@ -30,6 +32,65 @@ _USE_PROCESS = os.environ.get("PYTB_JOB_PROCESS", "1") != "0"
 
 # job_id -> multiprocessing.Process (only populated in process mode).
 _PROCS: dict[str, "multiprocessing.Process"] = {}
+
+
+def _pre_render_tts_chapter_cache(output_path: str, chapter: int, should_stop,
+                                  voice=None) -> None:
+    """Render one completed translation chapter into the shared TTS cache."""
+    from webui import reader
+
+    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    reader.ENGINE.enable_disk(os.path.join(project_root, "cache", "tts"))
+    doc = reader.load_book(output_path)
+    reader.ENGINE.ensure_warm()
+    while reader.ENGINE.state not in ("ready", "error"):
+        if should_stop():
+            raise _StopRequested()
+        time.sleep(0.25)
+    if reader.ENGINE.state == "error":
+        raise RuntimeError(reader.ENGINE.error or "TTS engine failed to load")
+
+    cache_job = reader.ENGINE.start_cache(
+        doc,
+        voice=voice,
+        ch_from=chapter,
+        chapters=1,
+        book=os.path.basename(output_path),
+    )
+    while cache_job.get("state") == "running":
+        if should_stop():
+            reader.ENGINE.stop_cache()
+            raise _StopRequested()
+        time.sleep(0.5)
+        cache_job = reader.ENGINE.cache_status().get("job") or {}
+    if cache_job.get("state") == "error":
+        raise RuntimeError(cache_job.get("error") or "TTS disk cache generation failed")
+
+
+def _run_tts_cache_worker(output_path: str, chapters: queue.Queue, should_stop,
+                          log, voice=None) -> None:
+    """Consume completed chapters sequentially without blocking translation."""
+    while True:
+        chapter = chapters.get()
+        try:
+            if chapter is None:
+                return
+            if should_stop():
+                from webui import reader
+                reader.ENGINE.stop_cache()
+                continue
+            try:
+                _pre_render_tts_chapter_cache(
+                    output_path, chapter, should_stop, voice=voice
+                )
+            except _StopRequested:
+                from webui import reader
+                reader.ENGINE.stop_cache()
+                continue
+            except Exception as exc:  # noqa: BLE001
+                log(f"TTS cache chapter {chapter} failed: {exc}")
+        finally:
+            chapters.task_done()
 
 
 class _StopRequested(Exception):
@@ -66,11 +127,34 @@ def _run(registry, job, params, engine=None, should_stop=None):
     try:
         params = dict(params)
         config_path = params.pop("config_path", None)
+        tts_disk_cache = bool(params.pop("tts_disk_cache", False))
+        tts_voice = params.pop("tts_voice", None)
         config = read_config(config_path) if config_path else {}
+        cache_queue = queue.Queue()
+        cache_thread = None
+        if tts_disk_cache:
+            cache_thread = threading.Thread(
+                target=_run_tts_cache_worker,
+                args=(
+                    params["output"],
+                    cache_queue,
+                    should_stop,
+                    lambda message: registry.append_log(job, message),
+                    tts_voice,
+                ),
+                name=f"tts-cache-{job.id}",
+                daemon=True,
+            )
+            cache_thread.start()
 
         def cb(event, data):
             if should_stop():
                 raise _StopRequested()
+            if event == "chapter_done" and tts_disk_cache:
+                chapter = int(data.get("chapter_number") or 0)
+                if chapter < 1:
+                    raise ValueError("chapter_done event has no valid chapter number")
+                cache_queue.put(chapter)
             registry.record_event(job, event, data)
 
         stats = run_translation(
@@ -88,6 +172,11 @@ def _run(registry, job, params, engine=None, should_stop=None):
         job.error = str(exc)
         job.status = "error"
     finally:
+        if tts_disk_cache:
+            cache_queue.put(None)
+            cache_queue.join()
+            if cache_thread is not None:
+                cache_thread.join()
         root.removeHandler(handler)
         registry.save(job)
 

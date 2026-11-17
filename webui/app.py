@@ -35,6 +35,10 @@ from werkzeug.serving import WSGIRequestHandler
 
 import webui.core_runner as core_runner
 import webui.config_schema as config_schema
+from translator.segmenter import (
+    DEFAULT_SEGMENT_MAX_CHARS,
+    DEFAULT_SEGMENT_MAX_SEGMENTS,
+)
 from webui.jobs import JobRegistry, LOG_TAIL_LINES
 from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
 from webui.books import (
@@ -152,6 +156,36 @@ def _inject_asset_version():
 # --------------------------------------------------------------------------
 
 
+def _as_optional_int(raw) -> int | None:
+    """Parse an optional positive integer form value (blank -> None)."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        value = int(text)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _segment_defaults(config: dict) -> dict:
+    """Effective segment-mode request caps, for job-form placeholders."""
+    section = {}
+    if isinstance(config, dict):
+        section = (config.get("translation") or {}).get("segment_translation") or {}
+    if not isinstance(section, dict):
+        section = {}
+    return {
+        "enabled": bool(section.get("enabled", True)),
+        "max_chars": int(section.get("max_chars") or DEFAULT_SEGMENT_MAX_CHARS),
+        "max_segments": int(
+            section.get("max_segments") or DEFAULT_SEGMENT_MAX_SEGMENTS
+        ),
+    }
+
+
 def _local_host(url: str) -> bool:
     """True when a base_url points at the local machine (webai proxy, Ollama)."""
     if not url:
@@ -224,6 +258,8 @@ def job_new():
             "reset_checkpoint": bool(p.get("reset_checkpoint")),
             "disable_resume": bool(p.get("disable_resume")),
             "global_rules_path": p.get("global_rules_path") or None,
+            "segment_max_chars": _as_optional_int(p.get("segment_max_chars")),
+            "segment_max_segments": _as_optional_int(p.get("segment_max_segments")),
         }
         if not params["engine"] or not params["input"]:
             return "engine and input are required", 400
@@ -246,6 +282,7 @@ def job_new():
         model_suggestions=model_suggestions,
         engine_status=engine_status,
         engine_missing=missing,
+        segment_defaults=_segment_defaults(config),
     )
 
 
@@ -344,6 +381,11 @@ def api_job_rules(job_id):
                 "names": entry.names,
                 "calls": entry.calls,
                 "pronouns": entry.pronouns,
+                # quan hệ (bố con, vợ chồng, bạn thân, người yêu, …) live in
+                # the entry itself; a returned character shows its full
+                # relationship profile even when the other endpoint belongs
+                # to another chapter.
+                "relations": entry.relations,
                 "notes": entry.notes,
             }
             for name, entry in state.characters.items()
@@ -559,6 +601,8 @@ def _entry_payload(e: dict, loc: str, with_meta: bool) -> dict:
         "label": i18n.t(loc, _STATUS_T[e["status"]]),
         "progress": e.get("progress"),
         "chapters": e.get("chapters"),
+        "created_at": e.get("created_at"),
+        "modified_at": e.get("modified_at"),
     }
     if with_meta:
         out["meta"] = e.get("meta") or {}
@@ -1054,6 +1098,20 @@ def api_tts_cache_inspect():
     voice = request.args.get("voice")
     try:
         data = reader.ENGINE.inspect_cache(doc, ch, voice)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    data.update(reader.ENGINE.cache_status())
+    return jsonify(data)
+
+
+@app.route("/api/tts/cache/chapters")
+def api_tts_cache_chapters():
+    """List cached chapter bundles for the selected book and voice."""
+    doc, err = _reader_doc()
+    if err:
+        return err
+    try:
+        data = reader.ENGINE.cached_chapters(doc, request.args.get("voice"))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     data.update(reader.ENGINE.cache_status())

@@ -38,6 +38,7 @@ ALLOWED_HOSTS = {
 }
 MAX_DURATION = 2 * 60 * 60       # 2 hours
 MAX_BYTES = 250 * 1024 * 1024    # 250 MB
+MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 
 _lock = threading.RLock()
 _active_import: str | None = None
@@ -186,6 +187,8 @@ def _public_track(track: dict) -> dict:
         "source_url": track.get("source_url"),
         "added_at": track.get("added_at"),
         "size": track.get("size"),
+        "favorite": bool(track.get("favorite")),
+        "moods": list(track.get("moods") or []),
         "url": f"/api/v2/music/file/{tid}",
     }
 
@@ -220,6 +223,76 @@ def delete_track(track_id: str) -> bool:
         payload["tracks"] = keep
         _save_index(payload)
         return True
+
+
+def update_track(track_id: str, *, title: object = None, artist: object = None,
+                 favorite: object = None, moods: object = None) -> dict | None:
+    with _lock:
+        payload = _sync_index()
+        for track in payload["tracks"]:
+            if track.get("id") != track_id:
+                continue
+            if title is not None:
+                track["title"] = _clean_text(title, _display_title(str(track.get("file") or "")))
+            if artist is not None:
+                track["artist"] = _clean_text(artist)
+            if favorite is not None:
+                track["favorite"] = bool(favorite)
+            if moods is not None:
+                if not isinstance(moods, list):
+                    raise ValueError("moods phải là một danh sách.")
+                track["moods"] = sorted({
+                    _clean_text(mood).lower() for mood in moods if _clean_text(mood)
+                })
+            _save_index(payload)
+            return _public_track(track)
+    return None
+
+
+def delete_tracks(track_ids: list[object]) -> int:
+    removed = 0
+    for track_id in dict.fromkeys(str(value) for value in track_ids):
+        if delete_track(track_id):
+            removed += 1
+    return removed
+
+
+def save_upload(upload) -> dict:
+    filename = os.path.basename(str(upload.filename or ""))
+    ext = os.path.splitext(filename)[1].lower()
+    if not filename or ext not in MUSIC_EXTS:
+        raise ValueError("Định dạng audio không được hỗ trợ.")
+    _ensure_dir()
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename).stem).strip("._") or "track"
+    destination = os.path.join(MUSIC_DIR, f"{uuid.uuid4().hex[:16]}_{safe_name}{ext}")
+    upload.save(destination)
+    try:
+        size = os.path.getsize(destination)
+        if size > MAX_UPLOAD_BYTES:
+            raise ValueError("File audio lớn hơn 250 MB.")
+        track = {
+            "id": _track_id(os.path.basename(destination)),
+            "file": os.path.basename(destination),
+            "title": _display_title(filename),
+            "artist": "",
+            "duration": _probe_duration(destination),
+            "source_url": None,
+            "added_at": _now(),
+            "size": size,
+            "favorite": False,
+            "moods": [],
+        }
+        with _lock:
+            payload = _sync_index()
+            payload["tracks"].append(track)
+            _save_index(payload)
+        return _public_track(track)
+    except Exception:
+        try:
+            os.remove(destination)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +337,7 @@ def _set_job(job_id: str, **updates) -> None:
         job["updated_at"] = _now()
 
 
-def start_import(url: str) -> dict:
+def start_import(url: str, *, playlist: bool = False) -> dict:
     global _active_import
     clean = validate_youtube_url(url)
     with _lock:
@@ -276,6 +349,7 @@ def start_import(url: str) -> dict:
         job = {
             "id": job_id,
             "url": clean,
+            "playlist": playlist,
             "state": "queued",
             "progress": 0.0,
             "downloaded_bytes": 0,
@@ -299,6 +373,8 @@ def _run_import(job_id: str, url: str) -> None:
     global _active_import
     tmpdir = None
     try:
+        with _lock:
+            playlist = bool((_import_jobs.get(job_id) or {}).get("playlist"))
         try:
             import yt_dlp  # type: ignore
         except ImportError as exc:
@@ -349,7 +425,7 @@ def _run_import(job_id: str, url: str) -> None:
         opts = {
             "format": "bestaudio/best",
             "outtmpl": outtmpl,
-            "noplaylist": True,
+            "noplaylist": not playlist,
             "quiet": True,
             "no_warnings": True,
             "progress_hooks": [hook],
@@ -377,36 +453,42 @@ def _run_import(job_id: str, url: str) -> None:
                 files.append(path)
         if not files:
             raise RuntimeError("Không tìm thấy file audio sau khi tải.")
-        source = max(files, key=os.path.getsize)
-        duration = info.get("duration")
-        if duration and float(duration) > MAX_DURATION:
-            raise RuntimeError("Video dài hơn 2 giờ, không tải.")
-        if os.path.getsize(source) > MAX_BYTES:
-            raise RuntimeError("File audio lớn hơn 250 MB, không tải.")
-        ext = os.path.splitext(source)[1].lower() or ".mp3"
-
-        track_id = hashlib.sha1(
-            (url + "|" + str(info.get("id") or "") + "|" + str(time.time())).encode("utf-8")
-        ).hexdigest()[:16]
-        filename = f"{track_id}{ext}"
-        dest = os.path.join(MUSIC_DIR, filename)
-        os.replace(source, dest)
-
-        track = {
-            "id": track_id,
-            "file": filename,
-            "title": _clean_text(info.get("title"), _display_title(filename)),
-            "artist": _clean_text(info.get("artist") or info.get("uploader") or info.get("channel")),
-            "duration": round(float(duration), 2) if duration else None,
-            "source_url": url,
-            "added_at": _now(),
-            "size": os.path.getsize(dest),
-        }
+        entries = info.get("entries") if isinstance(info.get("entries"), list) else [info]
+        if not playlist:
+            entries = [info]
+        tracks = []
+        for source, entry in zip(files, entries):
+            duration = entry.get("duration") if isinstance(entry, dict) else None
+            if duration and float(duration) > MAX_DURATION:
+                continue
+            if os.path.getsize(source) > MAX_BYTES:
+                continue
+            ext = os.path.splitext(source)[1].lower() or ".mp3"
+            track_id = hashlib.sha1(
+                (url + "|" + str((entry or {}).get("id") if isinstance(entry, dict) else "") + "|" + source).encode("utf-8")
+            ).hexdigest()[:16]
+            filename = f"{track_id}{ext}"
+            dest = os.path.join(MUSIC_DIR, filename)
+            os.replace(source, dest)
+            tracks.append({
+                "id": track_id,
+                "file": filename,
+                "title": _clean_text((entry or {}).get("title") if isinstance(entry, dict) else "", _display_title(filename)),
+                "artist": _clean_text((entry or {}).get("artist") if isinstance(entry, dict) else ""),
+                "duration": round(float(duration), 2) if duration else None,
+                "source_url": ((entry or {}).get("webpage_url") or url) if isinstance(entry, dict) else url,
+                "added_at": _now(),
+                "size": os.path.getsize(dest),
+                "favorite": False,
+                "moods": [],
+            })
+        if not tracks:
+            raise RuntimeError("Không có track audio hợp lệ trong playlist.")
         with _lock:
             payload = _read_index()
-            payload.setdefault("tracks", []).append(track)
+            payload.setdefault("tracks", []).extend(tracks)
             _save_index(payload)
-        _set_job(job_id, state="done", progress=100.0, eta=0, track=_public_track(track))
+        _set_job(job_id, state="done", progress=100.0, eta=0, track=_public_track(tracks[0]))
     except ImportCancelled as exc:
         _set_job(job_id, state="cancelled", error=str(exc))
     except Exception as exc:  # noqa: BLE001 — surface a useful message to the UI
@@ -447,14 +529,64 @@ def import_job(job_id: str) -> dict | None:
 def api_music_list_v2():
     with _lock:
         active = _job_public(_import_jobs[_active_import]) if _active_import else None
-    return jsonify({"tracks": list_tracks(), "import": active})
+    tracks = list_tracks()
+    sort = request.args.get("sort", "added")
+    if sort == "title":
+        tracks.sort(key=lambda t: (t["title"].lower(), t["artist"].lower()))
+    elif sort == "duration":
+        tracks.sort(key=lambda t: (t["duration"] or 0, t["title"].lower()))
+    elif sort == "favorites":
+        tracks = [track for track in tracks if track["favorite"]]
+    mood = _clean_text(request.args.get("mood")).lower()
+    if mood:
+        tracks = [track for track in tracks if mood in track["moods"]]
+    return jsonify({"tracks": tracks, "import": active})
+
+
+@music_bp.post("/upload")
+def api_music_upload():
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Chưa chọn file audio."}), 400
+    try:
+        track = save_upload(upload)
+    except (OSError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"track": track}), 201
+
+
+@music_bp.patch("/<track_id>")
+def api_music_update(track_id: str):
+    payload = request.get_json(silent=True) or {}
+    try:
+        track = update_track(
+            track_id,
+            title=payload.get("title"),
+            artist=payload.get("artist"),
+            favorite=payload.get("favorite"),
+            moods=payload.get("moods"),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not track:
+        return jsonify({"error": "Không tìm thấy track."}), 404
+    return jsonify({"track": track})
+
+
+@music_bp.post("/bulk-delete")
+def api_music_bulk_delete():
+    payload = request.get_json(silent=True) or {}
+    ids = payload.get("ids")
+    if not isinstance(ids, list):
+        return jsonify({"error": "ids phải là một danh sách."}), 400
+    return jsonify({"deleted": delete_tracks(ids)})
 
 
 @music_bp.post("/import")
 def api_music_import():
     payload = request.get_json(silent=True) or {}
     try:
-        job = start_import(str(payload.get("url") or ""))
+        job = start_import(str(payload.get("url") or ""), playlist=bool(payload.get("playlist")))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except RuntimeError as exc:

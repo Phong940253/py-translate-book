@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   BookOpen,
+  CalendarDays,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -16,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Clock3,
   Trash,
   X,
 } from "lucide-react";
@@ -58,12 +60,34 @@ const filters = [
   { id: "untranslated", label: "Bản gốc" },
 ];
 
+type LibrarySort = "added" | "name" | "chapters" | "edited";
+
+const sortOptions: Array<{ id: LibrarySort; label: string }> = [
+  { id: "added", label: "Ngày thêm" },
+  { id: "name", label: "Tên" },
+  { id: "chapters", label: "Số chương" },
+  { id: "edited", label: "Sửa lần cuối" },
+];
+
 function primaryEntry(group: LibraryGroup): LibraryEntry | null {
   return group.translations[0] ?? group.source ?? group.entries[0] ?? null;
 }
 
 function coverUrl(entry: LibraryEntry | null) {
   return entry ? `/api/v2/books/cover?path=${encodeURIComponent(entry.path)}` : "";
+}
+
+function entryTimestamp(entry: LibraryEntry | null, field: "created_at" | "modified_at") {
+  return entry?.[field] ?? 0;
+}
+
+function groupTimestamp(group: LibraryGroup, field: "created_at" | "modified_at") {
+  return Math.max(...group.entries.map((entry) => entryTimestamp(entry, field)), 0);
+}
+
+function formatFileDate(timestamp: number | null | undefined) {
+  if (!timestamp) return "Không rõ ngày";
+  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(timestamp * 1000);
 }
 
 type PreviewState = {
@@ -76,10 +100,13 @@ type PreviewState = {
 export function LibraryPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState<LibrarySort>("added");
   const [versions, setVersions] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
-  const library = useQuery({ queryKey: ["library"], queryFn: () => getLibrary() });
+  const [refreshBusy, setRefreshBusy] = useState(false);
+  const queryClient = useQueryClient();
+  const library = useQuery({ queryKey: ["library", { chapters: true }], queryFn: () => getLibrary(false, true) });
   const offlineBooks = useOfflineBooks();
   const offlineProgress = useOfflineProgress();
   const offlineTotal = useMemo(
@@ -97,13 +124,26 @@ export function LibraryPage() {
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const all = library.data?.groups ?? [];
-    return all.filter((group) => {
-      const entry = group.entries.find((item) => item.path === versions[group.base_name]) || primaryEntry(group);
-      if (filter !== "all" && entry?.status !== filter) return false;
+    const filtered = all.filter((group) => {
+      if (filter !== "all" && !group.entries.some((item) => item.status === filter)) return false;
       if (!needle) return true;
       return `${group.title} ${group.base_name} ${group.source?.name ?? ""} ${group.entries.map((item) => item.name).join(" ")}`.toLowerCase().includes(needle);
     });
-  }, [filter, library.data?.groups, query, versions]);
+    return filtered.sort((a, b) => {
+      if (sort === "name") return a.title.localeCompare(b.title, "vi", { sensitivity: "base" });
+      if (sort === "chapters") {
+        const aChapters = Math.max(...a.entries.map((entry) => entry.chapters ?? 0), 0);
+        const bChapters = Math.max(...b.entries.map((entry) => entry.chapters ?? 0), 0);
+        return bChapters - aChapters || a.title.localeCompare(b.title, "vi", { sensitivity: "base" });
+      }
+      if (sort === "edited") {
+        return groupTimestamp(b, "modified_at") - groupTimestamp(a, "modified_at")
+          || a.title.localeCompare(b.title, "vi", { sensitivity: "base" });
+      }
+      return groupTimestamp(b, "created_at") - groupTimestamp(a, "created_at")
+        || a.title.localeCompare(b.title, "vi", { sensitivity: "base" });
+    });
+  }, [filter, library.data?.groups, query, sort]);
 
   const counts = useMemo(() => {
     const out: Record<string, number> = { all: library.data?.groups.length ?? 0 };
@@ -123,14 +163,22 @@ export function LibraryPage() {
 
   const startOffline = (path: string, name: string) => {
     void downloadBook(path, name).then((result) => {
-      if (result.ok || result.cancelled || result.error === "already-downloading") return;
-      if (result.error === "insecure-context" || result.error === "cache-api-unavailable") {
-        window.alert(`${copy.offline.insecure}\n\n${copy.offline.insecureFix}`);
-        return;
+      if (!result.ok && !result.cancelled && result.error !== "already-downloading") {
+        window.alert(copy.offline.failed);
       }
-      // keep the underlying reason (HTTP 404, quota…) visible for debugging
-      window.alert([copy.offline.failed, result.error].filter(Boolean).join("\n"));
     });
+  };
+
+  const refreshLibrary = async () => {
+    setRefreshBusy(true);
+    try {
+      const data = await getLibrary(true, true);
+      queryClient.setQueryData(["library", { chapters: true }], data);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Không thể làm mới thư viện.");
+    } finally {
+      setRefreshBusy(false);
+    }
   };
 
   return (
@@ -154,11 +202,17 @@ export function LibraryPage() {
               </span>
             ) : null}
           </button>
-          <button className="btn btn-secondary shrink-0" onClick={() => void library.refetch()} disabled={library.isFetching}>
-            <RefreshCw className={cn("h-4 w-4", library.isFetching && "animate-spin")} />
+          <button className="btn btn-secondary shrink-0" onClick={() => void refreshLibrary()} disabled={library.isFetching || refreshBusy}>
+            <RefreshCw className={cn("h-4 w-4", (library.isFetching || refreshBusy) && "animate-spin")} />
             {copy.library.refresh}
           </button>
         </div>
+        <label className="flex items-center gap-2 text-xs text-muted">
+          <span className="shrink-0">Sắp xếp</span>
+          <select className="input min-h-8 flex-1 py-1 text-xs sm:max-w-xs" value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)}>
+            {sortOptions.map((option) => <option key={option.id} value={option.id}>{option.label}{option.id === "added" ? " mới nhất trước" : ""}</option>)}
+          </select>
+        </label>
       </div>
 
       <div className="card space-y-3 p-4">
@@ -215,10 +269,10 @@ export function LibraryPage() {
             const dl = entry ? offlineProgress[entry.path] : undefined;
             const saved = entry ? offlineBooks.find((book) => book.path === entry.path) : undefined;
             return (
-              <article key={group.base_name} className="card group flex min-w-0 flex-col p-4 transition hover:border-line-strong">
-                <div className="flex min-w-0 gap-4">
-                  <div className="relative h-32 w-[5.2rem] shrink-0 overflow-hidden rounded-lg border border-line bg-gradient-to-br from-surface-3 to-surface-2">
-                    <BookOpen className="absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 text-faint" />
+              <article key={group.base_name} className="group relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface via-surface to-surface-2/60 shadow-lg shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-black/20">
+                <div className="flex min-w-0 gap-4 p-4 pb-3">
+                  <div className="relative h-32 w-[5.5rem] shrink-0 overflow-hidden rounded-xl border border-line-strong bg-gradient-to-br from-accent-soft via-surface-3 to-surface-2 shadow-inner">
+                    <BookOpen className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-accent/70" />
                     {entry ? (
                       <img
                         src={coverUrl(entry)}
@@ -230,21 +284,25 @@ export function LibraryPage() {
                     ) : null}
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <h2 className="line-clamp-2 text-sm font-semibold leading-5 text-ink" title={group.title}>
+                    <h2 className="line-clamp-2 text-base font-semibold leading-6 text-ink" title={group.title}>
                       {group.title || group.base_name}
                     </h2>
-                    <div className="mt-1 truncate font-mono text-[11px] text-muted">{entry?.name || group.base_name}</div>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <div className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted" title={entry?.name || group.base_name}>{entry?.name || group.base_name}</div>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", statusStyle[status])}>
                         {statusLabel[status] || status}
                       </span>
-                      {entry?.chapters ? <span className="text-[11px] text-faint">{entry.chapters} chương</span> : null}
+                      {entry?.chapters ? <span className="rounded-full bg-surface-3/70 px-2 py-0.5 text-[11px] text-faint">{entry.chapters} chương</span> : null}
+                    </div>
+                    <div className="mt-2 space-y-1 text-[10px] text-faint">
+                      <p className="flex items-center gap-1.5"><Clock3 className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.modified_at)}</p>
+                      <p className="flex items-center gap-1.5"><CalendarDays className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.created_at)}</p>
                     </div>
                     {showVersion ? (
                       <label className="mt-2 block">
                         <span className="sr-only">Chọn phiên bản</span>
                         <select
-                          className="input min-h-8 py-1 text-[11px]"
+                          className="input min-h-8 rounded-lg border-line-strong bg-surface-2/80 py-1 text-[11px]"
                           value={entry?.path || ""}
                           onChange={(event) => setVersions((prev) => ({ ...prev, [group.base_name]: event.target.value }))}
                         >
@@ -259,20 +317,20 @@ export function LibraryPage() {
                   </div>
                 </div>
                 {entry ? (
-                  <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-3">
+                  <div className="mt-auto flex flex-wrap gap-2 border-t border-line bg-surface-2/40 p-3">
                     <Link
-                      className="btn btn-primary min-h-8 flex-1 px-3 text-xs"
+                      className="btn btn-primary min-h-9 flex-1 px-3 text-xs shadow-sm shadow-accent/10"
                       to={`/read?path=${encodeURIComponent(entry.path)}`}
                     >
                       <BookOpen className="h-3.5 w-3.5" /> {copy.library.read}
                     </Link>
-                    <button className="btn btn-secondary min-h-8 px-3 text-xs" onClick={() => openPreview(group, entry)}>
+                    <button className="btn btn-secondary min-h-9 px-3 text-xs" onClick={() => openPreview(group, entry)}>
                       <Eye className="h-3.5 w-3.5" /> Xem trước
                     </button>
                     {dl ? (
                       <button
                         type="button"
-                        className="btn btn-secondary min-h-8 px-3 text-xs"
+                        className="btn btn-secondary min-h-9 px-3 text-xs"
                         onClick={() => cancelOfflineDownload(entry.path)}
                         title={copy.offline.cancel}
                       >
@@ -282,7 +340,7 @@ export function LibraryPage() {
                       </button>
                     ) : saved?.complete ? (
                       <span
-                        className="flex min-h-8 items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-300"
+                        className="flex min-h-9 items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-300"
                         title={`${copy.offline.done} · ${formatBytes(saved.bytes)}`}
                       >
                         <CircleCheck className="h-3.5 w-3.5" /> {copy.offline.done}
@@ -290,7 +348,7 @@ export function LibraryPage() {
                     ) : (
                       <button
                         type="button"
-                        className="btn btn-ghost min-h-8 px-3 text-xs"
+                        className="btn btn-ghost min-h-9 px-3 text-xs"
                         onClick={() => startOffline(entry.path, group.title || entry.name)}
                         title={saved ? copy.offline.incomplete : undefined}
                       >
@@ -300,7 +358,7 @@ export function LibraryPage() {
                     )}
                     {group.source ? (
                       <Link
-                        className="btn btn-ghost min-h-8 px-3 text-xs"
+                        className="btn btn-ghost min-h-9 w-fit flex-none px-3 text-xs text-muted hover:text-accent"
                         to={`/jobs/new?input=${encodeURIComponent(group.source.path)}`}
                         title="Tạo job dịch từ bản gốc"
                       >

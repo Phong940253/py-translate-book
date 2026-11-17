@@ -5,6 +5,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlignJustify,
   AlignLeft,
+  AudioLines,
   ArrowLeft,
   Bot,
   ChevronLeft,
@@ -13,6 +14,8 @@ import {
   Highlighter,
   ListTree,
   Loader2,
+  Maximize2,
+  Minimize2,
   Minus,
   Music2,
   Pause,
@@ -36,6 +39,7 @@ import {
   getReaderState,
   getTtsCacheStatus,
   inspectTtsCache,
+  inspectTtsCacheChapters,
   lookupReaderText,
   saveReaderState,
   searchReaderBook,
@@ -50,6 +54,7 @@ import {
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { rememberBook } from "../../lib/legacy";
+import { markChapterRead, recordReading, startReadingSession } from "../../lib/readingStats";
 import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
 import {
@@ -159,9 +164,13 @@ export function ReaderPage() {
   const requestedChapter = Number(searchParams.get("n") || "");
   const { theme } = useTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const readerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<BlockMap>({ byItem: new Map(), byElement: new Map() });
   const bootedRef = useRef(false);
   const lastRequestedRef = useRef(requestedChapter);
+  const statsPathRef = useRef<string | null>(null);
+  const statsTickRef = useRef(Date.now());
+  const statsChaptersRef = useRef(new Set<string>());
   const [chapter, setChapter] = useState<number | null>(null);
   const [frameReady, setFrameReady] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
@@ -187,12 +196,49 @@ export function ReaderPage() {
   const [hitIndex, setHitIndex] = useState(0);
   const [pendingQuery, setPendingQuery] = useState<{ q: string; ch: number } | null>(null);
   const [cacheChapters, setCacheChapters] = useState(50);
+  const [showCachedChapters, setShowCachedChapters] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const track = usePlayerStore(currentTrack);
+  const musicTrackId = usePlayerStore((state) => state.currentId);
   const tracks = usePlayerStore((state) => state.tracks);
   const musicPlaying = usePlayerStore((state) => state.playing);
+  const musicVolume = usePlayerStore((state) => state.volume);
+  const backgroundMode = usePlayerStore((state) => state.backgroundMode);
   const playTrack = usePlayerStore((state) => state.playTrack);
+  const setMusicVolume = usePlayerStore((state) => state.setVolume);
+  const setBackgroundMode = usePlayerStore((state) => state.setBackgroundMode);
+  const toggleBackgroundMode = () => {
+    const enabled = !backgroundMode;
+    window.dispatchEvent(new CustomEvent("v2-bgm-background-mode", { detail: { enabled } }));
+    setBackgroundMode(enabled);
+  };
   const toggleMusic = usePlayerStore((state) => state.toggle);
+
+  type ReaderPanel = "toc" | "search" | "tts" | "annotations" | "settings" | "music";
+  const openPanel = useCallback((panel: ReaderPanel) => {
+    setTocOpen(panel === "toc");
+    setSearchOpen(panel === "search");
+    setTtsOpen(panel === "tts");
+    setAnnOpen(panel === "annotations");
+    setSettingsOpen(panel === "settings");
+    setMusicOpen(panel === "music");
+    if (panel === "toc") setTocQuery("");
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen();
+    } else {
+      await document.exitFullscreen();
+    }
+  }, []);
+
+  useEffect(() => {
+    const update = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
 
   const metaQuery = useQuery({
     queryKey: ["reader-meta", path],
@@ -228,6 +274,53 @@ export function ReaderPage() {
 
   const total = meta?.total ?? 0;
   const items = chapterQuery.data?.items ?? [];
+
+  useEffect(() => {
+    if (!path || !meta || !chapter) return;
+    if (statsPathRef.current !== path) {
+      startReadingSession({
+        path,
+        title: meta.title,
+        author: meta.author,
+        totalChapters: meta.total,
+      });
+      statsPathRef.current = path;
+      statsTickRef.current = Date.now();
+      statsChaptersRef.current = new Set();
+    }
+
+    const chapterKey = `${path}:${chapter}`;
+    if (!statsChaptersRef.current.has(chapterKey)) {
+      statsChaptersRef.current.add(chapterKey);
+      markChapterRead(path);
+    }
+
+    const flush = () => {
+      const now = Date.now();
+      const elapsed = Math.min(30, Math.max(0, (now - statsTickRef.current) / 1000));
+      statsTickRef.current = now;
+      if (document.visibilityState !== "visible" || elapsed < 1) return;
+      recordReading({
+        path,
+        title: meta.title,
+        author: meta.author,
+        seconds: elapsed,
+        chapter,
+        totalChapters: meta.total,
+      });
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") statsTickRef.current = Date.now();
+      else flush();
+    };
+    const timer = window.setInterval(flush, 15_000);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      flush();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [chapter, meta, path]);
 
   // autoPlayRef: when set to true the reader will speakFrom(0) after the next chapter finishes loading
   const autoPlayRef = useRef(false);
@@ -265,6 +358,13 @@ export function ReaderPage() {
     queryFn: () => inspectTtsCache(path, chapter!, tts.voice),
     enabled: ttsOpen && Boolean(path && chapter),
     staleTime: 10_000,
+  });
+  const chapterCacheQuery = useQuery({
+    queryKey: ["tts-cache-chapters", path, tts.voice],
+    queryFn: () => inspectTtsCacheChapters(path, tts.voice),
+    enabled: ttsOpen && showCachedChapters && Boolean(path),
+    staleTime: 10_000,
+    refetchInterval: (query) => (query.state.data?.job?.state === "running" ? 5_000 : false),
   });
 
   const createAnn = useMutation({
@@ -305,17 +405,22 @@ export function ReaderPage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
     },
   });
   const stopCache = useMutation({
     mutationFn: stopTtsCache,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
+    },
   });
   const clearCache = useMutation({
     mutationFn: clearTtsCache,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
     },
   });
 
@@ -376,13 +481,18 @@ export function ReaderPage() {
       const previous = stateQuery.data ?? {};
       const next: ReaderState = {
         ...previous,
-        pos: { ...(previous.pos ?? {}), v: 2, ch: chapter },
+        pos: {
+          ...(previous.pos ?? {}),
+          v: 2,
+          ch: chapter,
+          ...(tts.currentItem != null ? { item: tts.currentItem } : {}),
+        },
         settings: { ...(previous.settings ?? {}), ...settings },
       };
       void saveReaderState(path, next).catch(() => undefined);
-    }, 900);
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [chapter, path, settings, stateQuery.data]);
+  }, [chapter, path, settings, stateQuery.data, tts.currentItem]);
 
   useEffect(() => {
     try {
@@ -839,8 +949,8 @@ export function ReaderPage() {
   }
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-bg">
-      <header className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 backdrop-blur sm:gap-2 sm:px-4">
+    <div ref={readerRef} className="flex h-dvh flex-col overflow-hidden bg-bg">
+      <header className="relative z-[100] flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 backdrop-blur sm:gap-2 sm:px-4">
         <button
           className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
           onClick={() => navigate("/library")}
@@ -873,7 +983,7 @@ export function ReaderPage() {
           </button>
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => setSearchOpen(true)}
+            onClick={() => openPanel("search")}
             aria-label="Tìm trong sách"
             title="Tìm trong sách"
           >
@@ -884,7 +994,7 @@ export function ReaderPage() {
               "focus-ring flex h-10 w-10 items-center justify-center rounded-xl hover:bg-surface-2 hover:text-ink",
               tts.state === "idle" ? "text-muted" : "bg-accent-soft text-accent",
             )}
-            onClick={() => setTtsOpen(true)}
+            onClick={() => openPanel("tts")}
             aria-label="Đọc aloud / TTS"
             title="Đọc aloud / TTS"
           >
@@ -892,15 +1002,15 @@ export function ReaderPage() {
           </button>
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => setAnnOpen(true)}
+            onClick={() => openPanel("annotations")}
             aria-label="Ghi chú & đánh dấu"
             title="Ghi chú & đánh dấu"
           >
             <StickyNote className="h-5 w-5" />
           </button>
           <button
-            className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
-            onClick={() => setTocOpen(true)}
+            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
+            onClick={() => openPanel("toc")}
             aria-label="Mục lục"
             title="Mục lục"
           >
@@ -908,7 +1018,7 @@ export function ReaderPage() {
           </button>
           <button
             className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => openPanel("settings")}
             aria-label="Cài đặt đọc"
             title="Cài đặt đọc"
           >
@@ -916,16 +1026,24 @@ export function ReaderPage() {
           </button>
           <button
             className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
-            onClick={() => { setMusicOpen(true); setTtsOpen(false); }}
+            onClick={() => openPanel("music")}
             aria-label="Nhạc nền"
             title="Nhạc nền"
           >
             <Music2 className="h-5 w-5" />
           </button>
+          <button
+            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
+            onClick={() => void toggleFullscreen()}
+            aria-label={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
+            title={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
+          >
+            {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
+          </button>
         </div>
       </header>
 
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 sm:hidden">
+      <div className="relative z-[100] flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 sm:hidden">
         <button
           className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter - 1)}
@@ -937,8 +1055,9 @@ export function ReaderPage() {
         <div className="min-w-0 flex-1 truncate text-center text-[11px] text-muted">
           {chapterTitle(meta, chapter)} · {chapter}/{total}
         </div>
-        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => setSearchOpen(true)} aria-label="Tìm trong sách"><Search className="h-4 w-4" /></button>
-        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => setAnnOpen(true)} aria-label="Ghi chú"><StickyNote className="h-4 w-4" /></button>
+        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("search")} aria-label="Tìm trong sách"><Search className="h-4 w-4" /></button>
+        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("annotations")} aria-label="Ghi chú"><StickyNote className="h-4 w-4" /></button>
+        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("toc")} aria-label="Mục lục"><ListTree className="h-4 w-4" /></button>
         <button
           className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter + 1)}
@@ -947,9 +1066,16 @@ export function ReaderPage() {
         >
           <ChevronRight className="h-4 w-4" />
         </button>
+        <button
+          className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
+          onClick={() => void toggleFullscreen()}
+          aria-label={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
+        >
+          {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+        </button>
       </div>
 
-      <div className="relative min-h-0 flex-1">
+      <div className="relative z-0 min-h-0 flex-1">
         <iframe
           ref={frameRef}
           key={docUrl}
@@ -979,7 +1105,7 @@ export function ReaderPage() {
       {selection ? (
         <div className={cn(
           "fixed inset-x-2 z-40 mx-auto max-w-2xl rounded-2xl border border-line bg-surface/98 p-3 shadow-2xl shadow-black/40 backdrop-blur animate-slide-up",
-          track ? "bottom-[calc(11.4rem+env(safe-area-inset-bottom))]" : tts.state !== "idle" ? "bottom-[calc(6.2rem+env(safe-area-inset-bottom))]" : "bottom-[calc(1rem+env(safe-area-inset-bottom))]",
+          musicTrackId ? "bottom-[calc(var(--bgm-bar-height,0px)+1rem+env(safe-area-inset-bottom))]" : tts.state !== "idle" ? "bottom-[calc(6.2rem+env(safe-area-inset-bottom))]" : "bottom-[calc(1rem+env(safe-area-inset-bottom))]",
         )}>
           <div className="flex items-start gap-2">
             <p className="line-clamp-2 min-w-0 flex-1 text-xs leading-5 text-muted">“{selection.quote}”</p>
@@ -1032,7 +1158,7 @@ export function ReaderPage() {
           // max-w-3xl) so both floating bars share the same width; when the
           // BGM strip is visible its top edge sits at ~5.75rem, hence 6rem.
           "fixed inset-x-3 z-30 mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-2xl shadow-black/30 backdrop-blur animate-slide-up",
-          track ? "bottom-[calc(6rem+env(safe-area-inset-bottom))]" : "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]",
+          musicTrackId ? "bottom-[calc(var(--bgm-bar-height,0px)+1rem+env(safe-area-inset-bottom))]" : "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]",
         )}>
           <button className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={tts.toggle} aria-label={tts.state === "playing" ? "Tạm dừng đọc" : "Tiếp tục đọc"}>
             {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="ml-0.5 h-4 w-4" />}
@@ -1048,15 +1174,15 @@ export function ReaderPage() {
             <ChevronRight className="h-4 w-4" />
           </button>
           <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={tts.stop} aria-label="Dừng đọc"><Square className="h-4 w-4" /></button>
-          <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => setTtsOpen(true)} aria-label="Mở điều khiển TTS"><Headphones className="h-4 w-4" /></button>
+          <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("tts")} aria-label="Mở điều khiển TTS"><Headphones className="h-4 w-4" /></button>
         </div>
       ) : null}
 
       {/* TOC */}
-      <Dialog.Root open={tocOpen} onOpenChange={(open) => { setTocOpen(open); if (open) setTocQuery(""); }}>
+      <Dialog.Root modal={false} open={tocOpen} onOpenChange={(open) => { setTocOpen(open); if (open) setTocQuery(""); }}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm animate-fade-in" />
-          <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[min(92vw,25rem)] flex-col border-l border-line bg-surface shadow-2xl outline-none animate-slide-in-right">
+          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
+          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(92vw,25rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div>
                 <Dialog.Title className="text-base font-semibold text-ink">Mục lục</Dialog.Title>
@@ -1071,7 +1197,7 @@ export function ReaderPage() {
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
                 <input className="input pl-9" type="search" placeholder="Tìm chương…" value={tocQuery} onChange={(event) => setTocQuery(event.target.value)} autoFocus />
               </div>
-              <button className="btn btn-ghost mt-2 w-full justify-start text-xs" onClick={() => { setTocOpen(false); setSearchOpen(true); }}>
+              <button className="btn btn-ghost mt-2 w-full justify-start text-xs" onClick={() => openPanel("search")}>
                 <Search className="h-3.5 w-3.5" /> Tìm trong toàn bộ sách
               </button>
             </div>
@@ -1124,10 +1250,10 @@ export function ReaderPage() {
       </Dialog.Root>
 
       {/* TTS / music panel */}
-      <Dialog.Root open={ttsOpen} onOpenChange={setTtsOpen}>
+      <Dialog.Root modal={false} open={ttsOpen} onOpenChange={setTtsOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm animate-fade-in" />
-          <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[min(94vw,26rem)] flex-col border-l border-line bg-surface shadow-2xl outline-none animate-slide-in-right">
+          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
+          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div>
                 <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Headphones className="h-4 w-4 text-accent" /> Đọc aloud</Dialog.Title>
@@ -1197,6 +1323,39 @@ export function ReaderPage() {
                 {inspectCache.data ? (
                   <p className="mt-2 text-xs text-muted">Chương {chapter}: {inspectCache.data.cached}/{inspectCache.data.pieces} đoạn đã có cache.</p>
                 ) : null}
+                <button
+                  className="btn btn-ghost mt-3 min-h-8 w-full px-2 text-xs"
+                  onClick={() => setShowCachedChapters((value) => !value)}
+                >
+                  {showCachedChapters ? "Ẩn chapter đã cache" : "Xem chapter đã cache"}
+                </button>
+                {showCachedChapters && chapterCacheQuery.isLoading ? (
+                  <p className="mt-2 text-xs text-muted">Đang tải danh sách chapter cache…</p>
+                ) : null}
+                {showCachedChapters && chapterCacheQuery.data?.chapters?.length ? (
+                  <div className="mt-3 max-h-52 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
+                    {chapterCacheQuery.data.chapters.map((item) => {
+                      return (
+                        <button
+                          key={item.n}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2",
+                            item.n === chapter ? "bg-accent-soft text-accent" : "text-muted",
+                          )}
+                          onClick={() => setChapter(item.n)}
+                        >
+                          <span className="w-10 shrink-0 tabular-nums">#{item.n}</span>
+                          <span className="min-w-0 flex-1 truncate">Đã cache</span>
+                          <span className="shrink-0 tabular-nums text-emerald-300">{item.cached} đoạn</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                {showCachedChapters && !chapterCacheQuery.isLoading && chapterCacheQuery.data && !chapterCacheQuery.data.chapters.length ? (
+                  <p className="mt-2 text-xs text-muted">Chưa có chapter cache cho voice này.</p>
+                ) : null}
+                {showCachedChapters && chapterCacheQuery.isError ? <p className="mt-2 text-xs text-danger">Không tải được danh sách chapter cache.</p> : null}
                 {cacheJob ? (
                   <div className="mt-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-muted">
@@ -1221,7 +1380,21 @@ export function ReaderPage() {
               <section>
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> Nhạc nền</h3>
-                  <Link to="/music" className="text-xs text-accent hover:underline">Quản lý</Link>
+                  <div className="flex items-center gap-3">
+                    <button
+                      className={cn(
+                        "focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink",
+                        backgroundMode && "bg-accent-soft text-accent",
+                      )}
+                      onClick={toggleBackgroundMode}
+                      aria-label={backgroundMode ? "Tắt chế độ phát nền tương thích" : "Bật chế độ phát nền tương thích"}
+                      aria-pressed={backgroundMode}
+                      title={backgroundMode ? "Tắt chế độ phát nền tương thích YouTube" : "Bật chế độ phát nền tương thích YouTube"}
+                    >
+                      <AudioLines className="h-4 w-4" />
+                    </button>
+                    <Link to="/music" className="text-xs text-accent hover:underline">Quản lý</Link>
+                  </div>
                 </div>
                 {track ? (
                   <div className="mt-2 flex items-center gap-2 rounded-xl border border-line bg-surface-2/50 p-2">
@@ -1245,10 +1418,10 @@ export function ReaderPage() {
       </Dialog.Root>
 
       {/* Search */}
-      <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
+      <Dialog.Root modal={false} open={searchOpen} onOpenChange={setSearchOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm animate-fade-in" />
-          <Dialog.Content className="fixed left-1/2 top-[8vh] z-50 flex max-h-[84dvh] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none animate-scale-in">
+          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
+          <Dialog.Content className="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none animate-scale-in sm:top-[8vh] sm:max-h-[84dvh]">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="text-base font-semibold text-ink">Tìm trong sách</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{meta.title}</Dialog.Description></div>
               <Dialog.Close asChild><button className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-4 w-4" /></button></Dialog.Close>
@@ -1300,10 +1473,10 @@ export function ReaderPage() {
       </Dialog.Root>
 
       {/* Annotations */}
-      <Dialog.Root open={annOpen} onOpenChange={setAnnOpen}>
+      <Dialog.Root modal={false} open={annOpen} onOpenChange={setAnnOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm animate-fade-in" />
-          <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[min(94vw,25rem)] flex-col border-l border-line bg-surface shadow-2xl outline-none animate-slide-in-right">
+          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
+          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><StickyNote className="h-4 w-4 text-accent" /> Ghi chú & đánh dấu</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{anns.length} mục · bôi đen chữ để thêm mới</Dialog.Description></div>
               <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-5 w-5" /></button></Dialog.Close>
@@ -1350,10 +1523,10 @@ export function ReaderPage() {
       </Dialog.Root>
 
       {/* Settings */}
-      <Dialog.Root open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <Dialog.Root modal={false} open={settingsOpen} onOpenChange={setSettingsOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm animate-fade-in" />
-          <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[min(94vw,26rem)] flex-col border-l border-line bg-surface shadow-2xl outline-none animate-slide-in-right">
+          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
+          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="text-base font-semibold text-ink">Cài đặt đọc</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">Chỉ áp dụng cho reader v2.</Dialog.Description></div>
               <Dialog.Close asChild><button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng cài đặt"><X className="h-5 w-5" /></button></Dialog.Close>
@@ -1442,16 +1615,30 @@ export function ReaderPage() {
       </Dialog.Root>
 
       {/* Music drawer */}
-      <Dialog.Root open={musicOpen} onOpenChange={setMusicOpen}>
+      <Dialog.Root modal={false} open={musicOpen} onOpenChange={setMusicOpen}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm" />
-          <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[min(94vw,24rem)] flex-col border-l border-line bg-surface shadow-2xl outline-none">
+          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14" />
+          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,24rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> Nhạc nền</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">Phát dưới giọng đọc, không đổi tốc độ.</Dialog.Description></div>
               <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-5 w-5" /></button></Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              {track ? <div className="mb-3 flex items-center gap-2 rounded-xl border border-line bg-surface-2/50 p-3"><button className="btn btn-primary h-10 w-10 rounded-full p-0" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-ink">{track.title}</p><p className="truncate text-xs text-muted">{track.artist || "Nhạc nền"}</p></div></div> : <p className="mb-3 text-sm text-muted">Chưa chọn bài.</p>}
+              <label className="mb-3 block rounded-xl border border-line bg-surface-2/50 p-3 text-xs text-muted">
+                <span className="mb-2 flex items-center justify-between">
+                  <span className="font-medium text-ink">Âm lượng nhạc nền</span>
+                  <span className="tabular-nums">{Math.round(musicVolume * 100)}%</span>
+                </span>
+                <input className="h-2 w-full cursor-pointer accent-[var(--color-accent)]" type="range" min="0" max="1" step="0.01" value={musicVolume} onChange={(event) => setMusicVolume(Number(event.target.value))} aria-label="Âm lượng nhạc nền" />
+              </label>
+              {track ? (
+                <div className="mb-3 rounded-xl border border-line bg-surface-2/50 p-3">
+                  <div className="flex items-center gap-2">
+                    <button className="btn btn-primary h-10 w-10 shrink-0 rounded-full p-0" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button>
+                    <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-ink">{track.title}</p><p className="truncate text-xs text-muted">{track.artist || "Nhạc nền"}</p></div>
+                  </div>
+                </div>
+              ) : <p className="mb-3 text-sm text-muted">Chưa chọn bài.</p>}
               {tracks.length ? tracks.map((item) => (
                 <button key={item.id} className={cn("flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm", item.id === track?.id ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-ink")} onClick={() => playTrack(item)}>
                   <Music2 className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1 truncate">{item.title}</span>{item.id === track?.id && musicPlaying ? <span className="text-[10px]">ĐANG PHÁT</span> : null}

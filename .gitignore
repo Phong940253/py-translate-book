@@ -107,3 +107,26 @@ opencode.json
 # Local background-music folder (user's audio files, never committed)
 # =====================
 /music/
+
+# =====================
+# Local agent / scrape scratch (not source)
+# =====================
+/.agent_harnesses.json
+/.playwright-mcp/
+/artifacts/
+
+# =====================
+# Downloaded data for one-off crawler tools (big, regenerable)
+# =====================
+/tools/waf/
+/tools/legado/legado_sources_clean.json
+/tools/legado/legado_hits_*.json
+/tools/mirrors/*_page.html
+/tools/mirrors/test_*.json
+
+# =====================
+# Per-book artifacts produced while translating
+# =====================
+*.epub.translated.rules.json
+*.pre-polish
+*.checkpoint.json.bak-*

@@ -29,7 +29,7 @@
     return s;
   }
   function el(id) { return document.getElementById(id); }
-  function noop() {}
+  function noop() { }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function qs(sel, root) { return (root || document).querySelector(sel); }
   function qsa(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -165,7 +165,7 @@
   /* The custom pair belongs to the global theme, not to a single book. */
   function customColors() {
     var bg = null, fg = null;
-    try { bg = localStorage.getItem('theme.bg'); fg = localStorage.getItem('theme.fg'); } catch (e) {}
+    try { bg = localStorage.getItem('theme.bg'); fg = localStorage.getItem('theme.fg'); } catch (e) { }
     return { bg: bg || '#101418', fg: fg || '#d7dbe0' };
   }
   /* Pre-sync saves kept a per-book theme; it lives globally now (and is only
@@ -461,7 +461,7 @@
     if (srch.pending) {
       applyPendingSearch();
     } else if (srch.q && srch.scope === 'chapter' &&
-               el('rd-panel-search') && !el('rd-panel-search').hidden) {
+      el('rd-panel-search') && !el('rd-panel-search').hidden) {
       runChapterSearch(srch.q);
     }
     if (wantAnn) {
@@ -607,7 +607,7 @@
         var a = items[i], b = nodes[i];
         if (a.type !== b.type) { ok = false; break; }
         if (a.type === 'img' ? (a.src || '') !== (b.src || '')
-                             : (a.text || '') !== (b.text || '')) { ok = false; break; }
+          : (a.text || '') !== (b.text || '')) { ok = false; break; }
       }
       map = ok ? nodes.map(function (nd) { return nd.node; }) : mapByText(items, nodes);
     } else {
@@ -1100,7 +1100,7 @@
        stayed highlighted, popup gone). Keep it while a real selection
        exists — clicking elsewhere collapses the selection first. */
     var sel = null;
-    try { sel = fdoc && fdoc.getSelection(); } catch (e) {}
+    try { sel = fdoc && fdoc.getSelection(); } catch (e) { }
     if (!sel || sel.isCollapsed || !sel.rangeCount) hideSelPop();
     var t = ev.target;
     if (!t || !t.closest) return;
@@ -2036,8 +2036,10 @@
 
   /* --------------------------------------------------------------- TTS */
   var tts = { state: 'unknown', voices: [], def: null, poll: 0, tries: 0 };
-  var speak = { on: false, paused: false, i: 0, ch: 0, token: 0, groups: {}, inflight: {},
-    sent: null, sentIdx: -1, gen: 0, pfGen: 0, fails: 0, ac: null };
+  var speak = {
+    on: false, paused: false, i: 0, ch: 0, token: 0, groups: {}, inflight: {},
+    sent: null, sentIdx: -1, gen: 0, pfGen: 0, fails: 0, ac: null
+  };
 
   function ttsStatus(text, cls) {
     var n = el('rd-tts-status');
@@ -2329,7 +2331,7 @@
       merged.set(acc);
       merged.set(chunk, acc.length);
       acc = merged;
-      for (;;) {
+      for (; ;) {
         if (!hdr) {
           if (acc.length < 4) return;
           var hl = u32(acc);
@@ -2393,7 +2395,7 @@
      a whole-paragraph WAV (the streaming path used to butt pieces together at
      0ms, which flattened the delivery). */
 
-  var PLAYER_GAP = 0.12;   // must match _GAP_SECS in webui/reader.py
+  var PLAYER_GAP = 0.0;   // must match _GAP_SECS in webui/reader.py
 
   var player = {
     ctx: null, dest: null, gain: null, timer: 0, rate: 1,
@@ -2536,8 +2538,10 @@
       src.connect(player.gain);
       var t0 = player.nextT;
       src.start(t0);
-      player.wins.push({ src: src, buf: p.buf, s: p.s, e: p.e, final: p.final,
-                         t0: t0, t1: t0 + buf.duration, n: ++player.wseq });
+      player.wins.push({
+        src: src, buf: p.buf, s: p.s, e: p.e, final: p.final,
+        t0: t0, t1: t0 + buf.duration, n: ++player.wseq
+      });
       player.nextT = t0 + buf.duration + PLAYER_GAP;
     }
   }
@@ -3055,16 +3059,20 @@
         var m = state.meta || {};
         var ch = (m.chapters && m.chapters[state.ch - 1]) || null;
         var md = speak.on
-          ? { title: m.title || '', artist: m.author || '',
-              album: (ch && chapterLabel(ch)) || '', artwork: mediaArtwork() }
-          : { title: bgm.file || '', artist: i18n('read.music'),
-              album: m.title || '', artwork: mediaArtwork() };
+          ? {
+            title: m.title || '', artist: m.author || '',
+            album: (ch && chapterLabel(ch)) || '', artwork: mediaArtwork()
+          }
+          : {
+            title: bgm.file || '', artist: i18n('read.music'),
+            album: m.title || '', artwork: mediaArtwork()
+          };
         // Chrome refetches the artwork on EVERY metadata assignment — during
         // read-aloud that was one GET /books/cover per paragraph. Only assign
         // when what the lock screen shows actually changed; position and
         // playback state below stay live either way.
         var key = md.title + '\u0000' + md.artist + '\u0000' + md.album + '\u0000' +
-                  ((md.artwork[0] && md.artwork[0].src) || '');
+          ((md.artwork[0] && md.artwork[0].src) || '');
         if (key !== media.metaKey) {
           media.metaKey = key;
           navigator.mediaSession.metadata = new MediaMetadata(md);
@@ -3075,7 +3083,7 @@
       }
       navigator.mediaSession.playbackState =
         speak.on ? (speak.paused ? 'paused' : 'playing')
-                 : (bgm.on ? 'playing' : 'none');
+          : (bgm.on ? 'playing' : 'none');
       mediaPos();
     } catch (e) { /* old browsers */ }
   }
@@ -3088,9 +3096,11 @@
      gain node below the voice (default 25%) and the loop is scheduled at
      playbackRate 1.0 — the read-speed slider never changes its tempo. */
   var bgmKey = 'rd.bgm';
-  var bgm = { ctx: null, gain: null, dest: null, direct: false,
+  var bgm = {
+    ctx: null, gain: null, dest: null, direct: false,
     src: null, buf: null, bufFile: null,
-    on: false, want: false, loading: false, file: null, vol: 25, files: [] };
+    on: false, want: false, loading: false, file: null, vol: 25, files: []
+  };
 
   function bgmSave() { saveJSON(bgmKey, { file: bgm.file, vol: bgm.vol }); }
 
@@ -3289,9 +3299,9 @@
   var chrome = { away: false, fY: null, wY: null, acc: 0, follow: 0, followUntil: 0, quiet: 0, lastLayout: 0 };
   var CHROME_PX = 16;         // down-drift before the bars retract
   var CHROME_UP_PX = 64;      // up-drift before they come back — a phone user
-                              // steering a scroll often tugs the thumb up a few
-                              // pixels first, so a deliberate 16px is way too
-                              // twitchy to mean "show the toolbar"
+  // steering a scroll often tugs the thumb up a few
+  // pixels first, so a deliberate 16px is way too
+  // twitchy to mean "show the toolbar"
   var CHROME_JUMP = 400;   // bigger jumps are programmatic — re-baseline only
   var chromeMq = window.matchMedia
     ? window.matchMedia('(max-width: 760px), (pointer: coarse)') : null;
@@ -3328,8 +3338,8 @@
   function setChromeAway(on) {
     on = !!on;
     if (!on) idle.away = false;   // whatever brings the bars back ends the idle
-                                  // state (flag lives here so every reveal path
-                                  // — scroll, key, tap, panel, mq — clears it)
+    // state (flag lives here so every reveal path
+    // — scroll, key, tap, panel, mq — clears it)
     if (on && (!chromeOn() || chromeBlocked())) return;
     if (on === chrome.away) return;
     chrome.away = on;

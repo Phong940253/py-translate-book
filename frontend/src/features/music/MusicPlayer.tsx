@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "react-router-dom";
-import { ListMusic, Pause, Play, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Timer, Volume2 } from "lucide-react";
 import { formatDuration, getMusic } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { currentTrack, usePlayerStore } from "./playerStore";
+import { clampVolume, createPlaybackSession, playbackEndAction, shouldResetPendingPlayback } from "./audioPlayback.mjs";
+import { installMediaToggle, registerMediaSource } from "../mediaController.mjs";
+import { createBackgroundAudioRouter } from "./backgroundAudio.mjs";
 
 export function MusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const inReader = location.pathname.startsWith("/read");
   const [position, setPosition] = useState(0);
@@ -16,6 +20,9 @@ export function MusicPlayer() {
   const playing = usePlayerStore((state) => state.playing);
   const volume = usePlayerStore((state) => state.volume);
   const loop = usePlayerStore((state) => state.loop);
+  const shuffle = usePlayerStore((state) => state.shuffle);
+  const backgroundMode = usePlayerStore((state) => state.backgroundMode);
+  const positions = usePlayerStore((state) => state.positions);
   const setTracks = usePlayerStore((state) => state.setTracks);
   const musicQuery = useQuery({
     queryKey: ["music"],
@@ -28,6 +35,94 @@ export function MusicPlayer() {
   const setPlaying = usePlayerStore((state) => state.setPlaying);
   const setVolume = usePlayerStore((state) => state.setVolume);
   const setLoop = usePlayerStore((state) => state.setLoop);
+  const setShuffle = usePlayerStore((state) => state.setShuffle);
+  const setBackgroundMode = usePlayerStore((state) => state.setBackgroundMode);
+  const setTrackPosition = usePlayerStore((state) => state.setPosition);
+  const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
+  const sleepUntil = useRef<number | null>(null);
+  const playbackSession = useRef<ReturnType<typeof createPlaybackSession> | null>(null);
+  const fadeToken = useRef(0);
+  const audioRouter = useRef<ReturnType<typeof createBackgroundAudioRouter> | null>(null);
+  const backgroundSync = useRef<Promise<boolean> | null>(null);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audioRouter.current = createBackgroundAudioRouter(audio);
+    return () => {
+      audioRouter.current?.dispose();
+      audioRouter.current = null;
+    };
+  }, []);
+
+  const syncBackgroundMode = useCallback((enabled: boolean, nextVolume: number) => {
+    const router = audioRouter.current;
+    if (!router) return Promise.resolve(false);
+    if (!enabled) {
+      backgroundSync.current = null;
+      return router.sync(false, nextVolume);
+    }
+    if (backgroundSync.current) return backgroundSync.current;
+    let request: Promise<boolean>;
+    request = router.sync(true, nextVolume).finally(() => {
+      if (backgroundSync.current === request) backgroundSync.current = null;
+    });
+    backgroundSync.current = request;
+    return request;
+  }, []);
+
+  useEffect(() => {
+    const activateFromUserGesture = (event: Event) => {
+      const enabled = (event as CustomEvent<{ enabled: boolean }>).detail?.enabled;
+      if (typeof enabled !== "boolean") return;
+      void syncBackgroundMode(enabled, usePlayerStore.getState().volume).catch((error) => {
+        console.error("Không thể bật chế độ phát nền tương thích:", error);
+        usePlayerStore.getState().setBackgroundMode(false);
+        usePlayerStore.getState().setPlaying(false);
+      });
+    };
+    window.addEventListener("v2-bgm-background-mode", activateFromUserGesture);
+    return () => window.removeEventListener("v2-bgm-background-mode", activateFromUserGesture);
+  }, [syncBackgroundMode]);
+
+  useEffect(() => {
+    if (!backgroundMode) return;
+    const activate = () => {
+      void syncBackgroundMode(true, usePlayerStore.getState().volume).catch((error) => {
+        console.error("Không thể kích hoạt chế độ phát nền:", error);
+      });
+    };
+    document.addEventListener("pointerdown", activate, true);
+    document.addEventListener("keydown", activate, true);
+    return () => {
+      document.removeEventListener("pointerdown", activate, true);
+      document.removeEventListener("keydown", activate, true);
+    };
+  }, [backgroundMode, syncBackgroundMode]);
+
+  useEffect(() => {
+    return registerMediaSource("bgm", {
+      isPlaying: () => usePlayerStore.getState().playing,
+      pause: () => usePlayerStore.getState().setPlaying(false),
+      resume: () => usePlayerStore.getState().setPlaying(true),
+    });
+  }, []);
+
+  useEffect(() => installMediaToggle(), []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const bar = barRef.current;
+    if (!bar || !inReader) return;
+    const updateHeight = () => root.style.setProperty("--bgm-bar-height", `${bar.getBoundingClientRect().height}px`);
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--bgm-bar-height");
+    };
+  }, [inReader, track]);
 
   useEffect(() => {
     if (musicQuery.data?.tracks) setTracks(musicQuery.data.tracks);
@@ -38,6 +133,9 @@ export function MusicPlayer() {
     if (!audio) return;
     if (!track) {
       audio.pause();
+      playbackSession.current?.stop();
+      playbackSession.current = null;
+      fadeToken.current += 1;
       audio.removeAttribute("src");
       delete audio.dataset.trackId;
       audio.load();
@@ -46,30 +144,108 @@ export function MusicPlayer() {
       return;
     }
     if (audio.dataset.trackId !== track.id) {
+      fadeToken.current += 1;
+      if (shouldResetPendingPlayback(audio.dataset.trackId || null, track.id)) {
+        playbackSession.current?.stop();
+      }
       audio.dataset.trackId = track.id;
       audio.src = track.url;
+      audioRouter.current?.setVolume(0);
       audio.load();
-      setPosition(0);
+      const restored = Math.min(positions[track.id] || 0, track.duration || Number.MAX_SAFE_INTEGER);
+      const restorePosition = () => {
+        if (audio.dataset.trackId === track.id && restored > 0) {
+          audio.currentTime = restored;
+        }
+      };
+      audio.addEventListener("loadedmetadata", restorePosition, { once: true });
+      setPosition(restored);
       setDuration(0);
+      const fade = fadeToken.current;
+      const started = performance.now();
+      const fadeIn = (now: number) => {
+        const progress = Math.min(1, Math.max(0, (now - started) / 400));
+        if (fade === fadeToken.current && audio.dataset.trackId === track.id) {
+          audioRouter.current?.setVolume(clampVolume(volume * progress));
+        }
+        if (progress < 1 && fade === fadeToken.current) requestAnimationFrame(fadeIn);
+      };
+      requestAnimationFrame(fadeIn);
     }
-  }, [track]);
+  }, [track, positions]);
+
+  useEffect(() => {
+    if (!sleepMinutes) {
+      sleepUntil.current = null;
+      audioRouter.current?.setVolume(volume);
+      return;
+    }
+    sleepUntil.current = Date.now() + sleepMinutes * 60_000;
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      const remaining = (sleepUntil.current || 0) - Date.now();
+      if (!audio || remaining > 30_000) return;
+      if (remaining <= 0) {
+        audio.pause();
+        setPlaying(false);
+        setSleepMinutes(null);
+        return;
+      }
+      audioRouter.current?.setVolume(clampVolume(volume * (remaining / 30_000)));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [sleepMinutes, setPlaying, volume]);
+
+  useEffect(() => {
+    if (backgroundMode) return;
+    void syncBackgroundMode(false, volume).catch((error) => {
+      console.error("Không thể tắt chế độ phát nền tương thích:", error);
+    });
+  }, [backgroundMode, syncBackgroundMode, volume]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !track) return;
     if (playing) {
-      void audio.play().catch(() => setPlaying(false));
+      let cancelled = false;
+      const start = async () => {
+        try {
+          if (backgroundMode) await syncBackgroundMode(true, volume);
+          if (cancelled) return;
+          playbackSession.current?.stop();
+          playbackSession.current = createPlaybackSession(
+            audio,
+            () => {
+              const state = usePlayerStore.getState();
+              return { playing: state.playing, trackId: state.currentId };
+            },
+            () => setPlaying(false),
+          );
+          playbackSession.current.play(track.id);
+        } catch (error) {
+          if (cancelled) return;
+          console.error("Không thể bắt đầu phát BGM:", error);
+          setPlaying(false);
+        }
+      };
+      void start();
+      return () => {
+        cancelled = true;
+        playbackSession.current?.stop();
+        playbackSession.current = null;
+      };
     } else {
-      audio.pause();
+      playbackSession.current?.stop();
+      playbackSession.current = null;
     }
-  }, [playing, track, setPlaying]);
+  }, [backgroundMode, playing, syncBackgroundMode, track, volume, setPlaying]);
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = volume;
+    audioRouter.current?.setVolume(volume);
   }, [volume]);
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.loop = loop;
+    if (audioRef.current) audioRef.current.loop = loop === "one";
   }, [loop]);
 
   useEffect(() => {
@@ -83,19 +259,36 @@ export function MusicPlayer() {
       artist: track.artist || "Nhạc nền",
       album: "Translate Book",
     });
-    navigator.mediaSession.setActionHandler("play", () => setPlaying(true));
-    navigator.mediaSession.setActionHandler("pause", () => setPlaying(false));
-    navigator.mediaSession.setActionHandler("nexttrack", next);
-    navigator.mediaSession.setActionHandler("previoustrack", prev);
+    navigator.mediaSession.setActionHandler("nexttrack", crossfadeNext);
+    navigator.mediaSession.setActionHandler("previoustrack", crossfadePrev);
     return () => {
-      navigator.mediaSession.setActionHandler("play", null);
-      navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("nexttrack", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);
     };
   }, [track, next, prev, setPlaying]);
 
-  const progress = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
+  function crossfade(action: () => void) {
+    const audio = audioRef.current;
+    if (!audio || !playing) {
+      action();
+      return;
+    }
+    const start = audioRouter.current?.getVolume() ?? audio.volume;
+    const started = performance.now();
+    const fade = (now: number) => {
+      const progress = Math.min(1, (now - started) / 250);
+      audioRouter.current?.setVolume(clampVolume(start * (1 - progress)));
+      if (progress < 1) {
+        requestAnimationFrame(fade);
+      } else {
+        action();
+      }
+    };
+    requestAnimationFrame(fade);
+  }
+
+  const crossfadeNext = () => crossfade(next);
+  const crossfadePrev = () => crossfade(prev);
 
   return (
     <>
@@ -103,30 +296,41 @@ export function MusicPlayer() {
         ref={audioRef}
         preload="metadata"
         playsInline
-        onTimeUpdate={(event) => setPosition(event.currentTarget.currentTime)}
+        onTimeUpdate={(event) => {
+          const value = event.currentTarget.currentTime;
+          setPosition(value);
+          if (track) setTrackPosition(track.id, value);
+        }}
         onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)}
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          audioRouter.current?.setPlaying(true);
+          setPlaying(true);
+        }}
+        onPause={() => audioRouter.current?.setPlaying(false)}
         onEnded={() => {
-          if (!loop) next();
+          const action = playbackEndAction(loop);
+          if (action === "next") crossfadeNext();
+          if (action === "stop") setPlaying(false);
         }}
       />
 
       {track ? (
         <div
+          ref={barRef}
           className={cn(
             // Same horizontal geometry as the reader's TTS bar (inset-x-3 +
             // max-w-3xl) so the two floating strips line up edge to edge;
             // only the vertical offset differs.
-            "fixed inset-x-3 z-40 mx-auto max-w-3xl rounded-2xl border border-line bg-surface/95 p-3 shadow-2xl shadow-black/30 backdrop-blur",
+            "fixed inset-x-3 z-40 mx-auto max-w-3xl rounded-2xl border border-line bg-surface/95 p-2 shadow-2xl shadow-black/30 backdrop-blur",
             inReader
               ? "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]"
               : "bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-5 md:left-[17.5rem] md:right-6 md:max-w-none",
           )}
         >
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2">
             <Link
               to="/music"
-              className="focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent/80 to-cyan-700 text-accent-ink"
+              className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent/80 to-cyan-700 text-accent-ink"
               aria-label="Mở nhạc nền"
             >
               <ListMusic className="h-5 w-5" />
@@ -139,31 +343,50 @@ export function MusicPlayer() {
               <div className="truncate text-xs text-muted">
                 {track.artist || "Nhạc nền"} · {formatDuration(track.duration || duration)}
               </div>
+
             </div>
 
             <div className="hidden items-center gap-1 sm:flex">
-              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={prev} aria-label="Bài trước">
+              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={crossfadePrev} aria-label="Bài trước">
                 <SkipBack className="h-4 w-4" />
               </button>
               <button
-                className="focus-ring flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-ink hover:brightness-110"
+                className="focus-ring flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink hover:brightness-110"
                 onClick={toggle}
                 aria-label={playing ? "Tạm dừng" : "Phát"}
               >
                 {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
               </button>
-              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={next} aria-label="Bài tiếp">
+              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={crossfadeNext} aria-label="Bài tiếp">
                 <SkipForward className="h-4 w-4" />
               </button>
             </div>
 
             <button
-              className="focus-ring flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-ink sm:hidden"
+              className="focus-ring flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink sm:hidden"
               onClick={toggle}
               aria-label={playing ? "Tạm dừng" : "Phát"}
             >
               {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
             </button>
+            <div className="hidden items-center gap-1 sm:flex">
+              <button
+                className={cn("focus-ring rounded-lg p-2 text-faint hover:text-ink", shuffle && "bg-accent-soft text-accent")}
+                onClick={() => setShuffle(!shuffle)}
+                aria-label="Phát ngẫu nhiên"
+                aria-pressed={shuffle}
+              >
+                <Shuffle className="h-4 w-4" />
+              </button>
+              <button
+                className={cn("focus-ring rounded-lg p-2 text-faint hover:text-ink", sleepMinutes && "bg-accent-soft text-accent")}
+                onClick={() => setSleepMinutes(sleepMinutes === null ? 15 : sleepMinutes === 15 ? 30 : sleepMinutes === 30 ? 60 : null)}
+                aria-label={sleepMinutes ? `Hẹn giờ ngủ ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
+                title={sleepMinutes ? `Hẹn giờ ngủ: ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
+              >
+                <Timer className="h-4 w-4" />
+              </button>
+            </div>
 
             <div className="hidden items-center gap-2 md:flex">
               <Volume2 className="h-4 w-4 text-faint" />
@@ -179,20 +402,69 @@ export function MusicPlayer() {
             </div>
             <button
               className={cn(
-                "focus-ring hidden rounded-lg px-2 py-1 text-xs font-semibold md:block",
-                loop ? "bg-accent-soft text-accent" : "text-faint hover:text-ink",
+                "focus-ring hidden rounded-lg p-2 md:block",
+                loop !== "off" ? "bg-accent-soft text-accent" : "text-faint hover:text-ink",
               )}
-              onClick={() => setLoop(!loop)}
-              aria-pressed={loop}
-              title="Lặp lại"
+              onClick={() => setLoop(loop === "off" ? "one" : loop === "one" ? "all" : "off")}
+              aria-pressed={loop !== "off"}
+              title={loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
             >
-              LOOP
+              {loop === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
             </button>
           </div>
 
-          <div className="mt-2 h-0.5 overflow-hidden rounded-full bg-surface-3">
-            <div className="h-full bg-accent transition-[width] duration-500" style={{ width: `${progress}%` }} />
+          <div className="mt-1 flex min-w-0 items-center gap-1 sm:hidden">
+            <Volume2 className="h-4 w-4 shrink-0 text-faint" />
+            <input
+              className="h-1 min-w-0 flex-1 accent-[var(--color-accent)]"
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(volume * 100)}
+              onChange={(event) => setVolume(Number(event.target.value) / 100)}
+              aria-label="Âm lượng nhạc"
+            />
+            <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-muted">{Math.round(volume * 100)}%</span>
+            <button
+              className={cn("focus-ring rounded-lg p-2 text-faint", shuffle && "bg-accent-soft text-accent")}
+              onClick={() => setShuffle(!shuffle)}
+              aria-label="Phát ngẫu nhiên"
+              aria-pressed={shuffle}
+            >
+              <Shuffle className="h-4 w-4" />
+            </button>
+            <button
+              className={cn("focus-ring rounded-lg p-2 text-faint", sleepMinutes && "bg-accent-soft text-accent")}
+              onClick={() => setSleepMinutes(sleepMinutes === null ? 15 : sleepMinutes === 15 ? 30 : sleepMinutes === 30 ? 60 : null)}
+              aria-label={sleepMinutes ? `Hẹn giờ ngủ ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
+              title={sleepMinutes ? `Hẹn giờ ngủ: ${sleepMinutes} phút` : "Hẹn giờ ngủ"}
+            >
+              <Timer className="h-4 w-4" />
+            </button>
+            <button
+              className={cn("focus-ring rounded-lg p-2 text-faint", loop !== "off" && "bg-accent-soft text-accent")}
+              onClick={() => setLoop(loop === "off" ? "one" : loop === "one" ? "all" : "off")}
+              aria-label={loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
+              title={loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
+            >
+              {loop === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
+            </button>
           </div>
+
+          <div
+            className="mt-1 h-0.5 w-full overflow-hidden rounded-full bg-surface-3"
+            aria-label="Tiến trình phát"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={duration || track.duration || 0}
+            aria-valuenow={position}
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-300"
+              style={{ width: `${duration > 0 ? Math.min(100, (position / duration) * 100) : 0}%` }}
+            />
+          </div>
+
         </div>
       ) : null}
     </>

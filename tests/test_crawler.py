@@ -430,6 +430,22 @@ class _FakeXszjSession:
         raise AssertionError(f"unexpected url {url}")
 
 
+class _FakeSeqXszjSession:
+    """Returns queued (needle, html) responses in order, one per call."""
+
+    def __init__(self, queue):
+        self.queue = list(queue)
+        self.calls = []
+
+    def get(self, url, timeout=20):
+        self.calls.append(url)
+        if not self.queue:
+            raise AssertionError(f"queue exhausted for {url}")
+        needle, html = self.queue.pop(0)
+        assert needle in url, f"unexpected url {url}"
+        return _FakeResp(text=html)
+
+
 class TestXszjToc(unittest.TestCase):
     def test_parses_ordered_toc_and_strips_dup_seq(self):
         chapters = xszj.parse_toc_html(XSZJ_TOC_HTML, "336003")
@@ -513,6 +529,41 @@ class TestXszjChapter(unittest.TestCase):
         )
         with self.assertRaises(RuntimeError):
             xszj.fetch_chapter(session, "https://xszj.org/b/336003/c/1772342")
+
+    def test_decoy_placeholder_retries_then_raises(self):
+        # Qidian anti-piracy placeholder served instead of the real chapter
+        decoy = """
+        <html><head><title>第01章 校花当众送奶茶-x-小说之家</title></head><body>
+        <div id="content"><div id="booktxt">
+          <p>　　“我是一个失败者，几乎不怎么注意阳光灿烂还是不灿烂，因为没有时间。</p>
+        </div></div></body></html>
+        """
+        session = _FakeXszjSession([("1772342", decoy)])
+        with patch("crawler.xszj.time.sleep") as sleep:
+            with self.assertRaises(RuntimeError) as ctx:
+                xszj.fetch_chapter(session, "https://xszj.org/b/336003/c/1772342")
+        self.assertIn("decoy", str(ctx.exception))
+        self.assertEqual(len(session.calls), 3)  # tried all attempts
+        self.assertEqual(sleep.call_count, 2)  # backoff between attempts
+
+    def test_decoy_then_real_returns_real(self):
+        decoy = """
+        <html><head><title>t-小说之家</title></head><body>
+        <div id="content"><div id="booktxt">
+          <p>　　“我是一个失败者，几乎不怎么注意阳光灿烂还是不灿烂，因为没有时间。</p>
+        </div></div></body></html>
+        """
+        real = XSZJ_CHAPTER_PAGE1
+        session = _FakeSeqXszjSession(
+            [("1772342", decoy), ("1772342", real), ("page=2", XSZJ_CHAPTER_PAGE2)]
+        )
+        with patch("crawler.xszj.time.sleep"):
+            title, paras = xszj.fetch_chapter(
+                session, "https://xszj.org/b/336003/c/1772342"
+            )
+        self.assertEqual(title, "第01章 校花当众送奶茶")
+        self.assertTrue(paras)
+        self.assertFalse(any("我是一个失败者" in p for p in paras))
 
 
 FANQIE_TOC_HTML = """

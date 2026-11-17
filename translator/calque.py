@@ -102,7 +102,7 @@ _MARKER_SPECS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
 
 
 def _build_calque_pattern() -> re.Pattern[str]:
-    """Compose the marker regex from ``_MARKER_SPECS`` (see module docs)."""
+    """Compose the marker regex from ``_MARKER_SPECS`` (phân biệt hoa/thường)."""
     branches = []
     for marker, behind, ahead in _MARKER_SPECS:
         branch = "".join(r"(?<!%s\s)" % re.escape(w) for w in behind)
@@ -112,8 +112,9 @@ def _build_calque_pattern() -> re.Pattern[str]:
                 re.escape(w) for w in ahead
             )
         branches.append(branch)
-    return re.compile(r"\b(?:%s)\b" % "|".join(branches), re.IGNORECASE)
-
+    
+    # Bỏ re.IGNORECASE ở đây để regex chỉ bắt đúng định dạng chữ thường trong _MARKER_SPECS
+    return re.compile(r"\b(?:%s)\b" % "|".join(branches))
 
 CALQUE_MARKER_RE = _build_calque_pattern()
 # A chunk is flagged only when the markers pile up: a good translation may

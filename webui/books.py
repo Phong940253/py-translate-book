@@ -30,6 +30,13 @@ def list_epubs(dirs=None, with_meta: bool = False) -> list:
                     "size_mb": round(os.path.getsize(path) / (1024 * 1024), 2),
                     "has_checkpoint": os.path.exists(cp),
                 }
+                try:
+                    stat = os.stat(path)
+                    entry["created_at"] = stat.st_ctime
+                    entry["modified_at"] = stat.st_mtime
+                except OSError:
+                    entry["created_at"] = None
+                    entry["modified_at"] = None
                 if with_meta:
                     entry["meta"] = get_meta(path)
                 results.append(entry)
@@ -171,6 +178,10 @@ def _strip_translation_marker(fn: str) -> str:
     stem = os.path.splitext(fn)[0]
     while True:
         new = _TRANSLATION_MARKER.sub("", stem).rstrip(" -._()")
+        # Outputs named ``book.epub.translated.epub`` leave the inner
+        # ``.epub`` behind after removing the translation marker.
+        if new.lower().endswith(".epub"):
+            new = new[:-5].rstrip(" -._()")
         if new == stem:
             return stem
         stem = new

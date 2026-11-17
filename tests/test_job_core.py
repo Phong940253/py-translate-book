@@ -96,6 +96,42 @@ class TestRunTranslationCore(unittest.TestCase):
         self.assertIn("thế giới", text)
         self.assertEqual(stats["chunks_translated"], engine.translated)
 
+    def test_segment_request_size_defaults_to_2000(self):
+        from translator.segmenter import DEFAULT_SEGMENT_MAX_CHARS
+
+        self.assertEqual(DEFAULT_SEGMENT_MAX_CHARS, 2000)
+        engine = RecordingEngine()
+        run_translation(
+            config={},
+            input=self.src,
+            output=self.out,
+            engine="openai",
+            engine_obj=engine,
+            from_chapter=1,
+            to_chapter=1,
+        )
+        # segment mode is on by default: the engine only ever sees JSON
+        self.assertTrue(engine.seen)
+        self.assertTrue(all('{"segments"' in text for text in engine.seen))
+
+    def test_per_job_segment_size_override(self):
+        engine = RecordingEngine()
+        stats = run_translation(
+            config={},
+            input=self.src,
+            output=self.out,
+            engine="openai",
+            engine_obj=engine,
+            from_chapter=1,
+            to_chapter=1,
+            segment_max_chars=500,
+            segment_max_segments=1,
+        )
+        # one segment per request -> one request per text run
+        self.assertEqual(stats["segment_groups"], len(engine.seen))
+        self.assertGreater(stats["segment_groups"], 1)
+        self.assertIn("Xin chào", self._read_chapter(self.out, "ch1.xhtml"))
+
     def test_progress_cb_events(self):
         events = []
         run_translation(

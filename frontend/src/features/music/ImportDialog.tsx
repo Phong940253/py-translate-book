@@ -41,6 +41,7 @@ export function ImportDialog({ open, onOpenChange, onImported, onStarted }: Prop
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [imported, setImported] = useState(false);
+  const [playlist, setPlaylist] = useState(false);
 
   const active = isActive(job);
   const valid = useMemo(() => validUrl(url.trim()), [url]);
@@ -83,7 +84,7 @@ export function ImportDialog({ open, onOpenChange, onImported, onStarted }: Prop
     setError("");
     setImported(false);
     try {
-      const result = await startImport(url.trim());
+      const result = await startImport(url.trim(), playlist);
       setJob(result.job);
       onStarted?.();
     } catch (err) {
@@ -164,6 +165,10 @@ export function ImportDialog({ open, onOpenChange, onImported, onStarted }: Prop
                 }}
                 disabled={active || imported}
               />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-muted">
+            <input type="checkbox" checked={playlist} onChange={(event) => setPlaylist(event.target.checked)} disabled={active || imported} />
+            Đây là playlist YouTube
             </label>
 
             {!job ? (

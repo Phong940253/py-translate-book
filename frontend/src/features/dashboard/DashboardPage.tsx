@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Activity, ArrowRight, BookOpen, LibraryBig, Loader2, Music2, PlusCircle, Sparkles } from "lucide-react";
+import { Activity, ArrowRight, BarChart3, BookOpen, Clock3, LibraryBig, Loader2, Music2, PlusCircle, Sparkles } from "lucide-react";
 import { getJobs, getLibrary, type JobStatus, type LibraryGroup } from "../../lib/api";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
+import { recentBooks } from "../../lib/legacy";
 
 function statusCount(groups: LibraryGroup[], status: string) {
   return groups.filter((group) => (group.translations[0] ?? group.source)?.status === status).length;
@@ -33,10 +34,38 @@ function jobPercent(progress: Record<string, unknown>) {
   return total ? Math.min(100, Math.round((done / total) * 100)) : 0;
 }
 
+function fileName(path: string | null | undefined) {
+  return path?.split(/[\\/]/).pop() || "";
+}
+
+function recentEntry(group: LibraryGroup, recent: ReturnType<typeof recentBooks>) {
+  return group.entries.slice().sort((a, b) => {
+    const visited = (path: string) => recent.find((item) => item.path === path)?.visitedAt ?? 0;
+    return visited(b.path) - visited(a.path)
+      || (b.modified_at ?? 0) - (a.modified_at ?? 0)
+      || statusRank(b.status) - statusRank(a.status);
+  })[0] ?? group.source;
+}
+
+function statusRank(status: string) {
+  return status === "done" ? 2 : status === "partial" ? 1 : 0;
+}
+
+function formatRecentDate(timestamp: number | null | undefined) {
+  if (!timestamp) return "Ngày sửa không rõ";
+  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" }).format(timestamp * 1000);
+}
+
+function formatVisitedDate(timestamp: number | undefined) {
+  if (!timestamp) return "";
+  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" }).format(timestamp);
+}
+
 export function DashboardPage() {
   const library = useQuery({ queryKey: ["library"], queryFn: () => getLibrary() });
   const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs, refetchInterval: 5000 });
   const groups = library.data?.groups ?? [];
+  const recent = recentBooks();
   const jobs = jobsQuery.data?.jobs ?? [];
   const done = statusCount(groups, "done");
   const partial = statusCount(groups, "partial");
@@ -61,6 +90,9 @@ export function DashboardPage() {
             </Link>
             <Link to="/music" className="btn btn-ghost">
               <Music2 className="h-4 w-4" /> {copy.dashboard.openMusic}
+            </Link>
+            <Link to="/statistics" className="btn btn-ghost">
+              <BarChart3 className="h-4 w-4" /> Thống kê đọc
             </Link>
           </div>
         </div>
@@ -104,7 +136,10 @@ export function DashboardPage() {
                     <span className={cn("h-2 w-2 shrink-0 rounded-full", job.status === "running" ? "bg-amber-400" : job.status === "done" ? "bg-emerald-400" : job.status === "error" ? "bg-red-400" : "bg-line-strong")} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium text-ink">{job.params.description || job.params.input?.split(/[\\/]/).pop() || job.id}</span>
+                        <div className="min-w-0">
+                          <span className="block truncate text-sm font-medium text-ink">{fileName(job.params.input) || job.id}</span>
+                          {job.params.description ? <span className="block truncate text-[11px] text-faint">{job.params.description}</span> : null}
+                        </div>
                         <span className={cn("shrink-0 text-[11px]", jobTone[job.status])}>{jobLabel[job.status] || job.status}</span>
                       </div>
                       <div className="mt-1 flex items-center gap-2">
@@ -138,8 +173,17 @@ export function DashboardPage() {
           </div>
         ) : groups.length ? (
           <ul className="divide-y divide-line">
-            {groups.slice(0, 5).map((group) => {
-              const entry = group.translations[0] ?? group.source;
+            {groups
+              .slice()
+              .sort((a, b) => {
+                const aRecent = Math.max(...a.entries.map((entry) => recent.find((item) => item.path === entry.path)?.visitedAt ?? 0), 0);
+                const bRecent = Math.max(...b.entries.map((entry) => recent.find((item) => item.path === entry.path)?.visitedAt ?? 0), 0);
+                return bRecent - aRecent
+                  || Math.max(...b.entries.map((entry) => entry.modified_at ?? 0), 0) - Math.max(...a.entries.map((entry) => entry.modified_at ?? 0), 0);
+              })
+              .slice(0, 5)
+              .map((group) => {
+              const entry = recentEntry(group, recent);
               return (
                 <li key={group.base_name} className="flex min-w-0 items-center gap-3 px-5 py-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-faint">
@@ -148,6 +192,12 @@ export function DashboardPage() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-ink">{group.title || group.base_name}</div>
                     <div className="truncate text-xs text-muted">{entry?.name || group.base_name}</div>
+                    <div className="mt-1 flex items-center gap-1 text-[10px] text-faint">
+                      <Clock3 className="h-3 w-3" />
+                      {recent.find((item) => item.path === entry?.path)
+                        ? `Đọc ${formatVisitedDate(recent.find((item) => item.path === entry?.path)?.visitedAt)}`
+                        : `Sửa ${formatRecentDate(entry?.modified_at)}`}
+                    </div>
                   </div>
                   {entry ? (
                     <Link className="btn btn-ghost min-h-9 shrink-0 px-3 text-xs" to={`/read?path=${encodeURIComponent(entry.path)}`}>

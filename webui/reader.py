@@ -1349,6 +1349,7 @@ _CACHE_SUBDIR = 2
 # engine decodes to samples and re-frames WAV on the fly.
 _AUDIO_EXT = ".mp3"
 _INDEX_EXT = ".json"
+_PREFERRED_VOICE = "Ngọc Huyền"
 # 0.5 produced only ~58 kbps on speech; sibilants and quiet consonants picked
 # up a gritty "rè" edge that the raw 48 kHz render does not have. 0.0 is the
 # best quality libsndfile exposes (~104 kbps on this voice); the bundle grows
@@ -1379,6 +1380,24 @@ class TTSChapterCache:
         # rebuilt lazily once per process (see ``_ensure_index_locked``).
         self._index = None
         self._lock = threading.Lock()
+        self._last_refresh = 0.0
+
+    def warm_index(self) -> None:
+        """Build the disk index before the first playback request."""
+        with self._lock:
+            self._ensure_index_locked()
+            # Allow the first miss to pick up files written by another
+            # already-running WebUI process after this scan.
+            self._last_refresh = 0.0
+
+    def _refresh_after_miss_locked(self) -> None:
+        """Notice cache entries written by another server process."""
+        now = time.monotonic()
+        if now - self._last_refresh < 1.0:
+            return
+        self._index = None
+        self._ensure_index_locked()
+        self._last_refresh = now
 
     # -- paths -------------------------------------------------------------
     @staticmethod
@@ -1456,6 +1475,9 @@ class TTSChapterCache:
         with self._lock:
             self._ensure_index_locked()
             hit = self._index.get((voice, h))
+            if hit is None:
+                self._refresh_after_miss_locked()
+                hit = self._index.get((voice, h))
             if hit is None:
                 return None
             base, entry, sr = hit
@@ -1661,6 +1683,38 @@ class TTSChapterCache:
                 self._stats = self._walk_locked()
             return dict(self._stats)
 
+    def cached_chapters(self, book: str, voice: str) -> list[dict]:
+        """List chapter bundles for one book and voice without opening the EPUB."""
+        found = []
+        with self._lock:
+            try:
+                for dirpath, _dirs, names in os.walk(self.root):
+                    for name in names:
+                        if not name.endswith(_INDEX_EXT):
+                            continue
+                        path = os.path.join(dirpath, name)
+                        try:
+                            with open(path, encoding="utf-8") as fh:
+                                doc = json.load(fh)
+                            if (
+                                doc.get("v") != _CACHE_VER
+                                or (doc.get("voice") or "") != (voice or "")
+                                or doc.get("book") != book
+                                or not os.path.isfile(path[:-len(_INDEX_EXT)] + _AUDIO_EXT)
+                            ):
+                                continue
+                            items = doc.get("items") or {}
+                            found.append({
+                                "n": int(doc["ch"]),
+                                "cached": len(items),
+                                "bytes": os.path.getsize(path[:-len(_INDEX_EXT)] + _AUDIO_EXT),
+                            })
+                        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                            continue
+            except OSError:
+                pass
+        return sorted(found, key=lambda item: item["n"])
+
     def clear(self) -> dict:
         import shutil
 
@@ -1699,7 +1753,9 @@ class TTSEngine:
 
     def enable_disk(self, root: str):
         """Attach the chapter disk cache (webui startup)."""
-        self.disk = TTSChapterCache(root)
+        cache = TTSChapterCache(root)
+        cache.warm_index()
+        self.disk = cache
 
     # -- lifecycle ---------------------------------------------------------
     def ensure_warm(self):
@@ -1737,8 +1793,11 @@ class TTSEngine:
             with self._state_lock:
                 self._tts = tts
                 self.voices = voices
-                self.default_voice = tts._default_voice or (
-                    voices[0]["id"] if voices else None
+                available_ids = {item["id"] for item in voices}
+                self.default_voice = (
+                    _PREFERRED_VOICE
+                    if _PREFERRED_VOICE in available_ids
+                    else tts._default_voice or (voices[0]["id"] if voices else None)
                 )
                 self.load_seconds = round(time.time() - started, 1)
                 self.state = "ready"
@@ -2048,6 +2107,28 @@ class TTSEngine:
                 cached_chars += size
         return {"ch": ch, "voice": voice, "pieces": pieces, "cached": cached,
                 "chars": chars, "cached_chars": cached_chars}
+
+    def inspect_chapters(self, doc, voice=None) -> dict:
+        """Return cache coverage for every chapter in a book."""
+        voice = self.resolve_voice(voice)
+        chapters = []
+        for ch, meta in enumerate(doc.chapters, 1):
+            data = self.inspect_cache(doc, ch, voice)
+            chapters.append({
+                "n": ch,
+                "title": meta.get("title") or f"Chương {ch}",
+                "pieces": data["pieces"],
+                "cached": data["cached"],
+                "chars": data["chars"],
+                "cached_chars": data["cached_chars"],
+            })
+        return {"voice": voice, "chapters": chapters}
+
+    def cached_chapters(self, doc, voice=None) -> dict:
+        voice = self.resolve_voice(voice)
+        book = os.path.basename(getattr(doc, "path", "") or "")
+        chapters = self.disk.cached_chapters(book, voice) if self.disk else []
+        return {"voice": voice, "chapters": chapters}
 
     def clear_cache(self) -> dict:
         if self.disk is None:

@@ -19,6 +19,10 @@ from ebooklib import epub
 
 from translator.translator import Translator, _TranslationStopped
 from translator.html_utils import detect_split_tag
+from translator.segmenter import (
+    DEFAULT_SEGMENT_MAX_CHARS,
+    DEFAULT_SEGMENT_MAX_SEGMENTS,
+)
 from translator.epub_utils import (
     iter_chapters,
     load_soup,
@@ -308,6 +312,8 @@ def run_translation(
     should_stop: Optional[Callable[[], bool]] = None,
     sleep_pc_after_done: bool = False,
     global_rules_path: Optional[str] = None,
+    segment_max_chars: Optional[int] = None,
+    segment_max_segments: Optional[int] = None,
 ) -> dict:
     """Run a full translation job. Returns the Translator stats dict.
 
@@ -339,10 +345,36 @@ def run_translation(
         if isinstance(config, dict)
         else 0.99
     )
+    paragraph_completeness_ratio = (
+        config.get("translation", {}).get("paragraph_completeness_ratio", 0.90)
+        if isinstance(config, dict)
+        else 0.90
+    )
     max_tries = (
         config.get("translation", {}).get("max_tries", 0)
         if isinstance(config, dict)
         else 0
+    )
+    # Segment mode: the model translates numbered text segments (JSON) and the
+    # chapter HTML is rebuilt by substitution — it never sees raw markup.
+    segment_config = (
+        config.get("translation", {}).get("segment_translation", {})
+        if isinstance(config, dict)
+        else {}
+    )
+    if not isinstance(segment_config, dict):
+        segment_config = {}
+    segment_enabled = bool(segment_config.get("enabled", True))
+    # Per-job overrides from the web UI job form win over config.yaml.
+    segment_max_chars = (
+        segment_max_chars
+        or segment_config.get("max_chars")
+        or DEFAULT_SEGMENT_MAX_CHARS
+    )
+    segment_max_segments = int(
+        segment_max_segments
+        or segment_config.get("max_segments")
+        or DEFAULT_SEGMENT_MAX_SEGMENTS
     )
     illustration_config = (
         config.get("translation", {}).get("illustration", {})
@@ -466,7 +498,11 @@ def run_translation(
         fallback_max_chunk_size=fallback_max_chunk_size,
         max_tries=max_tries,
         html_structure_min_similarity=html_structure_similarity_threshold,
+        paragraph_completeness_ratio=paragraph_completeness_ratio,
         global_rules_path=global_rules_path,
+        segment_mode=segment_enabled,
+        segment_max_chars=segment_max_chars,
+        segment_max_segments=segment_max_segments,
     )
 
     _base_cb = cb

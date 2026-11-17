@@ -65,11 +65,13 @@ class TestRetryCap(unittest.TestCase):
             "<html><body><p>Hello world test chunk here</p></body></html>",
             "html.parser",
         )
+        # segment_mode=False: this exercises the legacy raw-HTML chunk path.
         t = Translator(
             FakeEngine("empty"),
             max_tries=3,
             html_structure_min_similarity=0.7,
             consistency_config={},
+            segment_mode=False,
         )
         out = t.translate_html(soup, chapter_number=1)
         self.assertEqual(t.engine.calls, 3)
@@ -373,11 +375,13 @@ class FakeBatchEngine(TranslationEngine):
 
 
 class TestBatchPath(unittest.TestCase):
+    """Provider batch API: legacy raw-HTML chunks (segment_mode=False)."""
+
     def _soup(self, body):
         return BeautifulSoup(f"<html><body>{body}</body></html>", "html.parser")
 
     def test_batch_translates_with_p_split(self):
-        t = Translator(FakeBatchEngine(), consistency_config={})
+        t = Translator(FakeBatchEngine(), consistency_config={}, segment_mode=False)
         soup = self._soup("<p>Alpha one two</p><p>Beta three four</p>")
         out = t.translate_book_html_batch([soup], chapter_numbers=[1])
         self.assertEqual(len(out), 1)
@@ -385,7 +389,7 @@ class TestBatchPath(unittest.TestCase):
         self.assertIn("</p>", out[0])
 
     def test_batch_dedup_and_p_br_split(self):
-        t = Translator(FakeBatchEngine(), consistency_config={})
+        t = Translator(FakeBatchEngine(), consistency_config={}, segment_mode=False)
         # one chapter uses <p>, another uses <br> -> per-chapter re-eval
         soup_p = self._soup("<p>Alpha</p><p>Beta</p>")
         soup_br = self._soup("<p>X<br>Y<br>Z</p>")
@@ -397,7 +401,9 @@ class TestBatchPath(unittest.TestCase):
         self.assertEqual(t.engine.batch_calls, 1)
 
     def test_batch_consistency_context_does_not_crash(self):
-        t = Translator(FakeBatchEngine(), consistency_config={"enabled": True})
+        t = Translator(
+            FakeBatchEngine(), consistency_config={"enabled": True}, segment_mode=False
+        )
         soup = self._soup("<p>One two three</p><p>Four five six</p>")
         out = t.translate_book_html_batch([soup], chapter_numbers=[1])
         self.assertEqual(len(out), 1)
@@ -422,7 +428,12 @@ class TestMonitoring(unittest.TestCase):
             "html.parser",
         )
         eng = _TimedFakeEngine("good")
-        t = Translator(eng, consistency_config={}, html_structure_min_similarity=0.7)
+        t = Translator(
+            eng,
+            consistency_config={},
+            html_structure_min_similarity=0.7,
+            segment_mode=False,
+        )
         out = t.translate_html(soup, chapter_number=3)
         self.assertIn("DICH_", out)
 
@@ -529,7 +540,7 @@ class TestUntranslatedRetryLoop(unittest.TestCase):
 
     def test_echo_retried_then_accepted(self):
         eng = EchoThenGoodEngine(echo_times=1)
-        t = Translator(eng, max_tries=3, consistency_config={})
+        t = Translator(eng, max_tries=3, consistency_config={}, segment_mode=False)
         with mock.patch("time.sleep"):
             out = t.translate_html(BeautifulSoup(self.ZH_SOUP, "html.parser"),
                                    chapter_number=1)
@@ -556,7 +567,7 @@ class TestUntranslatedRetryLoop(unittest.TestCase):
         import translator.translator as tr_mod
 
         eng = EchoThenGoodEngine(echo_times=10 ** 9)
-        t = Translator(eng, max_tries=3, consistency_config={})
+        t = Translator(eng, max_tries=3, consistency_config={}, segment_mode=False)
         with mock.patch("time.sleep"), \
                 mock.patch.object(t, "_record_manual_translation_task") as rec, \
                 mock.patch.object(tr_mod, "UNTRANSLATED_MANUAL_QUEUE_EVERY", 3):

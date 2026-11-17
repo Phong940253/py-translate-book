@@ -12,6 +12,7 @@ import {
   PlusCircle,
   Settings2,
   SunMoon,
+  ChartNoAxesCombined,
 } from "lucide-react";
 import { cn } from "../lib/cn";
 import { copy } from "../lib/copy";
@@ -31,6 +32,7 @@ const primaryNav: NavItemDef[] = [
   { to: "/library", label: copy.nav.library, icon: LibraryBig },
   { to: "/illustrations", label: "Minh hoạ", icon: ImageIcon },
   { to: "/music", label: copy.nav.music, icon: Music2 },
+  { to: "/statistics", label: "Thống kê đọc", icon: ChartNoAxesCombined },
 ];
 
 const configNav: NavItemDef[] = [

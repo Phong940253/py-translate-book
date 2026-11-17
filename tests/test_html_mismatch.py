@@ -99,6 +99,16 @@ class TestMismatchCurrentBehavior(unittest.TestCase):
         src = ("<p>" + "word " * 30 + "</p>")
         self.assertTrue(self.g._has_html_structure_mismatch(src, "<p>x</p>"))
 
+    def test_truncated_translation_rejected_by_paragraph_completeness(self):
+        src = "".join(f"<p>Paragraph {i}</p>" for i in range(1, 11))
+        out = "".join(f"<p>Đoạn {i}</p>" for i in range(1, 9))
+        self.assertTrue(self.g._has_paragraph_completeness_mismatch(src, out))
+
+    def test_ninety_percent_paragraph_translation_accepted(self):
+        src = "".join(f"<p>Paragraph {i}</p>" for i in range(1, 11))
+        out = "".join(f"<p>Đoạn {i}</p>" for i in range(1, 11))
+        self.assertFalse(self.g._has_paragraph_completeness_mismatch(src, out))
+
     # -- legitimate changes are ACCEPTED (no false positive) ---------------
     def test_paragraph_merge_accepted(self):
         self.assertFalse(self.g._has_html_structure_mismatch(
@@ -263,6 +273,73 @@ class TestTagSignature(unittest.TestCase):
 
     def test_uppercase_name_normalized(self):
         self.assertEqual(self._sig('<SPAN CLASS="koboSpan" ID="K1">'), "<span#K1.koboSpan>")
+
+
+# ---------------------------------------------------------------------------
+# C) Mangled paragraph closer ("p>" instead of "</p>").
+#
+# The structural guard deliberately exempts <p>/</p>, so an output where the
+# model dropped the "</" of a paragraph closer looks *accepted* to every guard
+# -- and then reaches the epub as junk "p&gt;" plus a stray </p> run appended
+# by bs4. These tests pin down the repair in ``_normalize_model_output``.
+# ---------------------------------------------------------------------------
+class TestBarePCloseRepair(unittest.TestCase):
+    SRC = '<p>“Hi.”</p><p>Second paragraph.</p>'
+
+    def test_guard_cannot_see_the_mangling(self):
+        # Documents WHY the repair exists: the guard accepts this output.
+        g = _guard()
+        out = '<p>“Chào.”p><p>Đoạn hai.</p>'
+        self.assertFalse(g._has_html_structure_mismatch(self.SRC, out))
+
+    def test_raw_form_repaired(self):
+        from translator.translator import _repair_bare_p_close
+
+        out = '<p>“Chào.”p><p>Đoạn hai.</p>'
+        self.assertEqual(
+            _repair_bare_p_close(self.SRC, out),
+            '<p>“Chào.”</p><p>Đoạn hai.</p>')
+
+    def test_entity_form_repaired(self):
+        from translator.translator import _repair_bare_p_close
+
+        out = '<p>“Chào.”p&gt;<p>Đoạn hai.</p>'
+        self.assertEqual(
+            _repair_bare_p_close(self.SRC, out),
+            '<p>“Chào.”</p><p>Đoạn hai.</p>')
+
+    def test_mangled_closer_at_chunk_end_repaired(self):
+        from translator.translator import _repair_bare_p_close
+
+        out = '<p>Đoạn cuối cùng.”p>'
+        self.assertEqual(
+            _repair_bare_p_close(self.SRC, out),
+            '<p>Đoạn cuối cùng.”</p>')
+
+    def test_open_and_close_tags_untouched(self):
+        from translator.translator import _repair_bare_p_close
+
+        out = '<p>a</p><p>b</p>'
+        self.assertEqual(_repair_bare_p_close(self.SRC, out), out)
+
+    def test_escaped_literal_tag_text_untouched(self):
+        # "&lt;p&gt;" is source text, not a mangled closer (lookbehind on ";").
+        from translator.translator import _repair_bare_p_close
+
+        out = '<p>&lt;p&gt; là văn bản&lt;/p&gt;</p>'
+        self.assertEqual(_repair_bare_p_close(self.SRC, out), out)
+
+    def test_paragraph_free_source_untouched(self):
+        # No <p> in the source -> the letters "p>" are left alone.
+        from translator.translator import _repair_bare_p_close
+
+        out = 'Nhiệt độ 30p> bình thường'
+        self.assertEqual(_repair_bare_p_close("plain source text", out), out)
+
+    def test_normalize_model_output_repairs(self):
+        out = Translator._normalize_model_output(
+            '<p>“Chào.”p><p>Đoạn hai.</p>', self.SRC)
+        self.assertEqual(out, '<p>“Chào.”</p><p>Đoạn hai.</p>')
 
 
 if __name__ == "__main__":

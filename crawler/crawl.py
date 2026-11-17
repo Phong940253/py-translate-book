@@ -5,6 +5,7 @@ Sources (--source):
   shu69   69shuba behind Cloudflare, driven by   default bid 84642
           an undetected Chrome window
   xszj    小说之家, plain requests, utf-8        default bid 336003
+  zongheng Zongheng official TOC + reader pages
   fanqie  番茄小说 official: TOC from fanqie, text  default bid 7478055015341378585
           from the archive.org dump when available,
           else PUA-decoded reader pages
@@ -40,6 +41,7 @@ SOURCES = {
     "shu69": {"module": "crawler.shu69", "default_bid": "84642"},
     "xszj": {"module": "crawler.xszj", "default_bid": "336003"},
     "fanqie": {"module": "crawler.fanqie", "default_bid": "7478055015341378585"},
+    "zongheng": {"module": "crawler.zongheng", "default_bid": "1341217"},
 }
 
 

@@ -26,7 +26,10 @@ Options
 The glossary lives inside rules.json (``name_glossary``): every group is
 ``{"canonical": ..., "variants": [...], "cn": [...], "pinyin": [...]}`` and is
 editable by hand — the job re-reads the file before it saves, so hand edits
-win.
+win.  The same is true of the relationships (quan hệ: bố con, vợ chồng, hàng
+xóm, bạn thân, thanh mai trúc mã, người yêu, …), which live inside the
+character entry they belong to:
+``characters["Bùi Duật"]["relations"] = {"Thẩm Lê Sơ": {"type": "người yêu", "label": "…"}}``.
 """
 
 import argparse
@@ -330,6 +333,23 @@ def _rename_key(state, old: str, new: str) -> bool:
     return True
 
 
+def _rename_relations(state, old: str, new: str) -> int:
+    """Follow a canonical rename inside every character's ``relations`` map.
+
+    The moved character's own pairs travel with its entry (``_rename_key``
+    moves the whole entry); this repoints the relations *other* characters
+    hold towards ``old``.
+    """
+    moved = 0
+    for entry in state.characters.values():
+        if old in entry.relations:
+            info = entry.relations.pop(old)
+            if new not in entry.relations:
+                entry.relations[new] = info
+                moved += 1
+    return moved
+
+
 def cmd_rename(rules_path: str, old: str, new: str) -> int:
     """Rename a canonical spelling everywhere it is recorded.
 
@@ -353,7 +373,7 @@ def cmd_rename(rules_path: str, old: str, new: str) -> int:
     manager.load()
     state = manager.state
     counts = {"glossary": 0, "keys": 0, "narration": 0, "targets": 0,
-              "aliases": 0}
+              "aliases": 0, "relations": 0}
 
     for entry in state.name_glossary:
         if entry["canonical"] == old:
@@ -370,6 +390,8 @@ def cmd_rename(rules_path: str, old: str, new: str) -> int:
         value = state.narration_defaults.pop(old)
         state.narration_defaults.setdefault(new, value)
         counts["narration"] += 1
+
+    counts["relations"] = _rename_relations(state, old, new)
 
     for entry in state.characters.values():
         if old in entry.calls:
@@ -566,6 +588,15 @@ def build_report(rules_path: str, epub_path: str) -> dict:
                 if part and part not in state.characters:
                     dangling.setdefault(part, 0)
                     dangling[part] += 1
+    # relationship targets get scoped out of the prompt when they never
+    # became dictionary keys — same symptom as a dangling addressee.
+    relation_pairs = 0
+    for entry in state.characters.values():
+        relation_pairs += len(entry.relations)
+        for target in entry.relations:
+            if target not in state.characters:
+                dangling.setdefault(target, 0)
+                dangling[target] += 1
 
     pinyin_in_epub = manager.detect_pinyin_names(translated) if translated else []
 
@@ -574,6 +605,7 @@ def build_report(rules_path: str, epub_path: str) -> dict:
         "epub": os.path.basename(epub_path) if epub_path else None,
         "chapters": len(texts),
         "characters": len(keys),
+        "relations": relation_pairs,
         "analyses": len(manager.get_all_analyses()),
         "glossary": len(state.name_glossary),
         "whitelist": len(state.name_whitelist),
@@ -601,6 +633,7 @@ def print_report(report: dict) -> None:
     print(f"characters: {report['characters']}   analyses: {report['analyses']}   "
           f"glossary: {report['glossary']}   whitelist: {report['whitelist']}   "
           f"pending: {len(report['pending'])}")
+    print(f"relations: {report.get('relations', 0)}")
 
     if report["suspicious_keys"]:
         print(f"\n-- dictionary keys that are Chinese/pinyin "

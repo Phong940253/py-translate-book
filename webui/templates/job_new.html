@@ -74,6 +74,24 @@
     </div>
   </div>
 
+  <div class="row2">
+    <div>
+      <label for="inp-seg-chars">{{ t('job.new.segment_chars') }}</label>
+      <input id="inp-seg-chars" type="number" name="segment_max_chars" min="500"
+             step="100" placeholder="{{ segment_defaults.max_chars }}"
+             title="{{ t('job.new.segment_chars_hint') }}">
+    </div>
+    <div>
+      <label for="inp-seg-count">{{ t('job.new.segment_segments') }}</label>
+      <input id="inp-seg-count" type="number" name="segment_max_segments" min="1"
+             placeholder="{{ segment_defaults.max_segments }}"
+             title="{{ t('job.new.segment_segments_hint') }}">
+    </div>
+  </div>
+  <div class="hint">
+    {{ icon('note') }} <span>{{ t('job.new.segment_hint') }}</span>
+  </div>
+
   <div class="row">
     <label for="inp-desc">{{ t('job.new.description') }}</label>
     <input id="inp-desc" name="description" placeholder="{{ t('job.new.description_ph') }}">

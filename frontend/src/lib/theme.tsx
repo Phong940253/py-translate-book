@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
-export type Theme = "light" | "sepia" | "dark" | "black" | "system" | "custom";
+export type Theme = "light" | "sepia" | "dark" | "dark-sepia" | "black" | "system" | "custom";
 
-const THEMES: Theme[] = ["light", "sepia", "dark", "black", "system", "custom"];
+const THEMES: Theme[] = ["light", "sepia", "dark", "dark-sepia", "black", "system", "custom"];
 const STORAGE_KEY = "theme";
 const BG_KEY = "theme.bg";
 const FG_KEY = "theme.fg";

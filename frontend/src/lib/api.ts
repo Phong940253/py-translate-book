@@ -7,6 +7,8 @@ export type Track = {
   added_at: number | null;
   size: number | null;
   url: string;
+  favorite: boolean;
+  moods: string[];
 };
 
 export type ImportState =
@@ -49,6 +51,8 @@ export type LibraryEntry = {
   label: string;
   progress?: number | null;
   chapters?: number | null;
+  created_at?: number | null;
+  modified_at?: number | null;
   meta?: { title?: string; author?: string; cover?: string };
 };
 
@@ -131,8 +135,9 @@ export function saveReaderState(path: string, state: ReaderState) {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(path, {
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    headers: isFormData ? init?.headers : { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
   });
   const text = await response.text();
@@ -156,10 +161,34 @@ export function getMusic() {
   return request<MusicPayload>("/api/v2/music");
 }
 
-export function startImport(url: string) {
+export function uploadMusic(file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return request<{ track: Track }>("/api/v2/music/upload", {
+    method: "POST",
+    headers: {},
+    body,
+  });
+}
+
+export function updateTrack(id: string, patch: Partial<Pick<Track, "title" | "artist" | "favorite" | "moods">>) {
+  return request<{ track: Track }>(`/api/v2/music/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+}
+
+export function bulkDeleteTracks(ids: string[]) {
+  return request<{ deleted: number }>("/api/v2/music/bulk-delete", {
+    method: "POST",
+    body: JSON.stringify({ ids }),
+  });
+}
+
+export function startImport(url: string, playlist = false) {
   return request<{ job: ImportJob }>("/api/v2/music/import", {
     method: "POST",
-    body: JSON.stringify({ url }),
+    body: JSON.stringify({ url, playlist }),
   });
 }
 
@@ -177,8 +206,12 @@ export function deleteTrack(id: string) {
   return request<{ ok: true }>(`/api/v2/music/${id}`, { method: "DELETE" });
 }
 
-export function getLibrary(refresh = false) {
-  return request<LibraryPayload>(`/api/library${refresh ? "?refresh=1" : ""}`);
+export function getLibrary(refresh = false, withChapters = false) {
+  const params = new URLSearchParams();
+  if (refresh) params.set("refresh", "1");
+  if (withChapters) params.set("chapters", "1");
+  const query = params.toString();
+  return request<LibraryPayload>(`/api/library${query ? `?${query}` : ""}`);
 }
 
 export type JobStatus = "queued" | "running" | "done" | "error" | "stopped" | "interrupted";
@@ -200,6 +233,8 @@ export type JobParams = {
   tts_disk_cache?: boolean;
   tts_voice?: string | null;
   global_rules_path?: string | null;
+  segment_max_chars?: number | null;
+  segment_max_segments?: number | null;
 };
 
 export type JobProgress = {
@@ -347,6 +382,12 @@ export type TtsCacheJob = {
 export type TtsCacheStatus = {
   disk?: { bytes?: number; files?: number };
   job?: TtsCacheJob | null;
+};
+
+export type TtsChapterCacheStatus = {
+  n: number;
+  cached: number;
+  bytes: number;
 };
 
 export function getJobs() {
@@ -509,6 +550,14 @@ export function inspectTtsCache(path: string, ch: number, voice?: string | null)
   if (voice) query.set("voice", voice);
   return request<TtsCacheStatus & { ch: number; voice: string; pieces: number; cached: number }>(
     `/api/tts/cache/inspect?${query.toString()}`,
+  );
+}
+
+export function inspectTtsCacheChapters(path: string, voice?: string | null) {
+  const query = new URLSearchParams({ path });
+  if (voice) query.set("voice", voice);
+  return request<TtsCacheStatus & { voice: string; chapters: TtsChapterCacheStatus[] }>(
+    `/api/tts/cache/chapters?${query.toString()}`,
   );
 }
 

@@ -459,6 +459,7 @@ textarea.code {
 .rules-char-name { font-weight: 700; margin-bottom: 2px; }
 .rules-calls { margin-top: 4px; }
 .rules-call-row { font-size: 0.85rem; padding: 1px 0; }
+.rules-rels { margin-top: 6px; border-top: 1px dashed var(--line, rgba(127,127,127,.25)); padding-top: 4px; }
 .rules-narr, .rules-fallback { font-size: 0.85rem; padding: 2px 0; }
 .rules-narr-row { padding: 1px 0; }
 .rules-analysis { margin-top: var(--sp-1); }

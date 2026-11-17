@@ -15,6 +15,7 @@ type FormState = {
   toChapter: string;
   fromLang: string;
   toLang: string;
+  segmentChars: string;
   description: string;
   openaiBatch: boolean;
   resetCheckpoint: boolean;
@@ -33,6 +34,7 @@ const initialForm: FormState = {
   toChapter: "",
   fromLang: "EN",
   toLang: "VI",
+  segmentChars: "",
   description: "",
   openaiBatch: false,
   resetCheckpoint: false,
@@ -40,6 +42,18 @@ const initialForm: FormState = {
   ttsDiskCache: false,
   ttsVoice: "",
 };
+
+const LAST_FORM_KEY = "v2.newJob.lastForm";
+
+function loadLastForm(): Partial<FormState> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAST_FORM_KEY) || "null") as unknown;
+    if (!raw || typeof raw !== "object") return {};
+    return raw as Partial<FormState>;
+  } catch {
+    return {};
+  }
+}
 
 function Field({
   label,
@@ -67,13 +81,22 @@ export function NewJobPage() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<FormState>(() => ({
     ...initialForm,
-    input: searchParams.get("input") || "",
+    ...loadLastForm(),
+    input: searchParams.get("input") || loadLastForm().input || "",
   }));
-  const [outputTouched, setOutputTouched] = useState(false);
+  const [outputTouched, setOutputTouched] = useState(() => Boolean(loadLastForm().output));
 
   const keys = useQuery({ queryKey: ["keys"], queryFn: getKeys });
   const library = useQuery({ queryKey: ["library"], queryFn: () => getLibrary() });
   const tts = useQuery({ queryKey: ["tts-status"], queryFn: getTtsStatus, staleTime: 60_000 });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_FORM_KEY, JSON.stringify(form));
+    } catch {
+      // Job creation still works when browser storage is unavailable.
+    }
+  }, [form]);
 
   useEffect(() => {
     if (form.engine || !keys.data?.providers.length) return;
@@ -150,6 +173,7 @@ export function NewJobPage() {
       disable_resume: form.disableResume,
       tts_disk_cache: form.ttsDiskCache,
       tts_voice: form.ttsVoice || null,
+      segment_max_chars: form.segmentChars ? Number(form.segmentChars) : null,
     });
   };
 
@@ -273,6 +297,21 @@ export function NewJobPage() {
           </Field>
           <Field label="Ngôn ngữ đích">
             <input className="input" value={form.toLang} onChange={(event) => update("toLang", event.target.value)} />
+          </Field>
+
+          <Field
+            label="Kích thước mỗi request (ký tự)"
+            hint="Số ký tự text gửi model mỗi lần. Để trống = dùng config (2000). Nhỏ hơn = JSON ít lỗi hơn, nhiều request hơn."
+          >
+            <input
+              className="input"
+              type="number"
+              min={500}
+              step={100}
+              value={form.segmentChars}
+              onChange={(event) => update("segmentChars", event.target.value)}
+              placeholder="2000"
+            />
           </Field>
 
           <Field label="Mô tả / ghi chú" className="sm:col-span-2">

@@ -77,6 +77,17 @@ def _as_int(value, field: str):
         raise ValueError(f"{field} must be an integer") from None
 
 
+def _as_optional_positive_int(value):
+    """Optional per-job cap (blank / 0 / bad -> None = use config default)."""
+    if value in (None, ""):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 def _job_meta(job_id: str):
     meta = registry.load_meta(job_id)
     if meta:
@@ -269,6 +280,8 @@ def api_v2_job_create():
         "tts_disk_cache": _as_bool(payload.get("tts_disk_cache")),
         "tts_voice": str(payload.get("tts_voice") or "").strip() or None,
         "global_rules_path": str(payload.get("global_rules_path") or "").strip() or None,
+        "segment_max_chars": _as_optional_positive_int(payload.get("segment_max_chars")),
+        "segment_max_segments": _as_optional_positive_int(payload.get("segment_max_segments")),
     }
     job = registry.create(params)
     core_runner.start_job(registry, job)
