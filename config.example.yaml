@@ -107,6 +107,9 @@ ollama:
 translation:
   fallback_max_chunk_size: 6000 # split oversized chunks to fit the model
   paragraph_completeness_ratio: 0.9 # reject responses missing more than 10% of source paragraphs
+  # Reject a translated segment that is still more than this share Chinese
+  # (half-translated paragraphs keep whole Chinese sentences otherwise).
+  max_cjk_ratio: 0.2
   max_tries: 1000 # 0 = use engine default cap (30 retries)
   custom_prompt: "" # optional global prompt override
 

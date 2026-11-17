@@ -52,6 +52,15 @@ UNTRANSLATED_CJK_MIN_SOURCE_CHARS = 20
 # ...and a small residue is tolerated (proper nouns the model kept on purpose).
 UNTRANSLATED_CJK_MAX_REMAIN_CHARS = 10
 UNTRANSLATED_CJK_MAX_REMAIN_RATIO = 0.05
+# Output-side leak, measured per segment (never per chapter or per chunk):
+# some answers translate the first half of a paragraph and leave the rest in
+# Chinese, so the residue stays under the source-relative budget above while the
+# reader sees whole Chinese sentences.  Once Chinese is more than this share of
+# the segment's own visible characters the segment is untranslated, whatever the
+# source length.  The absolute floor stops a segment that is only kept markup
+# such as "第250章" (3 CJK chars) from looping forever -- retries are unlimited.
+UNTRANSLATED_CJK_LEAK_RATIO = 0.20
+UNTRANSLATED_CJK_LEAK_MIN_CHARS = 4
 # Language-agnostic echo check (also catches EN->VI echoes of English text).
 UNTRANSLATED_ECHO_MIN_VISIBLE_CHARS = 50
 UNTRANSLATED_ECHO_MAX_SIMILARITY = 0.97
@@ -356,6 +365,7 @@ class Translator:
         fallback_max_chunk_size: int = FALLBACK_MAX_CHUNK_SIZE,
         max_tries: int | None = DEFAULT_MAX_TRIES,
         paragraph_completeness_ratio: float = DEFAULT_PARAGRAPH_COMPLETENESS_RATIO,
+        max_cjk_ratio: float = UNTRANSLATED_CJK_LEAK_RATIO,
         global_rules_path: str | None = None,
         segment_mode: bool = True,
         segment_max_chars: int | None = None,
@@ -382,6 +392,12 @@ class Translator:
         else:
             parsed_max_tries = int(max_tries)
             self.max_tries = parsed_max_tries if parsed_max_tries > 0 else DEFAULT_MAX_TRIES
+        # Share of visible characters that may still be Chinese in one output
+        # segment (see UNTRANSLATED_CJK_LEAK_RATIO).
+        self.max_cjk_ratio = min(
+            1.0,
+            max(0.0, float(max_cjk_ratio or UNTRANSLATED_CJK_LEAK_RATIO)),
+        )
         self.paragraph_completeness_ratio = min(
             1.0,
             max(0.0, float(paragraph_completeness_ratio)),
@@ -1231,9 +1247,11 @@ class Translator:
             )
         elif reason == "untranslated":
             head = (
-                "Previous output REJECTED: it copied the source instead of "
-                f"translating. Every \"text\" value must be {lang}, with no "
-                "source-language sentence left in it.\n"
+                "Previous output REJECTED: it came back partly untranslated — a "
+                "whole clause was still Chinese, or the source was copied "
+                f"instead of translated. Every \"text\" value must be {lang} end "
+                "to end, with no Chinese characters left (except names this book "
+                "keeps in Chinese). Do not summarise: translate every clause.\n"
             )
         elif reason == "truncated":
             head = (
@@ -2240,8 +2258,7 @@ class Translator:
         self._maybe_repair_pending_names(source_visible)
         return hits
 
-    @staticmethod
-    def _has_untranslated_content(source_text: str, output_text: str) -> bool:
+    def _has_untranslated_content(self, source_text: str, output_text: str) -> bool:
         """True when the model echoed the source instead of translating it.
 
         Tags are stripped before comparison (attribute values legitimately stay
@@ -2274,6 +2291,23 @@ class Translator:
                     out_cjk,
                 )
                 logging.warning("Source text with tags:\n%.500s...", source_text)
+                logging.warning("Output text:\n%.500s...", output_text)
+                return True
+
+        # Output-side ratio, per segment: half-translated paragraphs keep the
+        # residue under the budget above (10 chars, 5% of a long source) while
+        # the reader still sees whole Chinese sentences in the book.
+        out_cjk = len(_CJK_RE.findall(out_vis))
+        visible = len(re.sub(r"\s+", "", out_vis))
+        if visible and out_cjk >= UNTRANSLATED_CJK_LEAK_MIN_CHARS:
+            ratio = out_cjk / visible
+            if ratio > self.max_cjk_ratio:
+                logging.warning(
+                    "Segment is still %.0f%% Chinese (%s/%s chars) — retrying",
+                    ratio * 100,
+                    out_cjk,
+                    visible,
+                )
                 logging.warning("Output text:\n%.500s...", output_text)
                 return True
 

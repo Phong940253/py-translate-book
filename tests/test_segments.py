@@ -325,6 +325,19 @@ def numbered_request(text: str) -> list:
     return rows
 
 
+_CJK_ANY = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
+
+
+def vi_of(text: str) -> str:
+    """Latin-only stand-in translation used by the fake engines.
+
+    Real answers translate; these engines echo the source, and the CJK-leak
+    guard now rejects an echo, so the Chinese is romanised first (the shape and
+    the character count stay, which is all the id-mapping tests check).
+    """
+    return _CJK_ANY.sub(lambda m: chr(0x61 + ord(m.group()) % 26), text)
+
+
 class _SegmentEngine(TranslationEngine):
     """Answers segment requests in the numbered format the prompt asks for."""
 
@@ -355,7 +368,7 @@ class _SegmentEngine(TranslationEngine):
         for seg_id, seg_text in rows:
             if seg_id in self.refuse_ids or seg_id == dropped:
                 continue
-            lines.append(f"**{seg_id}** {self.marker}:{seg_text}")
+            lines.append(f"**{seg_id}** {self.marker}:{vi_of(seg_text)}")
         return "\n".join(lines)
 
 
@@ -373,7 +386,7 @@ class _JsonEngine(_SegmentEngine):
         return json.dumps(
             {
                 "segments": [
-                    {"id": seg_id, "text": f"{self.marker}:{seg_text}"}
+                    {"id": seg_id, "text": f"{self.marker}:{vi_of(seg_text)}"}
                     for seg_id, seg_text in rows
                 ]
             },
@@ -494,9 +507,9 @@ class TestTranslatorSegmentMode(unittest.TestCase):
             chapter_number=1,
         )
         self.assertIn('<span id="k1">', out)
-        self.assertIn("VI:第一章 你好", out)
-        self.assertIn("VI:世界", out)
-        self.assertIn('<p>VI:第三段</p>', out)
+        self.assertIn("VI:" + vi_of("第一章 你好"), out)
+        self.assertIn("VI:" + vi_of("世界"), out)
+        self.assertIn("<p>VI:" + vi_of("第三段") + "</p>", out)
         self.assertEqual(t.stats["segments_translated"], 5)
         self.assertEqual(set(engine.modes), {"segments"})
 
@@ -511,8 +524,91 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertEqual(engine.calls, 2)
         # second request carries only the dropped id
         self.assertEqual(engine.payloads[1], [1])
-        self.assertIn("VI:第一章 你好", out)
+        self.assertIn("VI:" + vi_of("第一章 你好"), out)
         self.assertEqual(t.stats["segment_map_errors"], 1)
+
+    def test_a_half_chinese_segment_is_rejected_and_retried(self):
+        """Chapter 250 shape: the answer translates the first clause and leaves
+        the rest in Chinese. That segment must never reach the book."""
+        zh_left = "我们今天去公园散步吧顺便买点东西回来"
+
+        def answer(rows, call):
+            if call == 1:
+                return "\n".join(
+                    f"**{seg_id}** Hắn nhìn nàng nói hôm nay trời đẹp {zh_left}"
+                    for seg_id, _text in rows
+                )
+            return "\n".join(
+                f"**{seg_id}** Hắn nhìn nàng nói hôm nay thời tiết rất đẹp."
+                for seg_id, _text in rows
+            )
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        html = "<html><body><p>他看着她说今天天气很好。</p></body></html>"
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(html, "html.parser"), chapter_number=250
+            )
+        self.assertNotIn("今天我们", out)                     # no Chinese in the book
+        self.assertIn("Hắn nhìn nàng nói hôm nay thời tiết rất đẹp.", out)
+        self.assertEqual(engine.calls, 2)                    # asked once more
+
+    def test_only_the_chinese_segment_is_asked_again(self):
+        """The 20% budget is per segment: two Vietnamese paragraphs of the same
+        batch must not be re-sent because one line came back in Chinese."""
+        zh_seg = "这个丫头还给我染发，你们都没有做到这一点。"
+
+        def answer(rows, call):
+            if call == 1:
+                lines = []
+                for seg_id, text in rows:
+                    # Leave the short line untranslated; translate the rest.
+                    lines.append(
+                        f"**{seg_id}** {text}" if "染发" in text
+                        else f"**{seg_id}** Con bé này còn nhuộm tóc cho tôi nữa."
+                    )
+                return "\n".join(lines)
+            return "\n".join(
+                f"**{seg_id}** Con bé này còn nhuộm tóc cho tôi, các người đều "
+                "không làm được điều đó."
+                for seg_id, _text in rows
+            )
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        html = (
+            "<html><body>"
+            "<p>Hơn thế nữa, vị lão giáo sư họ Quan khẽ đưa tay vuốt nhẹ lọn tóc mai.</p>"
+            f"<p>{zh_seg}</p>"
+            "<p>Đúng lúc mọi người đang bộc bạch tâm sự lưu luyến lúc chia tay.</p>"
+            "</body></html>"
+        )
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(html, "html.parser"), chapter_number=250
+            )
+        self.assertNotIn("染发", out)                 # the Chinese line was replaced
+        self.assertIn("nhuộm tóc", out)
+        self.assertEqual(engine.calls, 2)
+        # the retry carried only the segment that came back Chinese
+        self.assertEqual(len(engine.payloads[1]), 1)
+
+    def test_a_segment_kept_in_chinese_within_the_budget_is_kept(self):
+        """A couple of kept characters (a book title) must not loop forever."""
+        engine = _SegmentEngine(
+            answer=lambda rows, call: "\n".join(
+                f"**{seg_id}** Tôi đang đọc 三体." for seg_id, _text in rows
+            )
+        )
+        t = Translator(engine, consistency_config={})
+        out = t.translate_html(
+            BeautifulSoup("<html><body><p>Tôi đang đọc 三体.</p></body></html>",
+                          "html.parser"),
+            chapter_number=1,
+        )
+        self.assertEqual(engine.calls, 1)
+        self.assertIn("三体", out)
 
     def test_a_joined_answer_that_cuts_a_sentence_is_retried(self):
         """The ch232 failure end to end: the cut block must not be written."""
@@ -528,7 +624,7 @@ class TestTranslatorSegmentMode(unittest.TestCase):
                     "**3** VI:Tạm biệt nhé.\n"
                 )
             return "\n".join(
-                f"**{seg_id}** VI:{seg_text}" for seg_id, seg_text in rows
+                f"**{seg_id}** VI:{vi_of(seg_text)}" for seg_id, seg_text in rows
             )
 
         engine = _SegmentEngine(answer=answer)
@@ -544,7 +640,7 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertNotIn("**", out)
         first = out.split("<p>")[1]
         self.assertNotIn("Chúng ta là bạn bè", first)          # not glued
-        self.assertTrue(first.startswith("VI:你好世界朋友们。"))  # re-asked cleanly
+        self.assertTrue(first.startswith("VI:" + vi_of("你好世界朋友们。")))
 
     def test_stuck_segment_is_handed_to_the_chunk_pipeline(self):
         # id 3 never comes back -> after two rejections the chunk path takes it.
@@ -559,7 +655,7 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertTrue(t.engine.modes[0] == "segments")
         # the chunk pipeline ran with its own prompt mode at some point
         self.assertIn("html", engine.modes)
-        self.assertIn("第三段", out)  # never lost
+        self.assertIn(vi_of("第三段"), out)  # never lost
 
     def test_legacy_html_path_still_selectable(self):
         class RawEngine(TranslationEngine):
@@ -589,7 +685,7 @@ class TestTruncatedAnswer(unittest.TestCase):
 
         def answer(rows, call):
             calls["n"] = call
-            lines = [f"**{i}** VI:{t}" for i, t in rows]
+            lines = [f"**{i}** VI:{vi_of(t)}" for i, t in rows]
             if call == 1:
                 lines[-1] = f"**{rows[-1][0]}** VI:anh ta noi xong roi"  # cut
             return "\n".join(lines)
@@ -603,7 +699,7 @@ class TestTruncatedAnswer(unittest.TestCase):
             )
         self.assertEqual(calls["n"], 2)
         self.assertNotIn("anh ta noi xong roi", out)   # the cut version was dropped
-        self.assertIn("VI:下车前调戏了一下黄柏涵，陈着的心情很愉悦。", out)
+        self.assertIn("VI:" + vi_of("下车前调戏了一下黄柏涵，陈着的心情很愉悦。"), out)
 
     def test_finished_sentence_is_not_retried(self):
         html = "<div><p>他说完之后就走了。</p></div>"
@@ -658,12 +754,12 @@ class TestBoundedRetry(unittest.TestCase):
         # re-requested in an endless loop.
         engine = _SegmentEngine(
             answer=lambda rows, call: "\n".join(
-                f"**{seg_id}** VI:{seg_text}" for seg_id, seg_text in rows if seg_id == 1
+                f"**{seg_id}** VI:{vi_of(seg_text)}" for seg_id, seg_text in rows if seg_id == 1
             )
         )
         t, out = self._run(engine)
         self.assertGreaterEqual(t.stats["segment_handoffs"], 1)
-        self.assertIn("VI:第一段", out)
+        self.assertIn("VI:" + vi_of("第一段"), out)
         self.assertLessEqual(engine.calls, 40)
 
     def test_repeated_ids_terminate(self):
@@ -680,7 +776,7 @@ class TestBoundedRetry(unittest.TestCase):
         html = "<div>" + "".join(f"<p>câu {i}</p>" for i in range(1, 41)) + "</div>"
         engine = _SegmentEngine(
             answer=lambda rows, call: "\n".join(
-                f"**{seg_id}** VI:{seg_text}"
+                f"**{seg_id}** VI:{vi_of(seg_text)}"
                 for seg_id, seg_text in rows
                 if seg_id != rows[0][0]
             )

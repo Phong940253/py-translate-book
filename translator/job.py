@@ -345,6 +345,13 @@ def run_translation(
         if isinstance(config, dict)
         else 0.90
     )
+    # Share of a translated segment that may still be Chinese before the
+    # segment is rejected and retried.
+    max_cjk_ratio = (
+        config.get("translation", {}).get("max_cjk_ratio", 0.20)
+        if isinstance(config, dict)
+        else 0.20
+    )
     max_tries = (
         config.get("translation", {}).get("max_tries", 0)
         if isinstance(config, dict)
@@ -505,6 +512,7 @@ def run_translation(
         fallback_max_chunk_size=fallback_max_chunk_size,
         max_tries=max_tries,
         paragraph_completeness_ratio=paragraph_completeness_ratio,
+        max_cjk_ratio=max_cjk_ratio,
         global_rules_path=global_rules_path,
         segment_mode=segment_enabled,
         segment_max_chars=segment_max_chars,

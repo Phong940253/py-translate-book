@@ -68,6 +68,12 @@ line is obvious. Every answer is validated before anything is written:
 - **empty value or HTML inside a value** → that segment is re-requested
 - pinyin names and word-by-word Hán-Việt calque are still rejected per segment
   (same guards as before), and the retry points at the offending names/markers
+- a segment that is still **more than 20 % Chinese** (share of its own visible
+  characters, `translation.max_cjk_ratio`) is rejected and re-requested — this is
+  what catches a model that translates the first clause of a paragraph and
+  leaves the rest in Chinese, a residue small enough to slip past the old
+  source-relative budget. A handful of kept characters (a book title, `第250章`)
+  is below the 4-character floor and is not retried
 
 Then the translated text is substituted back into the stored markup, so tags,
 attributes, `koboSpan` ids, illustrations and `<script>`/`<style>` blocks cannot

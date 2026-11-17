@@ -66,6 +66,11 @@ Mọi câu trả lời đều được kiểm tra trước khi ghi:
 - **giá trị rỗng hoặc có HTML** → đoạn đó được gửi lại
 - pinyin và calque Hán-Việt từng chữ vẫn bị chặn **theo từng đoạn** (giữ nguyên
   guard cũ), retry chỉ đúng tên/marker sai
+- đoạn nào vẫn còn **hơn 20 % chữ Hán** (tính trên chính đoạn đó, không phải cả
+  chương hay cả request) sẽ bị loại và gửi lại — đây là trường hợp model dịch
+  nửa đầu đoạn rồi để nguyên phần sau bằng tiếng Trung, lượng chữ Hán còn lại ít
+  so với đoạn nguồn dài nên guard cũ bỏ qua. Vài ký tự giữ nguyên (tên sách,
+  `第250章`) nằm dưới ngưỡng tối thiểu 4 chữ nên không bị retry vô hạn
 
 Sau đó text đã dịch được chèn lại vào markup đã lưu, nên tag, attribute,
 `koboSpan` id, hình minh họa và `<script>`/`<style>` không thể bị sửa. Mỗi

@@ -445,6 +445,36 @@ class TestUntranslatedGuard(unittest.TestCase):
         out = "<p>Chào buổi sáng 顾言 hôm nay chúng ta họp ở đây nhé bạn</p>"
         self.assertFalse(self.t._has_untranslated_content(src, out))
 
+    def test_half_translated_paragraph_rejected(self):
+        """Chapter 250 shape: the first half is Vietnamese, the rest is still
+        Chinese. The residue is small next to a long source, so the old
+        source-relative budget let it through — measure the output instead."""
+        src = "<p>他看着她说今天天气很好我们一起去公园散步吧顺便买点东西回来</p>"
+        out = ("<p>Hắn nhìn nàng nói hôm nay thời tiết rất đẹp我们一起去公园散步吧"
+               "顺便买点东西回来</p>")
+        self.assertTrue(self.t._has_untranslated_content(src, out))
+
+    def test_chinese_share_just_over_the_budget_is_rejected(self):
+        # 10 Chinese chars in 46 visible = 22% > 20%.
+        out = "Câu này đã dịch 我们今天去公园散步吧 nốt phần còn lại của đoạn văn."
+        self.assertTrue(self.t._has_untranslated_content("<p>我们去公园散步</p>", out))
+
+    def test_chinese_share_under_the_budget_is_accepted(self):
+        # 9 Chinese chars in 80 visible = 11% < 20%.
+        out = ("Câu này đã được dịch đầy đủ 我们今天去公园散步 nốt phần còn lại "
+               "của đoạn văn dài, không còn gì phải sửa nữa cả.")
+        self.assertFalse(self.t._has_untranslated_content("<p>我们去公园散步</p>", out))
+
+    def test_a_kept_book_title_is_not_a_leak(self):
+        """Under the absolute floor: a few kept characters must not loop."""
+        out = "<p>Tôi đang đọc 三体 và thấy nó rất hay.</p>"
+        self.assertFalse(self.t._has_untranslated_content("<p>我在看三体</p>", out))
+
+    def test_cjk_ratio_is_configurable(self):
+        t = Translator(FakeEngine(), consistency_config={}, max_cjk_ratio=0.5)
+        out = "Câu này đã dịch 我们今天去公园散步吧 nốt phần còn lại của đoạn văn."
+        self.assertFalse(t._has_untranslated_content("<p>我们去公园散步</p>", out))
+
     def test_numbers_only_echo_accepted(self):
         src = "<p>123 !!! 456</p>"
         self.assertFalse(self.t._has_untranslated_content(src, src))
