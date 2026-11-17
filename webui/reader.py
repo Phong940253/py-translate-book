@@ -26,6 +26,8 @@ import logging
 import os
 import queue
 import re
+import sqlite3
+import struct
 import tempfile
 import threading
 import time
@@ -1270,13 +1272,6 @@ _AUTO_WORKERS_CAP = 3
 _CACHE_MAX_ENTRIES = 64
 _CACHE_MAX_BYTES = 64 * 1024 * 1024   # cap the synthesis LRU at 64 MB
 
-# One walk of the disk cache index costs ~3 s on an 18 GB store and holds the
-# lock the panel needs, so a miss refreshes the index rarely and the reader
-# listing is reused for a moment. A single process keeps its own index exact
-# through ``put_item``; this only catches writes from another server process.
-_INDEX_REFRESH_SECS = 20.0
-_LISTING_TTL = 30.0
-
 # Cut after every sentence end AND after every comma/semicolon — the split the
 # reader shipped with. c47d63c narrowed this to sentence-first (clauses only on
 # overflow), which measurably changed the delivery: on a fixed 4-sentence ch373
@@ -1443,6 +1438,46 @@ _CACHE_SUBDIR = 2
 # engine decodes to samples and re-frames WAV on the fly.
 _AUDIO_EXT = ".mp3"
 _INDEX_EXT = ".json"
+# The manifest: one sqlite file per store. It is the lookup structure (a
+# paragraph is a B-tree seek, a chapter listing is a seek, a delete is a range
+# delete, the size counters are one row) instead of an in-memory index rebuilt
+# by walking 4600 files. The JSON indexes stay as the rebuild source.
+_DB_NAME = "cache.sqlite3"
+_DB_SCHEMA = 1
+_DB_TIMEOUT = 10.0
+_DB_SQL = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS chapter(
+    id      INTEGER PRIMARY KEY,
+    book    TEXT NOT NULL,
+    voice   TEXT NOT NULL,
+    ch      INTEGER NOT NULL,
+    ver     TEXT NOT NULL,
+    audio   TEXT NOT NULL,
+    bytes   INTEGER NOT NULL DEFAULT 0,
+    pieces  INTEGER NOT NULL DEFAULT 0,
+    sr      REAL NOT NULL,
+    mtime   REAL NOT NULL,
+    UNIQUE(book, voice, ch, ver)
+);
+CREATE TABLE IF NOT EXISTS para(
+    voice TEXT NOT NULL,
+    hash  TEXT NOT NULL,
+    chap  INTEGER NOT NULL,
+    off   INTEGER NOT NULL,
+    len   INTEGER NOT NULL,
+    parts BLOB,
+    ok    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY(voice, hash)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS para_chap ON para(chap);
+CREATE TABLE IF NOT EXISTS total(
+    id    INTEGER PRIMARY KEY CHECK(id = 1),
+    files INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO total(id, files, bytes) VALUES(1, 0, 0);
+"""
 _PREFERRED_VOICE = "Ngọc Huyền"
 # 0.5 produced only ~58 kbps on speech; sibilants and quiet consonants picked
 # up a gritty "rè" edge that the raw 48 kHz render does not have. 0.0 is the
@@ -1452,54 +1487,250 @@ _PIECE_LEVEL = 0.0
 
 
 class TTSChapterCache:
-    """Two files per cached chapter: one MP3 audio, one paragraph index.
+    """Chapter audio bundles on disk plus a SQLite manifest for the lookups.
 
-    Every rendered paragraph is encoded as a self-contained MP3 stream and
-    appended to its chapter's audio as soon as it is finished — by the batch
-    pre-render job or by normal listening (write-through). The index stores,
-    per paragraph hash, the byte range plus the per-piece char/sample split
-    the reader needs for sentence highlighting, so a read decodes only the
-    requested paragraph (a few ms). Playback never depends on the cache: any
-    missing entry, torn file or stale version simply reads as a miss and the
-    paragraph is synthesized again.
+    Store layout (unchanged, so playback keeps reading byte ranges):
+
+        <root>/<xx>/<sha1>.mp3    one chapter's audio: one MP3 stream per
+                                  paragraph, concatenated
+        <root>/<xx>/<sha1>.json   per-chapter index, kept as the rebuild source
+        <root>/cache.sqlite3      the manifest (WAL)
+
+    The manifest is what makes the operations cheap; every query is an index
+    seek instead of a scan of the store:
+
+    =========================  ==========================================
+    paragraph lookup           ``para`` primary key (voice, hash) → O(log n)
+    chapter listing            ``chapter`` unique key (book, voice, ch, ver)
+                               → O(log n + rows of that book)
+    delete one chapter         index seek + range delete on ``para(chap)``
+                               + the two unlinks → O(k + log n)
+    store size                 one row of ``total`` → O(1)
+    start-up                   nothing to scan → O(1) once migrated
+    =========================  ==========================================
+
+    Playback never depends on the cache: a missing row, a missing file, a torn
+    read or a stale version simply reads as a miss and the paragraph is
+    synthesized again. The JSON index files are still written (they are what a
+    manifest rebuild reads), so a store created before the manifest existed is
+    migrated on its first use — one walk, once, ever.
     """
 
     def __init__(self, root: str):
         self.root = root
-        # {files, bytes} for the panel: exact after the first walk, then kept
-        # in step by put_item/clear — walking a big tree on every poll would
-        # be far too slow once whole novels are cached.
-        self._stats = None
-        # (voice, paragraph hash) → (base path, entry) over every index file,
-        # rebuilt lazily once per process (see ``_ensure_index_locked``).
-        self._index = None
-        self._lock = threading.Lock()
-        self._last_refresh = 0.0
-        # (book, voice) -> (timestamp, chapters) for the panel listing
-        self._chapter_listing = {}
+        self._db_path = os.path.join(root, _DB_NAME)
+        # One re-entrant lock for both the sqlite connection and the few file
+        # operations that go with its rows (put/delete). A pre-render and live
+        # playback share this object, so the writes must stay serialized.
+        self._lock = threading.RLock()
+        self._db = None
+        self._ready = False
 
-    def warm_index(self) -> None:
-        """Build the disk index before the first playback request."""
+    # -- manifest ----------------------------------------------------------
+    def close(self) -> None:
+        """Drop the sqlite connection (tests and a cleared store)."""
         with self._lock:
-            self._ensure_index_locked()
-            # Allow the first miss to pick up files written by another
-            # already-running WebUI process after this scan.
-            self._last_refresh = 0.0
+            db = self._db
+            self._db = None
+            self._ready = False
+            if db is not None:
+                try:
+                    db.close()
+                except sqlite3.Error:
+                    pass
 
-    def _refresh_after_miss_locked(self) -> None:
-        """Notice cache entries written by another server process.
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 — interpreter shutdown
+            pass
 
-        One walk of the whole store costs ~3 s on a 18 GB cache and it holds
-        the lock the panel needs, so a miss must not trigger one every second:
-        a pre-render misses on every new paragraph and used to spend most of
-        its time re-scanning rather than synthesizing.
-        """
-        now = time.monotonic()
-        if now - self._last_refresh < _INDEX_REFRESH_SECS:
+    def _connect_locked(self):
+        if self._db is not None:
+            return self._db
+        try:
+            os.makedirs(self.root, exist_ok=True)
+        except OSError:
+            pass
+        db = sqlite3.connect(self._db_path, timeout=_DB_TIMEOUT,
+                             check_same_thread=False)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute(f"PRAGMA busy_timeout={int(_DB_TIMEOUT * 1000)}")
+        db.executescript(_DB_SQL)
+        db.commit()
+        self._db = db
+        return db
+
+    def _ensure_ready_locked(self) -> None:
+        """Open the manifest, migrating a pre-manifest store on first use."""
+        if self._ready:
             return
-        self._index = None
-        self._ensure_index_locked()
-        self._last_refresh = now
+        try:
+            db = self._connect_locked()
+            row = self._db.execute(
+                "SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        except sqlite3.DatabaseError:
+            # A torn/corrupt manifest is disposable: the bundles and their
+            # JSON indexes are the truth, so rebuild from them.
+            self._drop_db_locked()
+            db = self._connect_locked()
+            row = None
+        if row is None:
+            self._migrate_locked(db)
+        self._ready = True
+
+    def _drop_db_locked(self) -> None:
+        db = self._db
+        self._db = None
+        self._ready = False
+        if db is not None:
+            try:
+                db.close()
+            except sqlite3.Error:
+                pass
+        for path in (self._db_path, self._db_path + "-wal",
+                     self._db_path + "-shm"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def warm_async(self) -> None:
+        """Migrate in the background so a first start never blocks on it.
+
+        The walk over a 19 GB store costs ~17 s; the TTS engine loads for
+        ~9-30 s around the same moment, so this runs behind it instead of in
+        front of the first request.
+        """
+        def run():
+            try:
+                self.warm_index()
+            except Exception:  # noqa: BLE001 — a cache must never break TTS
+                logging.exception("TTS cache: the manifest could not be built")
+
+        threading.Thread(target=run, name="tts-manifest", daemon=True).start()
+
+    def _migrate_locked(self, db) -> None:
+        """Build the manifest from the per-chapter JSON indexes (one walk).
+
+        This is the only O(n) pass left in the store's life: it runs when the
+        manifest does not exist yet, and writes the schema row last so an
+        interrupted migration simply starts over.
+
+        Rows are inserted with ``executemany`` after the walk (26 s → 17 s on
+        the 19 GB store) and durability is off for the duration: the source of
+        truth is still on disk, so a crash mid-way just repeats the walk.
+        """
+        chapters = []
+        paras = {}
+        files = 0
+        total_bytes = 0
+        try:
+            db.execute("PRAGMA synchronous=OFF")
+        except sqlite3.Error:
+            pass
+        try:
+            for dirpath, _dirs, names in os.walk(self.root):
+                for name in names:
+                    path = os.path.join(dirpath, name)
+                    if name.endswith(".wav"):      # leftovers from the PCM era
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                        continue
+                    if name == _DB_NAME or name.endswith(("-wal", "-shm")):
+                        continue
+                    try:
+                        size = os.path.getsize(path)
+                    except OSError:
+                        continue
+                    files += 1
+                    total_bytes += size
+                    if not name.endswith(_INDEX_EXT):
+                        continue
+                    try:
+                        with open(path, encoding="utf-8") as fh:
+                            doc = json.load(fh)
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(doc, dict) or doc.get("v") != _CACHE_VER:
+                        continue
+                    try:
+                        self._collect_doc(path, doc, chapters, paras)
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        continue
+        except OSError:
+            pass
+
+        db.executemany(
+            "INSERT OR REPLACE INTO chapter(book, voice, ch, ver, audio,"
+            " bytes, pieces, sr, mtime) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            chapters)
+        ids = {(book, voice, ch): row_id for (book, voice, ch, row_id)
+               in db.execute("SELECT book, voice, ch, id FROM chapter")}
+        db.executemany(
+            "INSERT OR REPLACE INTO para(voice, hash, chap, off, len, parts,"
+            " ok) VALUES(?, ?, ?, ?, ?, ?, ?)",
+            [(voice, h, ids.get((book, voice, ch)), off, length, parts, ok)
+             for (voice, h, book, ch, off, length, parts, ok) in paras.values()
+             if ids.get((book, voice, ch)) is not None])
+        db.execute("UPDATE total SET files = ?, bytes = ? WHERE id = 1",
+                   (files, total_bytes))
+        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?)",
+                   (str(_DB_SCHEMA),))
+        db.commit()
+        try:
+            db.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error:
+            pass
+
+    def _collect_doc(self, path: str, doc: dict, chapters: list,
+                     paras: dict) -> None:
+        """Queue one per-chapter index file for the migration insert."""
+        base = path[:-len(_INDEX_EXT)]
+        book = doc.get("book") or ""
+        voice = doc.get("voice") or ""
+        ch = int(doc.get("ch") or 0)
+        items = doc.get("items") or {}
+        try:
+            audio_bytes = os.path.getsize(base + _AUDIO_EXT)
+        except OSError:
+            audio_bytes = 0
+        chapters.append((book, voice, ch, _CACHE_VER,
+                         os.path.relpath(base, self.root), audio_bytes,
+                         len(items), float(doc.get("sr") or _SAMPLE_RATE),
+                         time.time()))
+        for h, entry in items.items():
+            if not isinstance(entry, dict):
+                continue
+            key = (voice, h)
+            ok = 1 if entry.get("ok") else 0
+            known = paras.get(key)
+            # A repaired copy carries "ok" and beats an older one; otherwise
+            # the first bundle wins (the paragraph plays the same from either).
+            if known is not None and (known[7] or not ok):
+                continue
+            paras[key] = (
+                voice, h, book, ch,
+                int(entry.get("off") or 0), int(entry.get("len") or 0),
+                _pack_parts(entry.get("parts") or []), ok)
+
+    # -- inventory ---------------------------------------------------------
+    def warm_index(self) -> None:
+        """Open/migrate the manifest before the first playback request."""
+        with self._lock:
+            self._ensure_ready_locked()
+
+    def stats(self) -> dict:
+        """File count + total bytes of the store (one row, O(1))."""
+        with self._lock:
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT files, bytes FROM total WHERE id = 1").fetchone()
+        files, total = (row or (0, 0))
+        return {"files": int(files or 0), "bytes": int(total or 0)}
 
     # -- paths -------------------------------------------------------------
     @staticmethod
@@ -1513,95 +1744,59 @@ class TTSChapterCache:
         ).hexdigest()
         return os.path.join(self.root, h[:_CACHE_SUBDIR], h)
 
-    # -- inventory ---------------------------------------------------------
-    def _walk_locked(self) -> dict:
-        """Count the whole store; prunes legacy PCM pieces (pre-MP3 caches)."""
-        files = 0
-        total = 0
-        try:
-            for dirpath, _dirs, names in os.walk(self.root):
-                for name in names:
-                    path = os.path.join(dirpath, name)
-                    if name.endswith(".wav"):     # leftovers from the PCM era
-                        try:
-                            os.remove(path)
-                        except OSError:
-                            pass
-                        continue
-                    try:
-                        total += os.path.getsize(path)
-                        files += 1
-                    except OSError:
-                        pass
-        except OSError:
-            pass
-        return {"files": files, "bytes": total}
+    # -- reads -------------------------------------------------------------
+    def _refresh_after_miss_locked(self) -> None:
+        """Kept for callers: a miss needs no rescan any more.
 
-    def _ensure_index_locked(self) -> None:
-        """(voice, paragraph hash) → (base, entry, sample_rate), built by
-        reading every index file once; ``put_item`` keeps it in step."""
-        if self._index is not None:
-            return
-        index = {}
-        try:
-            for dirpath, _dirs, names in os.walk(self.root):
-                for name in names:
-                    if not name.endswith(_INDEX_EXT):
-                        continue
-                    path = os.path.join(dirpath, name)
-                    try:
-                        with open(path, encoding="utf-8") as fh:
-                            doc = json.load(fh)
-                        if doc.get("v") != _CACHE_VER:
-                            continue
-                        base = path[:-len(_INDEX_EXT)]
-                        voice = doc.get("voice") or ""
-                        sr = doc.get("sr") or _SAMPLE_RATE
-                        for h, entry in (doc.get("items") or {}).items():
-                            # A replacement written by the guarded renderer
-                            # carries "ok"; let it beat an older copy of the
-                            # same paragraph living in another chapter bundle.
-                            prev = index.get((voice, h))
-                            if (prev is None or not prev[1].get("ok")
-                                    or entry.get("ok")):
-                                index[(voice, h)] = (base, entry, sr)
-                    except (OSError, ValueError, AttributeError, TypeError):
-                        continue
-        except OSError:
-            pass
-        self._index = index
+        The manifest is shared through SQLite (WAL), so a paragraph written by
+        another process is visible to the next query without a walk — the 20 s
+        index refresh and the listing TTL existed only for the file-scan
+        design.
+        """
+        return None
 
     def _entry(self, voice, text: str, refresh: bool = True):
         """``(base, entry, sample_rate)`` of a cached paragraph, or None.
 
-        ``refresh=False`` keeps a miss cheap: the pre-render knows the store
-        it wrote to, and a cache written by another process is irrelevant to
-        a range that has not been rendered yet.
+        One index seek on (voice, paragraph hash). ``refresh`` is accepted for
+        compatibility and ignored: there is nothing to refresh.
         """
         h = self._para_hash(text)
         with self._lock:
-            self._ensure_index_locked()
-            hit = self._index.get((voice, h))
-            if hit is None and refresh:
-                self._refresh_after_miss_locked()
-                hit = self._index.get((voice, h))
-            if hit is None:
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT c.audio, p.off, p.len, p.parts, p.ok, c.sr"
+                " FROM para AS p JOIN chapter AS c ON c.id = p.chap"
+                " WHERE p.voice = ? AND p.hash = ?",
+                (voice or "", h),
+            ).fetchone()
+            if row is None:
                 return None
-            base, entry, sr = hit
+            audio_rel, off, length, parts, ok, sr = row
+            base = os.path.join(self.root, audio_rel)
             if not os.path.isfile(base + _AUDIO_EXT):
-                del self._index[(voice, h)]
+                # The audio went away behind our back: drop the dangling row.
+                self._db.execute(
+                    "DELETE FROM para WHERE voice = ? AND hash = ?",
+                    (voice or "", h))
+                self._db.commit()
                 return None
-            return base, entry, sr
+        entry = {"off": int(off or 0), "len": int(length or 0),
+                 "parts": _unpack_parts(parts)}
+        if ok:
+            entry["ok"] = 1
+        return base, entry, sr
 
     def _forget(self, voice, text: str) -> None:
-        """Drop a bad entry from the in-memory index.
+        """Drop a bad entry so the next ``put_item`` can replace it.
 
-        The on-disk bundle keeps its old bytes; the next ``put_item`` appends
-        a fresh entry under the same hash, and a later process launch sees the
-        replacement. Bad entries that are still the first hit are rejected
-        again by ``_entry_is_clean``, so stale audio is never served."""
+        The bundle keeps its old bytes (other paragraphs still point into it);
+        only the manifest row goes, so nothing serves the stale copy again."""
         with self._lock:
-            self._index.pop((voice, self._para_hash(text)), None)
+            self._ensure_ready_locked()
+            self._db.execute("DELETE FROM para WHERE voice = ? AND hash = ?",
+                             (voice or "", self._para_hash(text)))
+            self._db.commit()
 
     @staticmethod
     def _entry_is_clean(text: str, parts, sr) -> bool:
@@ -1630,7 +1825,6 @@ class TTSChapterCache:
                 return False
         return True
 
-    # -- reads -------------------------------------------------------------
     def has_item(self, voice, text: str, pieces: int,
                  refresh: bool = True) -> bool:
         """True when the paragraph is bundled with exactly its pieces."""
@@ -1698,7 +1892,7 @@ class TTSChapterCache:
     def put_item(self, voice, book: str, ch, text: str, pieces, samples,
                  sr: float) -> bool:
         """Encode one finished paragraph as a single self-contained MP3 and
-        append it (plus its index entry) to the chapter bundle.
+        append it (plus its manifest rows) to the chapter bundle.
 
         ``pieces`` are ``(part, s, e)`` triples, ``samples`` the matching
         waveforms. No-op when the paragraph is already bundled (another
@@ -1711,9 +1905,12 @@ class TTSChapterCache:
         if not pieces or len(pieces) != len(samples):
             return False
         h = self._para_hash(text)
+        voice = voice or ""
+        book = book or ""
         with self._lock:
-            self._ensure_index_locked()
-            if (voice, h) in self._index:
+            self._ensure_ready_locked()
+            if self._db.execute("SELECT 1 FROM para WHERE voice = ? AND hash = ?",
+                                (voice, h)).fetchone() is not None:
                 return False                    # already bundled
             try:
                 import numpy as np
@@ -1736,6 +1933,8 @@ class TTSChapterCache:
 
             base = self._base(voice, book, ch)
             audio_path, index_path = base + _AUDIO_EXT, base + _INDEX_EXT
+            parts_doc = [[int(s), int(e), int(np.asarray(x).size)]
+                         for (_p, s, e), x in zip(pieces, samples)]
             try:
                 existed_audio = os.path.isfile(audio_path)
                 try:
@@ -1749,12 +1948,11 @@ class TTSChapterCache:
                 entry = {
                     "off": off,
                     "len": len(blob),
-                    # Written by the duplicate-guard path. The loader uses
-                    # this to prefer a repaired copy over an older, unmarked
-                    # entry for the same content in a different chapter.
+                    # Written by the duplicate-guard path. The loader prefers a
+                    # repaired copy over an older, unmarked entry for the same
+                    # content in another chapter.
                     "ok": 1,
-                    "parts": [[int(s), int(e), int(np.asarray(x).size)]
-                              for (_p, s, e), x in zip(pieces, samples)],
+                    "parts": parts_doc,
                 }
                 doc = None
                 try:
@@ -1775,85 +1973,83 @@ class TTSChapterCache:
                 index_after = os.path.getsize(index_path)
             except (OSError, ValueError, TypeError):
                 return False
-            self._index[(voice, h)] = (base, entry, sr)
-            self._chapter_listing.pop((book or "", voice or ""), None)
-            if self._stats is not None:
-                self._stats["files"] += ((0 if existed_audio else 1)
-                                         + (0 if index_before else 1))
-                self._stats["bytes"] += (len(blob) + index_after
-                                         - index_before)
+
+            # Manifest: one transaction per paragraph.
+            try:
+                audio_rel = os.path.relpath(base, self.root)
+                try:
+                    audio_bytes = os.path.getsize(audio_path)
+                except OSError:
+                    audio_bytes = 0
+                _upsert_chapter_locked(
+                    self._db, book=book, voice=voice, ch=int(ch),
+                    audio=audio_rel, audio_bytes=audio_bytes, pieces=None,
+                    sr=sr,
+                )
+                chap = _chapter_id_locked(self._db, book, voice, int(ch))
+                self._db.execute(
+                    "INSERT OR REPLACE INTO para(voice, hash, chap, off, len,"
+                    " parts, ok) VALUES(?, ?, ?, ?, ?, ?, 1)",
+                    (voice, h, chap, off, len(blob),
+                     _pack_parts(parts_doc)))
+                self._db.execute(
+                    "UPDATE total SET files = files + ?, bytes = bytes + ?"
+                    " WHERE id = 1",
+                    ((0 if existed_audio else 1) + (0 if index_before else 1),
+                     len(blob) + index_after - index_before))
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+                return False
             return True
 
-    # -- misc --------------------------------------------------------------
-    def stats(self) -> dict:
-        """File count + total bytes of the store (cached in memory)."""
-        with self._lock:
-            if self._stats is None:
-                self._stats = self._walk_locked()
-            return dict(self._stats)
-
+    # -- inventory per book ------------------------------------------------
     def cached_chapters(self, book: str, voice: str) -> list[dict]:
-        """List chapter bundles for one book and voice without opening the EPUB.
-
-        The walk is ~3 s on a big store and the panel polls this, so the answer
-        is reused for a short while — a pre-render invalidates it on write.
-        """
-        key = (book or "", voice or "")
-        cached = self._chapter_listing.get(key)
-        if cached is not None and time.monotonic() - cached[0] < _LISTING_TTL:
-            return list(cached[1])
+        """List chapter bundles for one book and voice (index seek, no walk)."""
         with self._lock:
-            chapters = self._cached_chapters_locked(book, voice)
-        self._chapter_listing[key] = (time.monotonic(), chapters)
-        return list(chapters)
+            return self._cached_chapters_locked(book, voice)
 
     def _cached_chapters_locked(self, book: str, voice: str) -> list[dict]:
-        found = []
-        try:
-            for dirpath, _dirs, names in os.walk(self.root):
-                for name in names:
-                    if not name.endswith(_INDEX_EXT):
-                        continue
-                    path = os.path.join(dirpath, name)
-                    try:
-                        with open(path, encoding="utf-8") as fh:
-                            doc = json.load(fh)
-                        if (
-                            doc.get("v") != _CACHE_VER
-                            or (doc.get("voice") or "") != (voice or "")
-                            or doc.get("book") != book
-                            or not os.path.isfile(path[:-len(_INDEX_EXT)] + _AUDIO_EXT)
-                        ):
-                            continue
-                        items = doc.get("items") or {}
-                        found.append({
-                            "n": int(doc["ch"]),
-                            "cached": len(items),
-                            "bytes": os.path.getsize(path[:-len(_INDEX_EXT)] + _AUDIO_EXT),
-                        })
-                    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                        continue
-        except OSError:
-            pass
-        return sorted(found, key=lambda item: item["n"])
+        self._ensure_ready_locked()
+        rows = self._db.execute(
+            "SELECT ch, pieces, bytes FROM chapter"
+            " WHERE book = ? AND voice = ? AND ver = ? ORDER BY ch",
+            (book or "", voice or "", _CACHE_VER),
+        ).fetchall()
+        return [{"n": int(row[0]), "cached": int(row[1] or 0),
+                 "bytes": int(row[2] or 0)} for row in rows]
 
     def delete_chapter(self, book: str, voice: str, ch) -> dict:
-        """Drop one chapter bundle (audio + index) and its index entries.
+        """Drop one chapter bundle (audio + index) and its manifest rows.
 
         The panel offers this per chapter: a chapter rendered with a stale
         voice/setting or from a mistranslated text can be re-rendered without
         wiping the whole store. Bundles are self-contained (every paragraph
         has its own byte range in that chapter's audio), so removing both
         files leaves no orphaned pieces behind.
+
+        Cost: one seek + one range delete on ``para(chap)``, never a scan —
+        the panel felt a store-wide walk as "the delete button hangs".
         """
-        base = self._base(voice, book, ch)
-        freed = 0
-        removed = False
+        book = book or ""
+        voice = voice or ""
         with self._lock:
-            # Nothing here may walk the store: on a 19 GB cache the index build
-            # costs ~10 s and rebuilding the chapter listing ~4 s, which the UI
-            # felt as "the delete button hangs". Both are rebuilt lazily, and
-            # only what is already in memory is patched here.
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT id, audio FROM chapter"
+                " WHERE book = ? AND voice = ? AND ch = ? AND ver = ?",
+                (book, voice, int(ch), _CACHE_VER),
+            ).fetchone()
+            if row is not None:
+                chap, audio_rel = row[0], row[1]
+                base = os.path.join(self.root, audio_rel)
+            else:
+                chap, base = None, self._base(voice, book, ch)
+            freed = 0
+            removed = False
             for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
                 try:
                     freed += os.path.getsize(path)
@@ -1864,37 +2060,101 @@ class TTSChapterCache:
                     removed = True
                 except OSError:
                     pass
-            if self._index is not None:
-                for key in [key for key, value in self._index.items()
-                            if value[0] == base]:
-                    del self._index[key]
-            if self._stats is not None:
-                self._stats = {
-                    "files": max(0, int(self._stats["files"]) - (2 if removed else 0)),
-                    "bytes": max(0, int(self._stats["bytes"]) - freed),
-                }
-            # Patch the cached listing instead of dropping it: the panel's next
-            # poll then shows the row gone without paying for a fresh walk.
-            for key, cached in self._chapter_listing.items():
-                if key != (book or "", voice or ""):
-                    continue
-                kept = [item for item in cached[1] if int(item.get("n", -1)) != int(ch)]
-                if len(kept) != len(cached[1]):
-                    self._chapter_listing[key] = (cached[0], kept)
-                break
+            try:
+                if chap is not None:
+                    self._db.execute("DELETE FROM para WHERE chap = ?", (chap,))
+                    self._db.execute("DELETE FROM chapter WHERE id = ?", (chap,))
+                self._db.execute(
+                    "UPDATE total SET files = max(0, files - ?),"
+                    " bytes = max(0, bytes - ?) WHERE id = 1",
+                    (2 if removed else 0, freed))
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
         return {"ch": int(ch), "deleted": removed, "bytes": freed}
 
     def clear(self) -> dict:
-        import shutil
+        """Delete every bundle (and stray file) and empty the manifest.
 
+        rm -rf is not an option any more: a second process may hold the
+        manifest open, and on Windows that makes the directory undeletable.
+        The manifest file itself stays; only its rows and the bundle files go.
+        """
         with self._lock:
+            self._ensure_ready_locked()
             try:
-                shutil.rmtree(self.root)
-            except OSError:
-                pass
-            self._stats = {"files": 0, "bytes": 0}
-            self._index = {}
+                for dirpath, _dirs, names in os.walk(self.root):
+                    for name in names:
+                        if name == _DB_NAME or name.endswith(("-wal", "-shm")):
+                            continue
+                        try:
+                            os.remove(os.path.join(dirpath, name))
+                        except OSError:
+                            pass
+                self._db.execute("DELETE FROM para")
+                self._db.execute("DELETE FROM chapter")
+                self._db.execute(
+                    "UPDATE total SET files = 0, bytes = 0 WHERE id = 1")
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
         return self.stats()
+
+
+def _pack_parts(parts) -> bytes:
+    """Pack ``[[start, end, frames], …]`` as little-endian u32 triplets."""
+    flat = []
+    for item in parts or []:
+        try:
+            flat.extend((int(item[0]), int(item[1]), int(item[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    if not flat:
+        return b""
+    return struct.pack("<%dI" % len(flat), *flat)
+
+
+def _unpack_parts(blob) -> list:
+    """Inverse of ``_pack_parts`` (the manifest stores them packed)."""
+    if not blob:
+        return []
+    count = len(blob) // 4
+    if count % 3:
+        count -= count % 3
+    values = struct.unpack("<%dI" % count, blob[:count * 4])
+    return [[values[i], values[i + 1], values[i + 2]]
+            for i in range(0, count, 3)]
+
+
+def _upsert_chapter_locked(db, book: str, voice: str, ch: int, audio: str,
+                           audio_bytes: int, pieces, sr) -> None:
+    """Insert/refresh the ``chapter`` row of one bundle."""
+    db.execute(
+        "INSERT INTO chapter(book, voice, ch, ver, audio, bytes, pieces, sr,"
+        " mtime) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(book, voice, ch, ver) DO UPDATE SET"
+        " audio = excluded.audio, bytes = excluded.bytes,"
+        " sr = excluded.sr, mtime = excluded.mtime"
+        + (", pieces = pieces + 1" if pieces is None else
+           ", pieces = excluded.pieces"),
+        (book, voice, int(ch), _CACHE_VER, audio, int(audio_bytes),
+         1 if pieces is None else int(pieces), float(sr or _SAMPLE_RATE),
+         time.time()),
+    )
+
+
+def _chapter_id_locked(db, book: str, voice: str, ch: int):
+    row = db.execute(
+        "SELECT id FROM chapter WHERE book = ? AND voice = ? AND ch = ?"
+        " AND ver = ?", (book or "", voice or "", int(ch), _CACHE_VER),
+    ).fetchone()
+    return row[0] if row else None
 
 
 class SynthSlot:
@@ -1951,7 +2211,7 @@ class TTSEngine:
     def enable_disk(self, root: str):
         """Attach the chapter disk cache (webui startup)."""
         cache = TTSChapterCache(root)
-        cache.warm_index()
+        cache.warm_async()      # a first run migrates behind the engine load
         self.disk = cache
 
     # -- lifecycle ---------------------------------------------------------

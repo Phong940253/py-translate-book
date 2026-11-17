@@ -265,6 +265,19 @@ waits. Resuming (or restarting and resuming) the job re-creates the pool, and
 chapters already on disk cost nothing, so it continues where it stopped. The
 reader panel lists cached chapters and can delete a single one.
 
+**Cache manifest:** the chapter store keeps its files (`cache/tts/<xx>/<sha1>.mp3`
++ `.json`, one pair per chapter, byte-range addressable) and adds one
+`cache/tts/cache.sqlite3` manifest beside them. Every question the cache is asked
+is now an index seek instead of a scan: a paragraph lookup is one key on
+`(voice, sha1)`, a chapter listing one key on `(book, voice, chapter)`, a
+single-chapter delete one range delete, and the size counters one row — so the
+panel opens instantly and the delete button answers in ~3 ms instead of ~10 s on
+the 19 GB store. A store written before the manifest is migrated once, from the
+`.json` indexes, in a background thread (~22 s on 19 GB, overlapped with the
+engine load); the migration writes its schema marker last, so an interrupted run
+simply repeats. Two server processes can share the store because the manifest is
+WAL journaled — no index refresh interval, no listing TTL.
+
 **Stopping a job:** the Stop button halts safely at a **chapter boundary** (it will
 not abort a chunk that is mid-API-call).
 

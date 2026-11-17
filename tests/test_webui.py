@@ -8,6 +8,7 @@ let the background runner finish, and assert the output EPUB is produced.
 import os
 import atexit
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -1731,19 +1732,24 @@ class TestWebUI(unittest.TestCase):
             np.full(int(48000 * 1.44), 0.05, dtype=np.float32),
             np.full(int(48000 * 1.84), 0.05, dtype=np.float32),
         ]
-        self.assertTrue(eng.disk.put_item(
-            "v1", "book.epub", 152, text, pieces, samples, 48000))
-        # Simulate an entry written before the guard existed: no "ok" marker.
-        index_path = eng.disk._base("v1", "book.epub", 152) + ".json"
-        with open(index_path, encoding="utf-8") as fh:
-            doc = json.load(fh)
-        for entry in doc["items"].values():
-            entry.pop("ok", None)
-        with open(index_path, "w", encoding="utf-8") as fh:
-            json.dump(doc, fh, separators=(",", ":"))
+        # A store written before the guard existed: bundle files only, no
+        # manifest yet, and an entry with no "ok" marker.
+        base = eng.disk._base("v1", "book.epub", 152)
+        os.makedirs(os.path.dirname(base), exist_ok=True)
+        total = sum(len(x) for x in samples)
+        with open(base + ".mp3", "wb") as fh:
+            fh.write(bytes(total))
+        with open(base + ".json", "w", encoding="utf-8") as fh:
+            json.dump({"v": reader._CACHE_VER, "voice": "v1",
+                       "book": "book.epub", "ch": 152, "sr": 48000,
+                       "items": {hashlib.sha1(text.encode("utf-8")).hexdigest(): {
+                           "off": 0, "len": total,
+                           "parts": [[p[1], p[2], len(x)]
+                                     for p, x in zip(pieces, samples)]}}},
+                      fh)
 
         # The bad entry is found but rejected: has_item/get_item both miss,
-        # and the in-memory index forgets it so put_item can append a fix.
+        # and the manifest forgets it so put_item can append a fix.
         eng2, stub2, _ = self._disk_engine(tmp=tmp)
         self.assertFalse(eng2.disk.has_item("v1", text, len(pieces)))
         self.assertIsNone(eng2.disk.get_item("v1", text, len(pieces)))
@@ -1784,8 +1790,10 @@ class TestWebUI(unittest.TestCase):
         from webui import reader
 
         def listing():
+            # the sqlite manifest lives in the same directory; count bundles
             return sorted(os.path.join(d, n)
-                          for d, _s, ns in os.walk(tmp) for n in ns)
+                          for d, _s, ns in os.walk(tmp) for n in ns
+                          if n.endswith((".mp3", ".json")))
 
         eng, stub, tmp = self._disk_engine()
         eng.note_chapter("book.epub", 1)
@@ -2300,37 +2308,30 @@ class TestWebUI(unittest.TestCase):
         eng.stop_cache()
         self._wait_job(eng)
 
-    def test_a_miss_does_not_rescan_the_whole_cache(self):
-        """A pre-render misses on every new paragraph: re-walking the big index
-        for each one (~3 s, under the lock the panel needs) is what made
-        chapter 232 look stuck."""
+    def test_a_cache_miss_never_walks_the_store(self):
+        """A pre-render misses on every new paragraph. Scanning 4600 files per
+        miss (~3 s, under the lock the panel needs) is what made chapter 232
+        look stuck; the sqlite manifest answers a miss with one index seek."""
         eng, _stub, _tmp = self._disk_engine()
         disk = eng.disk
         walks = {"n": 0}
-        real = disk._ensure_index_locked
+        real = os.walk
 
-        def counting():
-            if disk._index is None:      # count real rebuilds only
-                walks["n"] += 1
-            return real()
+        def counting(*args, **kwargs):
+            walks["n"] += 1
+            return real(*args, **kwargs)
 
-        disk._ensure_index_locked = counting
-        disk._index = {}                 # already warm
-        disk._last_refresh = 0.0
+        disk.warm_index()                # once, ever (migration is a no-op now)
+        before = walks["n"]
+        with mock.patch("webui.reader.os.walk", counting):
+            for index in range(50):
+                self.assertFalse(
+                    disk.has_item("v1", f"đoạn {index}", 1, refresh=False))
+                self.assertFalse(disk.has_item("v1", f"đoạn lạ {index}", 1))
+        self.assertEqual(walks["n"], before)   # no scan on the read path
 
-        for index in range(50):
-            self.assertFalse(
-                disk.has_item("v1", f"đoạn {index}", 1, refresh=False))
-        self.assertEqual(walks["n"], 0)  # no rebuild on the render path
-
-        # A plain miss still refreshes, but at most once per interval.
-        self.assertFalse(disk.has_item("v1", "đoạn mới", 1))
-        self.assertEqual(walks["n"], 1)
-        for index in range(50):
-            disk.has_item("v1", f"đoạn lạ {index}", 1)
-        self.assertEqual(walks["n"], 1)  # second walk throttled
-
-    def test_chapter_listing_is_reused_between_polls(self):
+    def test_the_chapter_listing_is_an_index_query(self):
+        """The panel polls this every second; it must not walk the store."""
         eng, _stub, _tmp = self._disk_engine()
         doc = _FakeBookDoc({1: ["Một đoạn."]})
         eng.start_cache(doc, "v1", 1, 1, book="b.epub")
@@ -2346,9 +2347,11 @@ class TestWebUI(unittest.TestCase):
         with mock.patch("webui.reader.os.walk", counting):
             first = eng.disk.cached_chapters("b.epub", "v1")
             second = eng.disk.cached_chapters("b.epub", "v1")
-        self.assertEqual(walks["n"], 1)
+            stats = eng.disk.stats()
+        self.assertEqual(walks["n"], 0)      # no walk at all
         self.assertEqual(first, second)
         self.assertTrue(first)
+        self.assertEqual(stats["files"], 2)
 
     def test_short_chapter_stays_on_one_engine(self):
         """A short pre-render never pays the ~9 s extra-engine load."""
@@ -2759,7 +2762,8 @@ class TestWebUI(unittest.TestCase):
             self.assertGreater(calls, 0)
 
             files = [os.path.join(d, n)
-                     for d, _s, ns in os.walk(tmp) for n in ns]
+                     for d, _s, ns in os.walk(tmp) for n in ns
+                     if n.endswith((".mp3", ".json"))]
             self.assertEqual(len(files), 2,        # one pair for chapter 1
                              [os.path.basename(f) for f in files])
 

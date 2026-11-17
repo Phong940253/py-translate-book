@@ -302,43 +302,31 @@ class TestDeleteCachedChapter(_FollowCase):
         """Reported: "nhấn nút xóa cache của chapter phản hồi quá lâu".
 
         The delete used to rebuild the whole disk index (~10 s) and then the
-        chapter listing (~4 s) before answering. Neither is needed: the index
-        is pruned only when it is already in memory and the cached listing is
-        patched in place.
+        chapter listing (~4 s) before answering. Now it is one manifest seek
+        plus the two unlinks plus one range delete — no walk anywhere.
         """
+        from webui import reader
+
         eng, _stub, _tmp = self._engine()
         doc = self._doc({n: [TEXT % n] for n in (1, 2)}, ready={1, 2})
         self._cache_two(eng, doc)
         disk = eng.disk
-        disk._index = None                       # cold: next use rebuilds it
-        calls = {"build": 0, "walk": 0}
-        orig_build = disk._ensure_index_locked
-        orig_walk = disk._cached_chapters_locked
+        walks = {"n": 0}
+        real = os.walk
 
-        def build():
-            calls["build"] += 1
-            return orig_build()
+        def counting(*args, **kwargs):
+            walks["n"] += 1
+            return real(*args, **kwargs)
 
-        def walk(book, voice):
-            calls["walk"] += 1
-            return orig_walk(book, voice)
-
-        disk._ensure_index_locked = build
-        disk._cached_chapters_locked = walk
-        try:
+        with mock.patch.object(reader.os, "walk", counting):
             data = disk.delete_chapter("book.epub", "v1", 1)
-        finally:
-            disk._ensure_index_locked = orig_build
-            disk._cached_chapters_locked = orig_walk
+            listing = disk.cached_chapters("book.epub", "v1")
+            stats = disk.stats()
 
         self.assertTrue(data["deleted"])
-        self.assertEqual(calls, {"build": 0, "walk": 0})
-        # The listing that was already cached loses just that row.
-        listing = disk.cached_chapters("book.epub", "v1")
+        self.assertEqual(walks["n"], 0, "the delete walked the store")
         self.assertEqual([item["n"] for item in listing], [2])
-        # Still served from the listing cache: the patch kept it usable.
-        self.assertEqual(calls["walk"], 0, "the patched listing was thrown away")
-
+        self.assertGreater(stats["files"], 0)
     def test_an_out_of_range_chapter_is_rejected(self):
         eng, _stub, _tmp = self._engine()
         doc = self._doc({1: [TEXT % 1]}, ready={1})

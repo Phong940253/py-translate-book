@@ -281,6 +281,17 @@ Mở **http://127.0.0.1:5000/v2/**.
   `<sách>.checkpoint.json`) và render tiếp. Chỉ bỏ qua chương khi đã chờ
   `PYTB_TTS_WAIT` giây mà không có tiến độ (mặc định 900). Nhờ vậy bấm render
   1→100 lúc dịch mới tới 26 vẫn đúng: render 1–26, rồi 27–100 khi bản dịch tới.
+- **Manifest của cache** (`cache/tts/cache.sqlite3`): các file audio/index giữ
+  nguyên (`cache/tts/<xx>/<sha1>.mp3` + `.json`, mỗi chương một cặp, đọc theo
+  byte range), thêm một file sqlite làm chỉ mục. Mọi truy vấn thành một lần tra
+  index thay vì quét store: tra một đoạn là một khóa `(voice, sha1)`, liệt kê
+  chương là một khóa `(book, voice, chapter)`, xoá một chương là một range
+  delete, còn số file/dung lượng là một dòng — nên panel mở tức thì và nút xoá
+  trả lời ~3 ms thay vì ~10 s trên store 19 GB. Store tạo trước khi có manifest
+  được migrate **một lần** từ các file `.json`, chạy nền (~22 s với 19 GB, chồng
+  lên lúc load engine); dấu schema được ghi sau cùng nên lần chạy dở sẽ làm lại.
+  Hai tiến trình server dùng chung store an toàn (WAL) — không còn chu kỳ
+  refresh index 20 s hay TTL 30 s của listing.
 - BGM hỗ trợ phát local, lưu âm lượng/loop, tên dài và import YouTube bằng
   `yt-dlp` + `ffmpeg` (`bestaudio`, MP3 192 kbps).
 - Build output `webui/static/v2/` bị git-ignore; chạy lại `npm run build` sau khi
