@@ -316,7 +316,17 @@ def job_view(job_id):
     if meta:
         view.status = meta.get("status", view.status)
         view.progress = meta.get("progress") or {}
-    return render_template("job_view.html", job=view)
+    # A stopped/failed job still has a partially translated EPUB: offer that to
+    # read instead of the source book (the output file is the deliverable).
+    output = str((view.params or {}).get("output") or "")
+    translated_exists = bool(output) and os.path.isfile(output)
+    read_path = output if translated_exists else str((view.params or {}).get("input") or "")
+    return render_template(
+        "job_view.html",
+        job=view,
+        read_path=read_path,
+        translated_exists=translated_exists,
+    )
 
 
 @app.route("/api/jobs/<job_id>/state")

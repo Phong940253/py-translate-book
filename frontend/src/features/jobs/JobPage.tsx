@@ -417,14 +417,18 @@ export function JobPage() {
               <Download className="h-4 w-4" /> Tải EPUB
             </a>
           ) : null}
-          {(job.params.output || job.params.input) ? (
-            <Link
-              className="btn btn-secondary"
-              to={`/read?path=${encodeURIComponent(job.status === "done" && job.params.output ? job.params.output : job.params.input!)}`}
-            >
-              <BookOpen className="h-4 w-4" /> Đọc {job.status === "done" && job.params.output ? "bản dịch" : "bản gốc"}
-            </Link>
-          ) : null}
+          {(job.params.output || job.params.input) ? (() => {
+            // Read the translation as soon as that file exists — a stopped or
+            // errored job still holds the chapters it finished, and the detail
+            // page used to fall back to the original book.
+            const translated = Boolean(job.output_exists ?? job.status === "done");
+            const target = translated && job.params.output ? job.params.output : job.params.input!;
+            return (
+              <Link className="btn btn-secondary" to={`/read?path=${encodeURIComponent(target)}`}>
+                <BookOpen className="h-4 w-4" /> Đọc {translated ? "bản dịch" : "bản gốc"}
+              </Link>
+            );
+          })() : null}
         </div>
       </div>
 

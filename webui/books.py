@@ -233,6 +233,34 @@ def _job_done_outputs() -> set:
     return done
 
 
+def _job_path_links() -> list:
+    """(input, output) absolute pairs from every job record, whatever its status.
+
+    The filename heuristics cannot know that ``重生后才发现我有青梅1.epub.translated.epub``
+    came from ``重生高考前99天.epub``: the titles (and file names) differ.  The job
+    that produced it can, so the library groups by that link instead of ending up
+    with two unrelated cards.
+    """
+    job_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jobs")
+    links = []
+    if not os.path.isdir(job_dir):
+        return links
+    for fn in sorted(os.listdir(job_dir)):
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(job_dir, fn), "r", encoding="utf-8") as f:
+                m = json.load(f)
+        except Exception:  # noqa: BLE001
+            continue
+        params = m.get("params") or {}
+        src = _normalize_path(params.get("input"))
+        out = _normalize_path(params.get("output"))
+        if src and out and src != out:
+            links.append((src, out))
+    return links
+
+
 def _is_done(cp: dict) -> bool:
     if cp.get("completed") is True:
         return True
@@ -394,20 +422,65 @@ def _library_signature(dirs: list) -> tuple:
                     m = json.load(f)
             except Exception:  # noqa: BLE001
                 continue
+            params = m.get("params") or {}
+            # Every job contributes its input/output pair: the library groups by
+            # it, and the pair never changes while progress is written, so this
+            # does not invalidate the cache on every running-job update.
+            sig.append((fn, str(params.get("input") or ""), str(params.get("output") or "")))
             if m.get("status") == "done":
                 sig.append((fn, "done"))
     return tuple(sig)
 
 
+def _alias_map(eps: list) -> dict:
+    """base_name -> canonical base_name, merging names a job links together.
+
+    Union-find over the ``input``/``output`` paths of every job record, so the
+    original book and a translation with a completely different file name (and
+    book title) share one library card.
+    """
+    parent: dict[str, str] = {}
+
+    def find(key: str) -> str:
+        parent.setdefault(key, key)
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    def union(a: str, b: str) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    by_abs = {e["abs"]: e["base_name"] for e in eps}
+    for e in eps:
+        find(e["base_name"])
+    # A checkpoint names its own source, so it links too (older runs have no job
+    # record left, e.g. CLI translations).
+    for e in eps:
+        source = e.get("source_path")
+        if not e.get("translations") and source:
+            partner = by_abs.get(_normalize_path(source))
+            if partner:
+                union(e["base_name"], partner)
+    for src, out in _job_path_links():
+        a, b = by_abs.get(src), by_abs.get(out)
+        if a and b:
+            union(a, b)
+    return {name: find(name) for name in list(parent)}
+
+
 def _build_uncached(dirs: list, with_meta: bool, with_chapters: bool) -> dict:
     eps = classify_books(dirs)
+    alias = _alias_map(eps)
     groups: dict[str, dict] = {}
     for e in eps:
         if with_meta:
             e["meta"] = get_meta(e["path"])
         if with_chapters:
             e["chapters"] = chapter_count(e["path"])
-        b = e["base_name"]
+        b = alias.get(e["base_name"], e["base_name"])
         if b not in groups:
             groups[b] = {
                 "base_name": b,

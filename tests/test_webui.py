@@ -2993,6 +2993,43 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertIn(f'action="/jobs/{job.id}/resume"', body)
         self.assertNotIn(f'action="/jobs/{job.id}/stop"', body)
 
+    def test_job_detail_offers_the_translation_once_the_file_exists(self):
+        """Reported: the detail page linked the source book, not the output.
+
+        A stopped or errored job already holds the chapters it finished; that
+        file is what the user wants to read.
+        """
+        out = os.path.join(self.tmp, "out.epub")
+        with open(out, "wb") as f:
+            f.write(b"PK")          # the file only has to exist
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": out}
+        )
+        job.status = "error"
+        self.registry.save(job)
+
+        body = self.client.get(f"/jobs/{job.id}").get_data(as_text=True)
+        self.assertIn("Đọc bản dịch", body)
+        self.assertIn(f"/read?path={out}", body)
+        self.assertNotIn(f"/read?path={self.src}", body)
+
+        payload = self.client.get(f"/api/v2/jobs/{job.id}").get_json()["job"]
+        self.assertTrue(payload["output_exists"])
+        self.assertEqual(payload["params"]["output"], out)
+
+    def test_job_detail_reads_the_source_when_there_is_no_output_yet(self):
+        job = self.registry.create(
+            {"engine": "openai", "input": self.src, "output": os.path.join(self.tmp, "nope.epub")}
+        )
+        job.status = "running"
+        self.registry.save(job)
+
+        body = self.client.get(f"/jobs/{job.id}").get_data(as_text=True)
+        self.assertIn("Đọc bản gốc", body)
+        self.assertIn(f"/read?path={self.src}", body)
+        payload = self.client.get(f"/api/v2/jobs/{job.id}").get_json()["job"]
+        self.assertFalse(payload["output_exists"])
+
     def test_a_dead_running_job_can_be_resumed(self):
         """Reported: "cannot resume a running job c803063f".
 

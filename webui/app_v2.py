@@ -111,11 +111,20 @@ def _job_payload(meta: dict, *, full: bool = True) -> dict:
             for key, value in progress.items()
             if key not in ("current_chunk", "current_chunk_source")
         }
+    params = meta.get("params") or {}
+    output = str(params.get("output") or "")
+    # A job that is stopped/errored still has a partially translated EPUB on
+    # disk; the detail page must offer that file to read, not the source book.
+    try:
+        output_exists = bool(output) and os.path.isfile(output)
+    except OSError:
+        output_exists = False
     return {
         "id": meta.get("id"),
         "created_at": meta.get("created_at"),
         "status": meta.get("status"),
-        "params": meta.get("params") or {},
+        "output_exists": output_exists,
+        "params": params,
         "progress": progress,
         "result": meta.get("result") if full else None,
         "error": meta.get("error"),

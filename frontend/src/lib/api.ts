@@ -270,6 +270,8 @@ export type Job = {
   id: string;
   created_at: number;
   status: JobStatus;
+  /** True when params.output exists on disk (a stopped job keeps a partial one). */
+  output_exists?: boolean;
   params: JobParams;
   progress: JobProgress;
   result: Record<string, unknown> | null;

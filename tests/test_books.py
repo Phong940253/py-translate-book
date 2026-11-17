@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -210,6 +211,55 @@ class TestBookClassification(unittest.TestCase):
         self.assertEqual(len(g["translations"]), 2)
         self.assertEqual(sorted(x["kind"] for x in g["entries"]),
                          ["source", "translated", "translated"])
+
+    def test_a_job_links_a_translation_with_another_title(self):
+        """The output's file name (and book title) differ from the source's.
+
+        Reported: 重生后才发现我有青梅1.epub.translated.epub came from
+        重生高考前99天.epub, so it was listed as a second, unrelated book. The
+        job that made it knows the pair — group by that.
+        """
+        import json as jsonlib
+
+        src = self._epub("Source Title.epub", title="Source Title")
+        out = self._epub("Different Translated Title.epub.translated.epub",
+                         title="Different Translated Title")
+        self._cp(out, {"input": src, "output": out, "completed": True,
+                       "last_completed_chapter": 300, "to_chapter": 300})
+
+        lib = build_library(dirs=[self.tmp])
+        self.assertEqual(len(lib["groups"]), 1)
+        self.assertEqual(lib["groups"][0]["title"], "Source Title")
+        self.assertEqual(lib["groups"][0]["rank"], "done")
+
+    def test_a_running_job_links_source_and_output(self):
+        """No checkpoint yet: the job record alone must link the two files."""
+        import json as jsonlib
+        import webui.books as books_mod
+
+        src = self._epub("Running Source.epub", title="Running Source")
+        out = self._epub("Brand New Title.epub", title="Brand New Title")
+
+        job_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, job_dir, ignore_errors=True)
+        with open(os.path.join(job_dir, "abc123.json"), "w", encoding="utf-8") as f:
+            jsonlib.dump({
+                "id": "abc123",
+                "status": "running",
+                "params": {"input": src, "output": out},
+            }, f)
+
+        orig_job_dir = books_mod.__dict__.get("_JOB_DIR")
+        with mock.patch.object(books_mod, "_job_path_links", lambda: [
+            (books_mod._normalize_path(src), books_mod._normalize_path(out))
+        ]):
+            lib = build_library(dirs=[self.tmp], refresh=True)
+
+        self.assertEqual(len(lib["groups"]), 1)
+        g = lib["groups"][0]
+        self.assertEqual(g["title"], "Running Source")
+        self.assertIsNotNone(g["source"])
+        self.assertEqual(len(g["entries"]), 2)
 
     def test_assumed_translation_without_checkpoint(self):
         self._epub("Anh.epub", title="Anh Book")

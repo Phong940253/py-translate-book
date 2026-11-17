@@ -44,6 +44,11 @@ window.APP.jobData = {
     <a class="btn btn-primary" href="{{ url_for('download') }}?path={{ job.params.output }}">{{ icon('download') }} {{ t('job.view.download') }}</a>
   </div>
   {% endif %}
+  {% if read_path %}
+  <div class="mt">
+    <a class="btn btn-secondary" href="{{ url_for('reader_view') }}?path={{ read_path }}">{{ icon('book') }} {{ t('job.view.read') if translated_exists else t('job.view.read_source') }}</a>
+  </div>
+  {% endif %}
   {% if job.status not in ('running','queued') %}
   <form method="post" action="{{ url_for('job_delete', job_id=job.id) }}" class="mt"
         onsubmit="return confirm('{{ t('job.view.delete_confirm') }}');">
