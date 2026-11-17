@@ -158,6 +158,9 @@ def _settings_payload(cfg: dict) -> dict:
 
 
 def _validate_epub(path: str) -> str:
+    # Browsers rewrite "\\" in a URL, so a path can arrive with forward
+    # slashes: normalise before the prefix check.
+    path = os.path.normpath(path) if path else ""
     if not path or not os.path.isfile(path) or not path.startswith(PROJECT_ROOT):
         raise ValueError("invalid path")
     if not path.lower().endswith(".epub"):

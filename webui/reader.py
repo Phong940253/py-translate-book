@@ -1262,6 +1262,11 @@ _GAP_SECS = 0.12           # silence between synthesized pieces: _to_wav bakes i
 # (~9 s of load). ~1200 chars render for ~31 s on one engine, so two engines
 # already pay the load back inside a single chapter.
 _PARALLEL_MIN_CHARS = 1200
+# Auto-scaling caps: 2 engines pay for themselves on any medium chapter, a third
+# adds ~10% on a long one, and more than that is memory-bandwidth bound (each
+# instance is another ~0.7 GB of weights).
+_AUTO_CHARS_FOR_THREE = 4000
+_AUTO_WORKERS_CAP = 3
 _CACHE_MAX_ENTRIES = 64
 _CACHE_MAX_BYTES = 64 * 1024 * 1024   # cap the synthesis LRU at 64 MB
 
@@ -2259,7 +2264,7 @@ class TTSEngine:
         }
 
     def start_cache(self, doc, voice, ch_from: int, chapters: int,
-                    book: str = "") -> dict:
+                    book: str = "", workers: int | None = None) -> dict:
         """Start the background pre-render job; returns its first status.
 
         The range is accepted as asked — nothing is validated up front. While
@@ -2278,8 +2283,8 @@ class TTSEngine:
                 raise ValueError("a cache job is already running")
             voice = self.resolve_voice(voice)
             self._session(voice)          # RuntimeError while not ready
-            job = TTSCacheJob(self, doc, voice, ch_from, chapters, book=book)
-            job.workers = max(1, int(self.prefetch_workers))
+            job = TTSCacheJob(self, doc, voice, ch_from, chapters,
+                              book=book, workers=workers)
             self._job = job
         threading.Thread(target=job.run, name="tts-cache", daemon=True).start()
         return job.status()
@@ -2361,7 +2366,9 @@ class TTSCacheJob:
     """
 
     def __init__(self, engine, doc, voice, ch_from: int, chapters: int,
-                 book: str = ""):
+                 book: str = "", workers: int | None = None):
+        """*workers*: ``None`` = the engine default, ``0`` = auto-scale,
+        ``n`` = exactly ``n`` engine instances."""
         self.engine = engine
         self.doc = doc
         self.voice = voice
@@ -2385,7 +2392,12 @@ class TTSCacheJob:
         self._synth_t = 0.0
         self._synth_c = 0
         self._synth_wall0 = None          # first synthesis start (rate base)
-        self.workers = 1                  # engine instances used in parallel
+        self.auto = workers == 0          # scale with the size of each chapter
+        default_workers = max(1, int(getattr(engine, "prefetch_workers", 1) or 1))
+        self.max_workers = default_workers if not workers else int(workers)
+        # Engine instances used in parallel. A fixed count is known up front;
+        # auto starts at one and grows per chapter (see _target_workers).
+        self.workers = 1 if self.auto else self.max_workers
         self._stop = threading.Event()
         # A chapter with no translation yet is waited for, not refused: the
         # translation job writes its output chapter by chapter, so it usually
@@ -2458,6 +2470,9 @@ class TTSCacheJob:
                     self.pieces_total = sum(len(plan) for _t, plan in items)
                     self.pieces_done = 0
                     self.chars_total = self.chars_done + exact + rest
+                    # Auto-scaling is decided per chapter, from the work that
+                    # chapter actually has left.
+                    self.workers = self._target_workers(exact)
                 if items and not self._render_chapter(eng, ch, items):
                     self.state = "stopped"
                     return
@@ -2535,7 +2550,7 @@ class TTSCacheJob:
         Otherwise the first chapter that qualifies would stall for the ~9 s
         load with nothing running.
         """
-        if self.workers <= 1:
+        if self.max_workers <= 1:
             return
         span = self._estimate(self.ch_from, self.ch_from + self.chapters)
         if span < _PARALLEL_MIN_CHARS:
@@ -2543,11 +2558,31 @@ class TTSCacheJob:
 
         def build():
             try:
-                eng.synth_slots(self.workers, self.voice)
+                eng.synth_slots(self.max_workers, self.voice)
             except Exception:  # noqa: BLE001 — the job falls back to one engine
                 pass
 
         threading.Thread(target=build, name="tts-preload", daemon=True).start()
+
+    def _target_workers(self, chapter_chars: int) -> int:
+        """How many engines this chapter is worth.
+
+        A fixed ``workers`` value is honoured as asked. Auto picks from the
+        measured curve (i5-12400: 1 engine 39 chars/s, 2 → 57, 3 → 63):
+        a short chapter stays on one engine rather than pay the ~9 s load, a
+        medium one uses two, and only a long chapter gets the third.
+        """
+        if self.max_workers <= 1:
+            return 1
+        if not self.auto:
+            return self.max_workers
+        if chapter_chars < _PARALLEL_MIN_CHARS:
+            return 1
+        by_cpu = max(1, (os.cpu_count() or 4) // 4 + 1)
+        target = 2
+        if chapter_chars >= _AUTO_CHARS_FOR_THREE:
+            target = 3
+        return max(1, min(self.max_workers, _AUTO_WORKERS_CAP, by_cpu, target))
 
     def _render_chapter(self, eng, ch, items) -> bool:
         """Render one chapter's paragraphs; False when a stop was requested.
@@ -2699,6 +2734,8 @@ class TTSCacheJob:
                 "chars_done": self.chars_done,
                 "chars_total": self.chars_total,
                 "workers": self.workers,
+                "auto_workers": self.auto,
+                "max_workers": self.max_workers,
                 "active": [self._active[key] for key in sorted(self._active)],
                 "waiting_chapter": self.waiting_chapter,
                 "skipped_chapters": list(self.skipped_chapters),

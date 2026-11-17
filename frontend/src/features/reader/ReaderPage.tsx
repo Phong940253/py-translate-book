@@ -196,6 +196,12 @@ export function ReaderPage() {
   const [hitIndex, setHitIndex] = useState(0);
   const [pendingQuery, setPendingQuery] = useState<{ q: string; ch: number } | null>(null);
   const [cacheChapters, setCacheChapters] = useState(50);
+  // 0 = auto: the job picks 1-3 engines per chapter by its size.
+  const [cacheEngines, setCacheEngines] = useState(() => {
+    try {
+      return clamp(Number(localStorage.getItem("reader.cacheEngines")) || 0, 0, 4);
+    } catch { return 0; }
+  });
   const [showCachedChapters, setShowCachedChapters] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -324,6 +330,10 @@ export function ReaderPage() {
 
   // autoPlayRef: when set to true the reader will speakFrom(0) after the next chapter finishes loading
   const autoPlayRef = useRef(false);
+  // The chapter whose document is actually inside the iframe. Auto-advance
+  // must never start speaking into the previous document.
+  const loadedChapterRef = useRef<number | null>(null);
+  const [loadedChapter, setLoadedChapter] = useState<number | null>(null);
   // Hold latest chapter & total in refs so the onEnd callback is always fresh
   const chapterRef = useRef(chapter);
   const totalRef = useRef(total);
@@ -401,7 +411,7 @@ export function ReaderPage() {
   });
 
   const startCache = useMutation({
-    mutationFn: () => startTtsCache(path, chapter!, cacheChapters, tts.voice),
+    mutationFn: () => startTtsCache(path, chapter!, cacheChapters, tts.voice, cacheEngines),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
@@ -512,10 +522,11 @@ export function ReaderPage() {
   useEffect(() => {
     if (!frameReady || !chapter) return;
     if (autoPlayRef.current) {
-      // Wait for the new chapter's items to load before starting playback.
-      // Without this guard, speakFrom(0) returns immediately (empty items)
-      // and the auto-advance stalls on the new chapter.
+      // Wait for the new chapter's own document *and* items: speaking into
+      // the previous document (or an empty item list) leaves the session
+      // silent and burns the pending auto-advance.
       if (items.length === 0) return;
+      if (loadedChapterRef.current !== chapter) return;
       autoPlayRef.current = false;
       tts.speakFrom(0);
       return;
@@ -524,14 +535,19 @@ export function ReaderPage() {
     const item = savedParagraphRef.current;
     if (item == null) return;
     if (items.length === 0) return;
+    if (loadedChapterRef.current !== chapter) return;
     pendingRestoreRef.current = null;
     savedParagraphRef.current = null;
     tts.speakFrom(item);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameReady, chapter, items]);
+  }, [frameReady, chapter, items, loadedChapter]);
 
   useEffect(() => {
-    tts.stop();
+    // Keep the read-aloud session alive across an automatic chapter change:
+    // the previous chapter's audio already ended, and the effect above may
+    // have started the next one in the same commit — stopping here silenced
+    // it, so the reader went quiet on every chapter boundary.
+    if (!autoPlayRef.current) tts.stop();
     setFrameReady(0);
     setSelection(null);
     setChapterHits([]);
@@ -733,6 +749,10 @@ export function ReaderPage() {
     applyFrameTheme();
     blocksRef.current = buildBlockMap(frameRef.current, items);
     if (chapter) applyAnnotations(frameRef.current, anns, blocksRef.current, chapter);
+    // Which chapter the loaded document belongs to — the iframe is keyed by
+    // its URL, so this only moves forward once the new document is really in.
+    loadedChapterRef.current = chapter ?? null;
+    setLoadedChapter(chapter ?? null);
     setFrameReady((value) => value + 1);
   }, [anns, applyFrameTheme, chapter, items]);
 
@@ -741,8 +761,12 @@ export function ReaderPage() {
     // Don't go past bounds
     const clamped = clamp(n, 1, total);
     if (clamped === chapter) return;
+    // A deliberate chapter jump while read-aloud is running keeps reading the
+    // new chapter from its first paragraph, instead of going silent.
+    const reading = tts.state === "playing" || tts.state === "loading";
+    if (reading) autoPlayRef.current = true;
     setChapter(clamped);
-    tts.stop();
+    tts.stop();          // silence the old chapter; the intent survives
     // Clear any pending restore so a manual chapter jump starts fresh
     pendingRestoreRef.current = null;
     savedParagraphRef.current = null;
@@ -1359,7 +1383,13 @@ export function ReaderPage() {
                 {cacheJob ? (
                   <div className="mt-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-muted">
-                      <span>{cacheJob.state === "running" ? (cacheJob.waiting_chapter ? `Chờ dịch chương ${cacheJob.waiting_chapter}…` : `Đang render chương ${cacheJob.ch_now || "…"}`) : cacheJob.state}</span>
+                      <span>
+                        {cacheJob.state === "running"
+                          ? (cacheJob.waiting_chapter
+                              ? `Chờ dịch chương ${cacheJob.waiting_chapter}…`
+                              : `Đang render chương ${cacheJob.ch_now || "…"} · ${cacheJob.workers || 1} engine${cacheJob.auto_workers ? " (tự động)" : ""}`)
+                          : cacheJob.state}
+                      </span>
                       <span>{cacheJob.ch_done || 0}/{cacheJob.chapters || 0} ch · ETA {formatEta(cacheJob.eta)}</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full bg-accent transition-all" style={{ width: `${cachePercent}%` }} /></div>
@@ -1378,6 +1408,21 @@ export function ReaderPage() {
                   <label className="min-w-20 flex-1 space-y-1">
                     <span className="text-[10px] uppercase tracking-wide text-faint">Số chương</span>
                     <input className="input min-h-8 py-1 text-xs" type="number" min={1} max={999} value={cacheChapters} onChange={(event) => setCacheChapters(clamp(Number(event.target.value) || 1, 1, 999))} />
+                  </label>
+                  <label className="min-w-20 flex-1 space-y-1" title="0 = tự động theo độ dài chương (tối đa 3)">
+                    <span className="text-[10px] uppercase tracking-wide text-faint">Số engine</span>
+                    <input
+                      className="input min-h-8 py-1 text-xs"
+                      type="number"
+                      min={0}
+                      max={4}
+                      value={cacheEngines}
+                      onChange={(event) => {
+                        const next = clamp(Number(event.target.value) || 0, 0, 4);
+                        setCacheEngines(next);
+                        try { localStorage.setItem("reader.cacheEngines", String(next)); } catch { /* quota */ }
+                      }}
+                    />
                   </label>
                   <button className="btn btn-secondary min-h-8 px-2 text-xs" onClick={() => startCache.mutate()} disabled={startCache.isPending || cacheJob?.state === "running"}>Pre-render</button>
                   <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>

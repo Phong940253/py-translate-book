@@ -718,6 +718,9 @@ def book_cover():
 
 def _validate_epub_path(path: str) -> str:
     """Absolute EPUB path inside the project root (400 on anything else)."""
+    # Browsers rewrite "\\" in a URL, so a path can arrive with forward
+    # slashes: normalise before the prefix check.
+    path = os.path.normpath(path) if path else ""
     if not path or not path.startswith(PROJECT_ROOT) or not os.path.isfile(path):
         abort(400, description="invalid path")
     if not path.lower().endswith(".epub"):
@@ -740,6 +743,9 @@ def _reader_doc():
 
 def _reader_doc_for(path: str):
     """Same as ``_reader_doc`` but for a path already read from args/body."""
+    # Browsers rewrite "\\" in a URL, so a path can arrive with forward
+    # slashes: normalise before the prefix check.
+    path = os.path.normpath(path) if path else ""
     if not path or not path.startswith(PROJECT_ROOT) or not os.path.isfile(path):
         return None, (jsonify({"error": "invalid path"}), 400)
     try:
@@ -1089,6 +1095,7 @@ def api_tts_stream():
 # --------------------------------------------------------------------------
 
 _CACHE_CHAPTERS_MAX = 999
+_CACHE_WORKERS_MAX = 4        # pre-render engine instances (0 = auto)
 
 
 @app.route("/api/tts/cache/status")
@@ -1148,10 +1155,22 @@ def api_tts_cache_start():
     voice = payload.get("voice")
     if voice is not None and not isinstance(voice, str):
         return jsonify({"error": "voice must be a string"}), 400
+    # 0 = auto-scale (the job picks 1-3 engines per chapter), 1-4 = exactly that
+    # many; absent keeps the server default (PYTB_TTS_WORKERS).
+    workers = payload.get("workers")
+    if workers is not None:
+        try:
+            workers = int(workers)
+        except (TypeError, ValueError):
+            return jsonify({"error": "workers must be an integer"}), 400
+        if not 0 <= workers <= _CACHE_WORKERS_MAX:
+            return jsonify({"error":
+                            f"workers out of range (0..{_CACHE_WORKERS_MAX})"}), 400
     reader.ENGINE.ensure_warm()
     try:
         job = reader.ENGINE.start_cache(doc, voice, ch, chapters,
-                                        book=os.path.basename(doc.path))
+                                        book=os.path.basename(doc.path),
+                                        workers=workers)
     except RuntimeError as e:
         return jsonify({"error": str(e), "state": reader.ENGINE.state}), 503
     except ValueError as e:

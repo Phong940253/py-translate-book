@@ -2255,6 +2255,51 @@ class TestWebUI(unittest.TestCase):
         self.assertNotEqual(row[0]["piece"], row[1]["piece"])
         self.assertEqual(st["active"], [])         # cleared when the job ends
 
+    def test_auto_workers_scale_with_the_chapter_size(self):
+        """0 = auto: a short chapter stays on one engine (no ~9 s load), a
+        medium one gets two, a long one three, never more than the machine or
+        the caller allows."""
+        from webui import reader
+
+        eng, _stub, _tmp = self._disk_engine()
+        eng.prefetch_workers = 4                    # caller's upper bound
+        doc = _FakeBookDoc({1: ["Một đoạn."]})
+        job = None
+        eng.start_cache(doc, "v1", 1, 1, workers=0)
+        job = eng._job
+        self.assertTrue(job.auto)
+        self.assertEqual(job.max_workers, 4)
+        pick = job._target_workers
+        self.assertEqual(pick(reader._PARALLEL_MIN_CHARS - 1), 1)   # short
+        self.assertEqual(pick(reader._PARALLEL_MIN_CHARS), 2)       # medium
+        self.assertEqual(pick(reader._AUTO_CHARS_FOR_THREE - 1), 2)
+        self.assertLessEqual(pick(reader._AUTO_CHARS_FOR_THREE), 3)  # long
+        self.assertLessEqual(pick(10 ** 6), reader._AUTO_WORKERS_CAP)
+        eng.stop_cache()
+        self._wait_job(eng)
+
+        # A fixed number is honoured as asked, however small the chapter.
+        eng2, _stub2, _tmp2 = self._disk_engine()
+        eng2.start_cache(_FakeBookDoc({1: ["Một đoạn."]}), "v1", 1, 1, workers=2)
+        job2 = eng2._job
+        self.assertFalse(job2.auto)
+        self.assertEqual(job2.max_workers, 2)
+        self.assertEqual(job2._target_workers(10), 2)
+        eng2.stop_cache()
+        self._wait_job(eng2)
+
+    def test_auto_never_exceeds_one_engine_on_a_small_machine(self):
+        from webui import reader
+
+        eng, _stub, _tmp = self._disk_engine()
+        eng.prefetch_workers = 2
+        eng.start_cache(_FakeBookDoc({1: ["Một đoạn."]}), "v1", 1, 1, workers=0)
+        job = eng._job
+        with mock.patch.object(reader.os, "cpu_count", lambda: 2):
+            self.assertEqual(job._target_workers(9999), 1)
+        eng.stop_cache()
+        self._wait_job(eng)
+
     def test_a_miss_does_not_rescan_the_whole_cache(self):
         """A pre-render misses on every new paragraph: re-walking the big index
         for each one (~3 s, under the lock the panel needs) is what made
@@ -2412,12 +2457,24 @@ class TestWebUI(unittest.TestCase):
         self.assertIn("cacheStartUrl", body)
         self.assertIn("cacheInspectUrl", body)
         self.assertIn("rd-cache-start", body)
+        self.assertIn("rd-cache-engines", body)   # engine count input (0 = auto)
         self.assertIn("rd-cache-bar", body)
         self.assertIn("rd-cache-clear", body)
         # the cache is deliberately uncapped: no budget inputs / endpoint
         self.assertNotIn("cacheLimitUrl", body)
         self.assertNotIn("rd-cache-max-mb", body)
         self.assertNotIn("rd-cache-max-files", body)
+
+    def test_a_forward_slash_path_is_accepted(self):
+        """Browsers rewrite "\\" in a URL to "/", so the reader APIs must take
+        either separator — otherwise the v2 reader 400s on its own book."""
+        path = self._reader_epub()
+        slashed = path.replace(os.sep, "/")
+        self.assertNotEqual(slashed, path)
+        r = self.client.get("/api/reader/meta?path=%s" % slashed)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        r = self.client.get("/api/reader/state?path=%s" % slashed)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
 
     def test_tts_cache_endpoints(self):
         from webui import reader
@@ -2452,6 +2509,11 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         r = self.client.post("/api/tts/cache/start", json={"path": "nope.epub"})
         self.assertEqual(r.status_code, 400)
+        # engine count: 0 = auto, 1..4 = fixed, anything else rejected
+        for bad in ("x", -1, 5):
+            r = self.client.post("/api/tts/cache/start",
+                                 json={"path": path, "ch": 1, "workers": bad})
+            self.assertEqual(r.status_code, 400, bad)
 
         job = {"state": "running", "ch_now": 1, "chapters": 2,
                "pieces_done": 3, "pieces_total": 9, "chars_done": 30,
@@ -2467,6 +2529,20 @@ class TestWebUI(unittest.TestCase):
         # chapters clamped to the end of the book; voice + book forwarded
         self.assertEqual(start.call_args.args[1:4], ("v1", 1, 1))
         self.assertEqual(start.call_args.kwargs["book"], os.path.basename(path))
+        self.assertIsNone(start.call_args.kwargs["workers"])   # not asked → default
+
+        with self._warm_noop(),                 mock.patch.object(reader.ENGINE, "start_cache",
+                                  return_value=job) as start:
+            r = self.client.post("/api/tts/cache/start",
+                                 json={"path": path, "ch": 1, "workers": 0})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(start.call_args.kwargs["workers"], 0)     # auto
+        with self._warm_noop(),                 mock.patch.object(reader.ENGINE, "start_cache",
+                                  return_value=job) as start:
+            r = self.client.post("/api/tts/cache/start",
+                                 json={"path": path, "ch": 1, "workers": "3"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(start.call_args.kwargs["workers"], 3)     # numeric string ok
 
         # busy → 409
         with self._warm_noop(), \

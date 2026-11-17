@@ -170,6 +170,9 @@ window.APP.reader = {
         <label class="rd-check">{{ t('read.cache_chapters') }}
           <input id="rd-cache-chapters" type="number" min="1" max="999" step="1" value="1" inputmode="numeric">
         </label>
+        <label class="rd-check" title="{{ t('read.cache_engines_hint') }}">{{ t('read.cache_engines') }}
+          <input id="rd-cache-engines" type="number" min="0" max="4" step="1" value="0" inputmode="numeric">
+        </label>
         <button id="rd-cache-start" type="button" class="btn btn-ghost btn-sm">{{ t('read.cache_start') }}</button>
         <button id="rd-cache-stop" type="button" class="btn btn-ghost btn-sm" hidden>{{ t('read.cache_stop') }}</button>
       </div>

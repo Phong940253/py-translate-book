@@ -2209,8 +2209,8 @@
       if (job.book && ttsCacheBookName() && job.book !== ttsCacheBookName()) {
         ttsCacheNote(fmt('read.cache_other', { name: job.book, pct: Math.round(pct) }) + eta);
       } else {
-        var par = (job.workers || 1) > 1
-          ? ' · ' + fmt('read.cache_workers', { n: job.workers }) : '';
+        var par = ' · ' + fmt('read.cache_workers', { n: job.workers || 1 })
+          + (job.auto_workers ? ' (' + i18n('read.cache_auto') + ')' : '');
         var engines = ttsCacheActiveLines(job);
         ttsCacheNote(fmt('read.cache_run', {
           ch: job.ch_now, done: job.pieces_done, total: job.pieces_total
@@ -2292,13 +2292,16 @@
   function ttsCacheStart() {
     if (ttsCache.busy) return;
     var nch = clamp(parseInt((el('rd-cache-chapters') || {}).value, 10) || 1, 1, 999);
+    // 0 = let the job scale per chapter; 1-4 = that many engine instances.
+    var neng = clamp(parseInt((el('rd-cache-engines') || {}).value, 10) || 0, 0, 4);
     ttsCache.busy = true;
     ttsCacheButtons();
     fetch(R.cacheStartUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        path: R.path, ch: state.ch, chapters: nch, voice: ttsCfg.voice
+        path: R.path, ch: state.ch, chapters: nch, voice: ttsCfg.voice,
+        workers: neng
       })
     }).then(function (res) {
       return res.json().then(function (d) {
@@ -3913,6 +3916,17 @@
     if (cstop) cstop.addEventListener('click', ttsCacheStop);
     var cclear = el('rd-cache-clear');
     if (cclear) cclear.addEventListener('click', ttsCacheClear);
+    // Engine count survives a reload; 0 means "scale per chapter".
+    var ceng = el('rd-cache-engines');
+    if (ceng) {
+      var savedEng = loadJSON('cache.engines', null);
+      if (savedEng !== null) {
+        ceng.value = String(clamp(parseInt(savedEng, 10) || 0, 0, 4));
+      }
+      ceng.addEventListener('change', function () {
+        saveJSON('cache.engines', clamp(parseInt(ceng.value, 10) || 0, 0, 4));
+      });
+    }
 
     // parent-level input
     document.addEventListener('keydown', onKeydown);

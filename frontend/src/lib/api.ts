@@ -385,8 +385,12 @@ export type TtsCacheJob = {
   waiting_chapter?: number | null;
   /** chapters skipped because they still had no translation */
   skipped_chapters?: number[];
-  /** engine instances used in parallel */
+  /** engine instances used in parallel right now */
   workers?: number;
+  /** true when the count is chosen per chapter instead of fixed */
+  auto_workers?: boolean;
+  /** upper bound the job may scale to */
+  max_workers?: number;
   /** per engine: the chapter and paragraph it is rendering right now */
   active?: TtsCacheActive[];
 };
@@ -585,12 +589,19 @@ export function inspectTtsCacheChapters(path: string, voice?: string | null) {
   );
 }
 
-export function startTtsCache(path: string, ch: number, chapters: number, voice?: string | null) {
+export function startTtsCache(
+  path: string,
+  ch: number,
+  chapters: number,
+  voice?: string | null,
+  /** 0 = scale per chapter, 1-4 = exactly that many engine instances */
+  workers?: number,
+) {
   return request<{ job: TtsCacheJob }>(
     "/api/tts/cache/start",
     {
       method: "POST",
-      body: JSON.stringify({ path, ch, chapters, voice }),
+      body: JSON.stringify({ path, ch, chapters, voice, workers }),
     },
   );
 }
