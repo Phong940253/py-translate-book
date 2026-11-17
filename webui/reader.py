@@ -57,6 +57,45 @@ _CACHE_LOCK = threading.Lock()
 _CACHE_MAX = 4
 # Parsed chapters kept per book (items + rendered HTML).
 _CH_CACHE_MAX = 8
+# A chapter that still reads as Chinese/Japanese was never translated: the
+# TTS cache must not spend minutes synthesizing source-language audio, so the
+# pre-render range is clamped to the chapters that already have a translation.
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def checkpoint_translated_upto(path: str):
+    """Last chapter a finished translation job wrote to ``path``, or None.
+
+    ``<book>.checkpoint.json`` sits next to a translated output file and knows
+    how far the job got, which also covers books whose source language uses
+    Latin script (an unfinished English→Vietnamese book is still all Latin).
+    A corrupt or absent checkpoint simply returns None.
+    """
+    if not path:
+        return None
+    try:
+        with open(f"{path}.checkpoint.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+        done = int(data.get("last_completed_chapter") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return done if done > 0 else None
+
+
+def looks_untranslated(text: str) -> bool:
+    """True when ``text`` is still (mostly) CJK prose, i.e. not translated.
+
+    Vietnamese text may keep a few CJK characters (names, signs), so anything
+    under 2% is treated as translated. Empty/whitespace text counts as
+    translated — there is nothing to read aloud either way.
+    """
+    body = (text or "").strip()
+    if not body:
+        return False
+    cjk = len(_CJK_CHAR_RE.findall(body))
+    return cjk > max(2, len(body) * 0.02)
+
+
 # Plain chapter texts kept per book for search (a whole novel fits easily).
 _PLAIN_MAX = 4096
 
@@ -706,6 +745,35 @@ class BookDoc:
             "next": n + 1 if n < len(self.chapters) else None,
             "total": len(self.chapters),
         }
+
+    def chapter_is_translated(self, n):
+        """False while a chapter is still source-language prose."""
+        data = self._chapter_data(self._check(n))
+        text = chr(10).join(
+            it.get("text") or ""
+            for it in data["items"]
+            if isinstance(it, dict) and it.get("type") == "p"
+        )
+        return not looks_untranslated(text)
+
+    def translated_upto(self, end):
+        """Highest chapter <= ``end`` that is translated, counting from 1.
+
+        Stops at the first chapter that still reads as the source language, so
+        the answer is a contiguous range: an unfinished chapter N means N-1 is
+        the last playable one even if a later chapter was translated first.
+        Returns 0 when nothing in the range is translated.
+        """
+        end = max(0, min(int(end), len(self.chapters)))
+        hint = checkpoint_translated_upto(getattr(self, "path", ""))
+        if hint is not None:
+            # The checkpoint is only an upper bound: the file on disk may lag
+            # behind it, so the text scan below still has the last word.
+            end = min(end, hint)
+        for n in range(1, end + 1):
+            if not self.chapter_is_translated(n):
+                return n - 1
+        return end
 
     def doc_html(self, n):
         n = self._check(n)
@@ -2060,14 +2128,30 @@ class TTSEngine:
         }
 
     def start_cache(self, doc, voice, ch_from: int, chapters: int,
-                    book: str = "") -> dict:
+                    book: str = "", require_translated: bool = True) -> dict:
         """Start the background pre-render job; returns its first status.
 
+        ``require_translated`` clamps the range to chapters that already have a
+        translation (and refuses a range that starts inside the untranslated
+        part), so a pre-render never synthesizes source-language audio while a
+        job is still translating. Pass False for the per-chapter cache the
+        translation worker writes right after finishing a chapter.
+
         Raises RuntimeError while the model is not ready, ValueError when the
-        disk cache is disabled or another job is already running.
+        disk cache is disabled, the range is untranslated, or another job is
+        already running.
         """
         if self.disk is None:
             raise ValueError("disk cache disabled")
+        skipped = 0
+        upto = ch_from + chapters - 1
+        scan = getattr(doc, "translated_upto", None)
+        if require_translated and scan is not None:
+            upto = scan(ch_from + chapters - 1)
+            if upto < ch_from:
+                raise NotTranslatedError(ch_from, upto)
+            skipped = ch_from + chapters - 1 - upto
+            chapters = upto - ch_from + 1
         with self._job_lock:
             job = self._job
             if job is not None and job.state == "running":
@@ -2075,6 +2159,8 @@ class TTSEngine:
             voice = self.resolve_voice(voice)
             self._session(voice)          # RuntimeError while not ready
             job = TTSCacheJob(self, doc, voice, ch_from, chapters, book=book)
+            job.skipped_untranslated = skipped
+            job.translated_upto = upto
             self._job = job
         threading.Thread(target=job.run, name="tts-cache", daemon=True).start()
         return job.status()
@@ -2142,6 +2228,18 @@ class TTSEngine:
         return self.cache_status()
 
 
+class NotTranslatedError(ValueError):
+    """The requested chapter range has no translation yet."""
+
+    def __init__(self, ch_from: int, translated_upto: int):
+        self.ch_from = ch_from
+        self.translated_upto = translated_upto
+        super().__init__(
+            f"chapter {ch_from} is not translated yet "
+            f"(translated up to chapter {translated_upto})"
+        )
+
+
 class TTSCacheJob:
     """Pre-render a chapter range into the disk cache (one MP3 + one index
     file per chapter).
@@ -2179,6 +2277,10 @@ class TTSCacheJob:
         self._synth_t = 0.0
         self._synth_c = 0
         self._stop = threading.Event()
+        # Pre-renders clamp themselves to the translated part of the book; the
+        # UI reports how many chapters were left for later.
+        self.skipped_untranslated = 0
+        self.translated_upto = None
 
     def _estimate(self, n_from: int, n_to: int) -> int:
         """Spine char counts for ``[n_from, n_to)`` — refined with exact
@@ -2273,6 +2375,8 @@ class TTSCacheJob:
                 "pieces_total": self.pieces_total,
                 "chars_done": self.chars_done,
                 "chars_total": self.chars_total,
+                "skipped_untranslated": self.skipped_untranslated,
+                "translated_upto": self.translated_upto,
                 "eta": eta,
                 "elapsed": int((self.finished or time.time()) - self.started),
             }

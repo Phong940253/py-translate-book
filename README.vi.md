@@ -250,6 +250,9 @@ Mở **http://127.0.0.1:5000/v2/**.
 - Reader v2 dùng iframe renderer hiện có, TTS/đọc aloud chạy trong React
   (preload audio `/api/tts/stream` sẵn vài đoạn phía trước), kèm tìm kiếm,
   ghi chú và cài đặt đọc.
+- **Tạo trước cache giọng đọc** (Pre-render) chỉ chạy tới chương đã dịch xong:
+  dải chương được cắt theo checkpoint + quét chữ Hán/CJK trong EPUB, và nếu
+  chương bắt đầu chưa dịch thì từ chối (409) thay vì đọc audio tiếng gốc.
 - BGM hỗ trợ phát local, lưu âm lượng/loop, tên dài và import YouTube bằng
   `yt-dlp` + `ffmpeg` (`bestaudio`, MP3 192 kbps).
 - Build output `webui/static/v2/` bị git-ignore; chạy lại `npm run build` sau khi

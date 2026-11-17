@@ -196,6 +196,8 @@ export function ReaderPage() {
   const [hitIndex, setHitIndex] = useState(0);
   const [pendingQuery, setPendingQuery] = useState<{ q: string; ch: number } | null>(null);
   const [cacheChapters, setCacheChapters] = useState(50);
+  // Set when a pre-render was clamped to the translated part of the book.
+  const [cacheNote, setCacheNote] = useState<string | null>(null);
   const [showCachedChapters, setShowCachedChapters] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -402,7 +404,14 @@ export function ReaderPage() {
 
   const startCache = useMutation({
     mutationFn: () => startTtsCache(path, chapter!, cacheChapters, tts.voice),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      const skipped = data.skipped_untranslated || 0;
+      const upto = data.job?.translated_upto;
+      setCacheNote(
+        skipped > 0 && upto
+          ? `Chỉ render tới chương ${upto} — ${skipped} chương sau chưa dịch xong.`
+          : null,
+      );
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
@@ -1374,6 +1383,7 @@ export function ReaderPage() {
                   <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>
                   <button className="btn btn-ghost min-h-8 px-2 text-xs text-red-300" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>Xoá</button>
                 </div>
+                {cacheNote ? <p className="mt-2 text-xs text-warning">{cacheNote}</p> : null}
                 {startCache.isError ? <p className="mt-2 text-xs text-danger">{startCache.error instanceof Error ? startCache.error.message : "Không bắt đầu được cache."}</p> : null}
               </section>
 

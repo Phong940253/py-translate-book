@@ -338,6 +338,8 @@ TRANSLATIONS = {
         "read.cache_done": "Đã tạo xong cache giọng đọc ✓",
         "read.cache_stopped": "Đã dừng tạo cache",
         "read.cache_error": "Lỗi cache:",
+        "read.cache_not_translated": "Chương {ch} chưa dịch xong (mới dịch tới chương {upto}) — cache chỉ chạy sau khi dịch xong chương đó.",
+        "read.cache_skipped": "Chỉ tạo tới chương {upto} — {n} chương sau chưa dịch xong, sẽ bỏ qua.",
         "read.cache_size": "{size} trên đĩa · {n} file",
         "read.cache_empty": "Cache trống",
         # reading UI (P1)
@@ -725,6 +727,8 @@ TRANSLATIONS = {
         "read.cache_done": "Audio cache ready ✓",
         "read.cache_stopped": "Cache job stopped",
         "read.cache_error": "Cache error:",
+        "read.cache_not_translated": "Chapter {ch} is not translated yet (translated up to {upto}) — the cache waits for the translation.",
+        "read.cache_skipped": "Caching up to chapter {upto} only — {n} later chapters are not translated yet.",
         "read.cache_size": "{size} on disk · {n} files",
         "read.cache_empty": "Cache empty",
         # reading UI (P1)

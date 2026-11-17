@@ -2270,16 +2270,35 @@
     }).then(function (res) {
       return res.json().then(function (d) {
         ttsCache.busy = false;
-        if (!res.ok) throw new Error((d && d.error) || ('HTTP ' + res.status));
+        if (!res.ok) {
+          var err = new Error((d && d.error) || ('HTTP ' + res.status));
+          err.code = d && d.code;
+          err.translatedUpto = d && d.translated_upto;
+          err.ch = d && d.ch;
+          throw err;
+        }
         return d;
       });
     }).then(function (d) {
       ttsCache.job = d.job || null;
       ttsCachePaint();
+      // Part of the requested range had no translation yet: say so instead of
+      // silently rendering less than the user asked for.
+      if (d.skipped_untranslated > 0 && d.job) {
+        ttsCacheNote(fmt('read.cache_skipped', {
+          upto: d.job.translated_upto, n: d.skipped_untranslated
+        }));
+      }
       ttsCachePoll();
     }).catch(function (e) {
       ttsCache.busy = false;
-      ttsCacheNote(i18n('read.cache_error') + ' ' + e.message);
+      if (e.code === 'not_translated') {
+        ttsCacheNote(fmt('read.cache_not_translated', {
+          ch: e.ch, upto: e.translatedUpto
+        }));
+      } else {
+        ttsCacheNote(i18n('read.cache_error') + ' ' + e.message);
+      }
       ttsCacheButtons();
     });
   }
