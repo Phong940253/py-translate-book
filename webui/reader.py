@@ -1850,7 +1850,10 @@ class TTSChapterCache:
         freed = 0
         removed = False
         with self._lock:
-            self._ensure_index_locked()
+            # Nothing here may walk the store: on a 19 GB cache the index build
+            # costs ~10 s and rebuilding the chapter listing ~4 s, which the UI
+            # felt as "the delete button hangs". Both are rebuilt lazily, and
+            # only what is already in memory is patched here.
             for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
                 try:
                     freed += os.path.getsize(path)
@@ -1861,15 +1864,24 @@ class TTSChapterCache:
                     removed = True
                 except OSError:
                     pass
-            for key in [key for key, value in self._index.items()
-                        if value[0] == base]:
-                del self._index[key]
+            if self._index is not None:
+                for key in [key for key, value in self._index.items()
+                            if value[0] == base]:
+                    del self._index[key]
             if self._stats is not None:
                 self._stats = {
                     "files": max(0, int(self._stats["files"]) - (2 if removed else 0)),
                     "bytes": max(0, int(self._stats["bytes"]) - freed),
                 }
-            self._chapter_listing.pop((book or "", voice or ""), None)
+            # Patch the cached listing instead of dropping it: the panel's next
+            # poll then shows the row gone without paying for a fresh walk.
+            for key, cached in self._chapter_listing.items():
+                if key != (book or "", voice or ""):
+                    continue
+                kept = [item for item in cached[1] if int(item.get("n", -1)) != int(ch)]
+                if len(kept) != len(cached[1]):
+                    self._chapter_listing[key] = (cached[0], kept)
+                break
         return {"ch": int(ch), "deleted": removed, "bytes": freed}
 
     def clear(self) -> dict:
@@ -2370,7 +2382,9 @@ class TTSEngine:
             raise ValueError(f"chapter {ch} out of range (1..{len(doc.chapters)})")
         result = self.disk.delete_chapter(book, voice, int(ch))
         result["voice"] = voice
-        result["chapters"] = self.disk.cached_chapters(book, voice)
+        # Deliberately no `chapters` here: rebuilding that listing walks every
+        # index file in the store (~4 s on a large cache). The panel drops the
+        # row locally and refetches the list when it really needs it.
         return result
 
     def inspect_chapters(self, doc, voice=None) -> dict:

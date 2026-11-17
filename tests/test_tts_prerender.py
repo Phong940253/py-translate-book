@@ -245,7 +245,11 @@ class TestDeleteCachedChapter(_FollowCase):
         data = eng.delete_cached_chapter(doc, 1, "v1")
         self.assertTrue(data["deleted"])
         self.assertGreater(data["bytes"], 0)
-        self.assertEqual([item["n"] for item in data["chapters"]], [2])
+        # The answer no longer carries a listing: rebuilding it walks every
+        # index file in the store (~4 s on a 19 GB cache), and the panel drops
+        # the row itself instead.
+        self.assertNotIn("chapters", data)
+        self.assertEqual([item["n"] for item in eng.cached_chapters(doc, "v1")["chapters"]], [2])
         after = eng.disk.stats()
         self.assertEqual(after["files"], before["files"] - 2)
         self.assertEqual(after["bytes"], before["bytes"] - data["bytes"])
@@ -267,7 +271,48 @@ class TestDeleteCachedChapter(_FollowCase):
         data = eng.delete_cached_chapter(doc, 1, "v1")
         self.assertFalse(data["deleted"])
         self.assertEqual(data["bytes"], 0)
-        self.assertEqual(data["chapters"], [])
+        self.assertEqual(eng.cached_chapters(doc, "v1")["chapters"], [])
+
+    def test_deleting_a_chapter_never_rescans_the_store(self):
+        """Reported: "nhấn nút xóa cache của chapter phản hồi quá lâu".
+
+        The delete used to rebuild the whole disk index (~10 s) and then the
+        chapter listing (~4 s) before answering. Neither is needed: the index
+        is pruned only when it is already in memory and the cached listing is
+        patched in place.
+        """
+        eng, _stub, _tmp = self._engine()
+        doc = self._doc({n: [TEXT % n] for n in (1, 2)}, ready={1, 2})
+        self._cache_two(eng, doc)
+        disk = eng.disk
+        disk._index = None                       # cold: next use rebuilds it
+        calls = {"build": 0, "walk": 0}
+        orig_build = disk._ensure_index_locked
+        orig_walk = disk._cached_chapters_locked
+
+        def build():
+            calls["build"] += 1
+            return orig_build()
+
+        def walk(book, voice):
+            calls["walk"] += 1
+            return orig_walk(book, voice)
+
+        disk._ensure_index_locked = build
+        disk._cached_chapters_locked = walk
+        try:
+            data = disk.delete_chapter("book.epub", "v1", 1)
+        finally:
+            disk._ensure_index_locked = orig_build
+            disk._cached_chapters_locked = orig_walk
+
+        self.assertTrue(data["deleted"])
+        self.assertEqual(calls, {"build": 0, "walk": 0})
+        # The listing that was already cached loses just that row.
+        listing = disk.cached_chapters("book.epub", "v1")
+        self.assertEqual([item["n"] for item in listing], [2])
+        # Still served from the listing cache: the patch kept it usable.
+        self.assertEqual(calls["walk"], 0, "the patched listing was thrown away")
 
     def test_an_out_of_range_chapter_is_rejected(self):
         eng, _stub, _tmp = self._engine()

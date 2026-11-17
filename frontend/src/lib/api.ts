@@ -609,7 +609,7 @@ export function startTtsCache(
 }
 
 export function deleteTtsCacheChapter(path: string, ch: number, voice?: string | null) {
-  return request<TtsCacheStatus & { ch: number; deleted: boolean; bytes: number; chapters: TtsChapterCacheStatus[] }>(
+  return request<TtsCacheStatus & { ch: number; deleted: boolean; bytes: number }>(
     "/api/tts/cache/delete",
     { method: "POST", body: JSON.stringify({ path, ch, voice }) },
   );

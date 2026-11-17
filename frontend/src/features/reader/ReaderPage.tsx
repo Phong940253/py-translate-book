@@ -52,6 +52,7 @@ import {
   type ReaderMeta,
   type ReaderSearchHit,
   type ReaderState,
+  type TtsChapterCacheStatus,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { rememberBook } from "../../lib/legacy";
@@ -429,10 +430,16 @@ export function ReaderPage() {
   });
   const deleteCacheChapter = useMutation({
     mutationFn: (ch: number) => deleteTtsCacheChapter(path, ch, tts.voice),
-    onSuccess: () => {
+    onSuccess: (_data, ch) => {
+      // Drop the row from the cached list instead of refetching it: rebuilding
+      // that listing walks the whole TTS store on the server (~4 s on a large
+      // cache), which is what made the delete button feel stuck.
+      queryClient.setQueryData<{ voice: string; chapters: TtsChapterCacheStatus[] }>(
+        ["tts-cache-chapters", path, tts.voice],
+        (prev) => (prev ? { ...prev, chapters: prev.chapters.filter((item) => item.n !== ch) } : prev),
+      );
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
     },
   });
   const clearCache = useMutation({
