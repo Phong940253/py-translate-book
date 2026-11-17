@@ -54,6 +54,10 @@ def job_is_alive(job_id: str) -> bool:
 # queue is fed chapter by chapter, so the pool must not scale up and down
 # (each extra instance costs ~9 s of load).
 PRERENDER_WORKERS = 3
+# How often the pre-render writes "engine N is on chapter X" to the job log. The
+# pool lives in the worker process, so the log is the only place the user can
+# see which chapter its engines are on.
+PRERENDER_LOG_SECS = 15.0
 
 
 class TtsPreRender:
@@ -81,6 +85,8 @@ class TtsPreRender:
         self.finished = threading.Event()
         self._thread = None
         self._job = None
+        self._last_lines = ""
+        self._last_lines_at = 0.0
 
     def start(self) -> None:
         self._thread = threading.Thread(
@@ -161,15 +167,52 @@ class TtsPreRender:
                 is_finished=self.finished.is_set,
             )
             while True:
-                state = (reader.ENGINE.cache_status().get("job") or {}).get("state")
-                if state != "running":
+                status = reader.ENGINE.cache_status().get("job") or {}
+                if status.get("state") != "running":
                     break
                 if self.should_stop():
                     self.request_stop()
+                self._report_engines(status)
                 time.sleep(1.0)
             self._report()
         except Exception as exc:  # noqa: BLE001 — never fail the translation job
             self.log(f"TTS pre-render failed: {exc}")
+
+    @staticmethod
+    def _engine_lines(status: dict) -> str:
+        """One line per engine: which chapter/paragraph it is rendering."""
+        active = {int(item.get("slot") or 0): item
+                  for item in (status.get("active") or [])}
+        workers = int(status.get("workers") or 0)
+        parts = []
+        for slot in range(1, max(workers, max(active, default=0)) + 1):
+            item = active.get(slot)
+            if not item:
+                parts.append(f"{slot}) idle")
+                continue
+            piece = item.get("piece") or 0
+            pieces = item.get("pieces") or 0
+            where = f"ch {item.get('ch')}"
+            if piece and pieces:
+                where += f" ¶ {piece}/{pieces}"
+            parts.append(f"{slot}) {where}")
+        return "TTS pre-render engines: " + ", ".join(parts)
+
+    def _report_engines(self, status: dict) -> None:
+        """Log what each engine is rendering, on change (throttled by time).
+
+        The pool runs inside the job's worker process, so nothing else can tell
+        the user which chapter the extra engines are spending their time on.
+        """
+        lines = self._engine_lines(status)
+        now = time.time()
+        if lines == self._last_lines:
+            return
+        if now - self._last_lines_at < PRERENDER_LOG_SECS:
+            return
+        self._last_lines = lines
+        self._last_lines_at = now
+        self.log(lines + f" ({int(status.get('ch_done') or 0)} chapter(s) done)")
 
     def _report(self) -> None:
         from webui import reader

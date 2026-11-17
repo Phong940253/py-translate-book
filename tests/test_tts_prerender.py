@@ -12,8 +12,11 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from tests.test_webui import _FakeBookDoc
+from webui import core_runner
+from webui.core_runner import TtsPreRender
 
 
 class _ReadyDoc(_FakeBookDoc):
@@ -325,3 +328,55 @@ class TestDeleteCachedChapter(_FollowCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestPreRenderEngineLog(unittest.TestCase):
+    """The pool runs in the job's worker process, so the job log is the only
+    place that can say which chapter each extra engine is rendering."""
+
+    def _prerender(self):
+        lines = []
+        return TtsPreRender("out.epub", lambda: False, lines.append,
+                            workers=3), lines
+
+    STATUS = {
+        "state": "running",
+        "workers": 3,
+        "ch_done": 4,
+        "active": [
+            {"slot": 1, "ch": 10, "piece": 14, "pieces": 15},
+            {"slot": 3, "ch": 11, "piece": 2, "pieces": 80},
+        ],
+    }
+
+    def test_every_engine_is_named_with_its_chapter(self):
+        prerender, lines = self._prerender()
+        prerender._report_engines(self.STATUS)
+        self.assertEqual(
+            lines,
+            ["TTS pre-render engines: 1) ch 10 ¶ 14/15, 2) idle, "
+             "3) ch 11 ¶ 2/80 (4 chapter(s) done)"],
+        )
+
+    def test_the_same_state_is_logged_only_once(self):
+        prerender, lines = self._prerender()
+        prerender._report_engines(self.STATUS)
+        prerender._report_engines(dict(self.STATUS))
+        self.assertEqual(len(lines), 1)
+
+    def test_a_change_is_logged_after_the_throttle_window(self):
+        prerender, lines = self._prerender()
+        with mock.patch.object(core_runner, "PRERENDER_LOG_SECS", 0):
+            prerender._report_engines(self.STATUS)
+            moved = dict(self.STATUS, active=[{"slot": 2, "ch": 12, "piece": 1,
+                                               "pieces": 40}])
+            prerender._report_engines(moved)
+        self.assertEqual(len(lines), 2)
+        self.assertIn("2) ch 12", lines[1])
+
+    def test_the_lines_cover_an_engine_that_is_loading_a_chapter(self):
+        """A slot with no piece yet still shows the chapter it is on."""
+        self.assertEqual(
+            TtsPreRender._engine_lines({"workers": 1,
+                                        "active": [{"slot": 1, "ch": 266}]}),
+            "TTS pre-render engines: 1) ch 266",
+        )
