@@ -231,6 +231,17 @@ Open **http://127.0.0.1:5000**.
 | `/illustrations` | Gallery of generated illustrations |
 | `/read?path=<epub>` | **Reader**: iframe-safe chapter rendering, themes/fonts, search, annotations, and read-aloud (local VieNeu-TTS). The read-aloud panel can **pre-generate a chapter range to disk** (`cache/tts/`) with a progress bar; playback then streams off disk (normal listening fills the same cache as it goes). Audio is stored as compact MP3 — **one audio file + one index per chapter** (~2 files/chapter, no file-count explosion), uncapped and cleared from the panel. A pre-render never touches untranslated chapters: the range is clamped to the translated part of the book (checkpoint + CJK scan) and a range that starts there is refused until the translation reaches it. |
 
+**TTS speed (measured on an i5-12400, fp32 ONNX):** one engine renders ~39
+chars/s no matter how many intra-op threads it gets (3, 6 and 12 threads all land
+within 3% — the decode loop is latency-bound), so the pre-render job runs **two
+engine instances** (`PYTB_TTS_WORKERS`, default 2; 3 measured +10% more, each extra instance
+holds another ~0.7 GB copy of the model). A two-chapter pre-render goes 78 s → 62 s, and the gap widens with the
+range since the ~9 s extra-engine load amortizes. Playback always uses the single
+warm engine. Other levers, if you need more: `Vieneu(precision="int8")` (the
+library claims ~3x, needs a VNNI-capable CPU and a locally copied `onnx_int8`
+folder) and `Vieneu(mode="v3nano")` (24 kHz, much smaller model, weaker
+pronunciation).
+
 **Stopping a job:** the Stop button halts safely at a **chapter boundary** (it will
 not abort a chunk that is mid-API-call).
 

@@ -2092,6 +2092,76 @@ class TestWebUI(unittest.TestCase):
         self.assertIsNone(reader.checkpoint_translated_upto(path))
         self.assertEqual(doc.translated_upto(6), 6)
 
+    def test_pre_render_uses_parallel_engine_instances(self):
+        """A long chapter is rendered by several engine instances at once: one
+        ONNX session never uses more than ~40% of this CPU."""
+        import threading
+
+        from webui import reader
+
+        tmp = tempfile.mkdtemp(prefix="tts_parallel_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        state = {"now": 0, "max": 0, "extra": 0}
+        gate = threading.Lock()
+
+        class _Stub:
+            sample_rate = 48000
+
+            def infer(self, text, voice=None):
+                with gate:
+                    state["now"] += 1
+                    state["max"] = max(state["max"], state["now"])
+                time.sleep(0.02)
+                with gate:
+                    state["now"] -= 1
+                return [0.05] * 4800
+
+        def factory():
+            state["extra"] += 1
+            return _Stub()
+
+        eng = reader.TTSEngine(cache_dir=tmp)
+        eng._tts = _Stub()
+        eng.state = "ready"
+        eng.default_voice = "v1"
+        eng.voices = [{"id": "v1", "label": "v1"}]
+        eng.prefetch_workers = 2
+        eng._synth_factory = factory      # only extra instances come from here
+
+        texts = [f"Đoạn văn số {i} của chương này, viết đủ dài để thành một mảnh riêng."
+                 for i in range(40)]
+        doc = _FakeBookDoc({1: texts})
+        job = eng.start_cache(doc, "v1", 1, 1)
+        self.assertEqual(job["workers"], 2)
+        st = self._wait_job(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(state["extra"], 1)          # one extra engine built
+        self.assertGreaterEqual(state["max"], 2)     # renders really overlapped
+        inv = eng.inspect_cache(doc, 1, "v1")
+        self.assertEqual(inv["cached"], inv["pieces"])
+        self.assertTrue(inv["pieces"] >= len(texts))
+
+        # playback keeps using the warm instance only
+        slot = eng.synth_slots(1, "v1")[0]
+        self.assertIs(slot.tts, eng._tts)
+
+    def test_short_chapter_stays_on_one_engine(self):
+        """A short pre-render never pays the ~9 s extra-engine load."""
+        from webui import reader
+
+        eng, stub, _tmp = self._disk_engine()
+
+        def factory():
+            raise AssertionError("a second engine must not be built")
+
+        eng._synth_factory = factory
+        eng.prefetch_workers = 2
+        doc = _FakeBookDoc({1: ["Chương ngắn chỉ có một đoạn."]})
+        eng.start_cache(doc, "v1", 1, 1)
+        st = self._wait_job(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(eng.inspect_cache(doc, 1, "v1")["cached"], 1)
+
     def test_tts_cache_job_stop_halts_between_pieces(self):
         import threading
 

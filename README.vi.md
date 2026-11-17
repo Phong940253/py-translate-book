@@ -250,6 +250,14 @@ Mở **http://127.0.0.1:5000/v2/**.
 - Reader v2 dùng iframe renderer hiện có, TTS/đọc aloud chạy trong React
   (preload audio `/api/tts/stream` sẵn vài đoạn phía trước), kèm tìm kiếm,
   ghi chú và cài đặt đọc.
+- **Tốc độ TTS** (đo trên i5-12400, ONNX fp32): một engine đạt ~39 ký tự/giây dù
+  cấp 3, 6 hay 12 thread (chênh <3% — vòng decode bị nghẽn độ trễ), nên job tạo
+  trước chạy **2 engine song song** (`PYTB_TTS_WORKERS`, mặc định 2; 3 engine chỉ
+  thêm ~10% mà tốn thêm ~0.7 GB RAM mỗi engine). Pre-render 2 chương: 78 s → 62 s, dải càng dài càng lợi
+  (9 s nạp engine phụ được chia đều). Phát trực tiếp vẫn dùng một engine ấm.
+  Muốn nhanh hơn nữa: `Vieneu(precision="int8")` (thư viện ghi ~3x, cần CPU có
+  VNNI và phải copy thư mục `onnx_int8` ra đĩa) và `Vieneu(mode="v3nano")`
+  (24 kHz, model nhỏ hơn nhiều, phát âm kém hơn).
 - **Tạo trước cache giọng đọc** (Pre-render) chỉ chạy tới chương đã dịch xong:
   dải chương được cắt theo checkpoint + quét chữ Hán/CJK trong EPUB, và nếu
   chương bắt đầu chưa dịch thì từ chối (409) thay vì đọc audio tiếng gốc.

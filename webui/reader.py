@@ -18,10 +18,13 @@ Serves the ``/read`` page:
   next paragraph while the current one plays).
 """
 
+import concurrent.futures
 import hashlib
 import io
 import json
+import logging
 import os
+import queue
 import re
 import tempfile
 import threading
@@ -1248,6 +1251,10 @@ _SAMPLE_RATE = 48_000
 _GAP_SECS = 0.12           # silence between synthesized pieces: _to_wav bakes it
                            # into the whole-paragraph WAV, reader.js (PLAYER_GAP)
                            # reproduces it when scheduling streamed pieces
+# A pre-render smaller than this is not worth loading a second engine instance
+# (~9 s of load). ~1200 chars render for ~31 s on one engine, so two engines
+# already pay the load back inside a single chapter.
+_PARALLEL_MIN_CHARS = 1200
 _CACHE_MAX_ENTRIES = 64
 _CACHE_MAX_BYTES = 64 * 1024 * 1024   # cap the synthesis LRU at 64 MB
 
@@ -1796,6 +1803,21 @@ class TTSChapterCache:
         return self.stats()
 
 
+class SynthSlot:
+    """One engine instance plus the lock that serializes calls on it.
+
+    ``TTSEngine`` owns one warm instance for playback; a pre-render job asks
+    ``synth_slots()`` for several so it can render paragraphs concurrently.
+    """
+
+    __slots__ = ("tts", "sr", "lock")
+
+    def __init__(self, tts, sr: float, lock=None):
+        self.tts = tts
+        self.sr = float(sr)
+        self.lock = lock or threading.Lock()
+
+
 class TTSEngine:
     """Lazy VieNeu-TTS wrapper: warm-up in a thread, serialized synthesis."""
 
@@ -1818,6 +1840,19 @@ class TTSEngine:
         self._book_ctx = None              # (book basename, ch); see note_chapter
         self._job_lock = threading.RLock()  # guards _job + clear/start races
         self._job = None                   # TTSCacheJob, current or last
+        # Extra engine instances used only by the pre-render job. A single
+        # ONNX session tops out at ~39 chars/s on an i5-12400 whether it gets
+        # 3, 6 or 12 intra-op threads (the decode loop is latency-bound), so
+        # throughput comes from running several instances: 2 → ~57 chars/s,
+        # 3 → ~63. They are built lazily and never touched by playback.
+        try:
+            self.prefetch_workers = max(
+                1, int(os.environ.get("PYTB_TTS_WORKERS", "2") or 2))
+        except ValueError:
+            self.prefetch_workers = 2
+        self._synth_factory = None          # set once the real engine loads
+        self._slots = []                    # [SynthSlot | None], built on demand
+        self._slot_lock = threading.Lock()
 
     def enable_disk(self, root: str):
         """Attach the chapter disk cache (webui startup)."""
@@ -1837,12 +1872,17 @@ class TTSEngine:
             )
             self._thread.start()
 
+    @staticmethod
+    def _build_tts():
+        """One VieNeu instance (a pre-render worker gets its own)."""
+        from vieneu import Vieneu
+
+        return Vieneu()
+
     def _load(self):
         started = time.time()
         try:
-            from vieneu import Vieneu
-
-            tts = Vieneu()
+            tts = self._build_tts()
             voices = []
             for desc, vid in tts.list_preset_voices():
                 info = tts._preset_voices.get(vid) or {}
@@ -1860,6 +1900,7 @@ class TTSEngine:
                 )
             with self._state_lock:
                 self._tts = tts
+                self._synth_factory = self._build_tts
                 self.voices = voices
                 available_ids = {item["id"] for item in voices}
                 self.default_voice = (
@@ -1928,13 +1969,61 @@ class TTSEngine:
         sr = float(getattr(tts, "sample_rate", _SAMPLE_RATE))
         return tts, sr, voice
 
-    def _render_piece(self, part: str, voice, tts, sr: float):
+    def synth_slots(self, count: int, voice) -> list:
+        """``count`` engines for a pre-render job (the warm one first).
+
+        Extra instances are built on first use and kept; a failure to build one
+        just yields fewer slots. Playback keeps using the warm instance alone.
+        """
+        with self._state_lock:
+            tts = self._tts
+            ready = self.state == "ready"
+            factory = self._synth_factory
+            default = self.default_voice
+        if not ready or tts is None:
+            raise RuntimeError(f"tts not ready (state={self.state})")
+        voice = voice or default
+        with self._state_lock:
+            known = {v["id"] for v in self.voices}
+        if voice not in known:
+            voice = default
+        slots = [SynthSlot(tts, getattr(tts, "sample_rate", _SAMPLE_RATE),
+                           self._lock)]
+        if factory is None:
+            return slots
+        for index in range(1, max(1, int(count))):
+            slot = self._extra_slot(index, factory)
+            if slot is not None:
+                slots.append(slot)
+        return slots
+
+    def _extra_slot(self, index: int, factory):
+        with self._slot_lock:
+            while len(self._slots) < index:
+                self._slots.append(None)
+            slot = self._slots[index - 1]
+            if slot is not None:
+                return slot
+            logging.info("TTS pre-render: loading engine #%d", index + 1)
+            try:
+                tts = factory()
+            except Exception as e:  # noqa: BLE001 — fall back to fewer workers
+                logging.warning("TTS pre-render: extra engine failed: %s", e)
+                return None
+            slot = SynthSlot(tts, getattr(tts, "sample_rate", _SAMPLE_RATE))
+            self._slots[index - 1] = slot
+            return slot
+
+    def _render_piece(self, part: str, voice, tts, sr: float, lock=None):
         """Synthesize one split piece → audio samples (list/ndarray).
 
         Memoized in the piece LRU (so repeated playback re-uses renders);
         silence fallback for text the model cannot read (a 0-frame WAV would
         stop the browser session, a punctuation-only piece would turn into
         junk speech); one extra-copy retry.
+
+        ``lock`` serializes calls on one engine instance: playback passes the
+        shared ``self._lock``, a pre-render worker its own slot lock.
         """
         key = (voice, "p", part)
         hit = self._cache_get(key)
@@ -1942,7 +2031,7 @@ class TTSEngine:
             return hit[0]
 
         wav = None
-        with self._lock:
+        with (lock or self._lock):
             if any(c.isalnum() for c in part):
                 wav = tts.infer(part, voice=voice)
                 if float(len(wav)) / sr < _MIN_AUDIO_SEC:
@@ -2159,6 +2248,7 @@ class TTSEngine:
             voice = self.resolve_voice(voice)
             self._session(voice)          # RuntimeError while not ready
             job = TTSCacheJob(self, doc, voice, ch_from, chapters, book=book)
+            job.workers = max(1, int(self.prefetch_workers))
             job.skipped_untranslated = skipped
             job.translated_upto = upto
             self._job = job
@@ -2276,6 +2366,8 @@ class TTSCacheJob:
         self.rate = 0.0                   # chars/second of real synthesis
         self._synth_t = 0.0
         self._synth_c = 0
+        self._synth_wall0 = None          # first synthesis start (rate base)
+        self.workers = 1                  # engine instances used in parallel
         self._stop = threading.Event()
         # Pre-renders clamp themselves to the translated part of the book; the
         # UI reports how many chapters were left for later.
@@ -2299,6 +2391,7 @@ class TTSCacheJob:
     def run(self):
         eng = self.engine
         try:
+            self._prebuild_workers(eng)
             for i in range(self.chapters):
                 if self._stop.is_set():
                     self.state = "stopped"
@@ -2320,35 +2413,9 @@ class TTSCacheJob:
                     self.pieces_total = sum(len(plan) for _t, plan in items)
                     self.pieces_done = 0
                     self.chars_total = self.chars_done + exact + rest
-                if items:
-                    tts, sr, voice = eng._session(self.voice)
-                    for text, plan in items:
-                        if self._stop.is_set():
-                            self.state = "stopped"
-                            return
-                        if eng.disk is not None and eng.disk.has_item(
-                                voice, text, len(plan)):
-                            with self._plock:
-                                self.pieces_done += len(plan)
-                                self.chars_done += sum(
-                                    len(part) for part, _s, _e in plan)
-                            continue
-                        wavs = []
-                        for part, _s, _e in plan:
-                            if self._stop.is_set():
-                                self.state = "stopped"
-                                return
-                            t0 = time.time()
-                            wavs.append(eng._render_piece(part, voice, tts, sr))
-                            with self._plock:
-                                self._synth_t += time.time() - t0
-                                self._synth_c += len(part)
-                                self.pieces_done += 1
-                                self.chars_done += len(part)
-                                if self._synth_t > 0:
-                                    self.rate = self._synth_c / self._synth_t
-                        eng._save_item(voice, text, plan, wavs, sr,
-                                       book=self.book, ch=ch)
+                if items and not self._render_chapter(eng, ch, items):
+                    self.state = "stopped"
+                    return
                 with self._plock:
                     self.ch_done += 1
             self.state = "done"
@@ -2357,6 +2424,117 @@ class TTSCacheJob:
             self.error = f"{type(e).__name__}: {e}"
         finally:
             self.finished = time.time()
+
+    def _prebuild_workers(self, eng) -> None:
+        """Load the extra engine instances while chapter 1 renders.
+
+        Otherwise the first chapter that qualifies would stall for the ~9 s
+        load with nothing running.
+        """
+        if self.workers <= 1:
+            return
+        span = self._estimate(self.ch_from, self.ch_from + self.chapters)
+        if span < _PARALLEL_MIN_CHARS:
+            return
+
+        def build():
+            try:
+                eng.synth_slots(self.workers, self.voice)
+            except Exception:  # noqa: BLE001 — the job falls back to one engine
+                pass
+
+        threading.Thread(target=build, name="tts-preload", daemon=True).start()
+
+    def _render_chapter(self, eng, ch, items) -> bool:
+        """Render one chapter's paragraphs; False when a stop was requested.
+
+        Everything already bundled is counted and skipped. When the chapter has
+        enough pending work, paragraphs are spread over several engine
+        instances (see ``TTSEngine.synth_slots``) — a single ONNX session leaves
+        half the cores idle no matter how many threads it gets.
+        """
+        voice = self.voice
+        todo, pending_chars = [], 0
+        for text, plan in items:
+            if eng.disk is not None and eng.disk.has_item(voice, text, len(plan)):
+                with self._plock:
+                    self.pieces_done += len(plan)
+                    self.chars_done += sum(len(part)
+                                           for part, _s, _e in plan)
+                continue
+            todo.append((text, plan))
+            pending_chars += sum(len(part) for part, _s, _e in plan)
+        if not todo:
+            return True
+
+        slots = None
+        if pending_chars >= _PARALLEL_MIN_CHARS:
+            try:
+                slots = eng.synth_slots(self.workers, voice)
+            except RuntimeError:
+                slots = None
+            if slots is not None and len(slots) < 2:
+                slots = None
+        if slots is None:
+            slot = eng.synth_slots(1, voice)[0]
+            for text, plan in todo:
+                if not self._render_paragraph(eng, slot, voice, text, plan, ch):
+                    return False
+            return True
+
+        free = queue.Queue()
+        for slot in slots:
+            free.put(slot)
+
+        def render(text, plan):
+            slot = free.get()
+            try:
+                return self._render_paragraph(eng, slot, voice, text, plan, ch)
+            finally:
+                free.put(slot)
+
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=len(slots), thread_name_prefix="tts-render") as pool:
+            futures = [pool.submit(render, text, plan) for text, plan in todo]
+            for future in futures:
+                if not future.result():
+                    return False
+        return True
+
+    def _render_paragraph(self, eng, slot, voice, text, plan, ch) -> bool:
+        """Synthesize + bundle one paragraph; False when a stop was requested."""
+        if self._stop.is_set():
+            return False
+        started = time.time()
+        wavs = []
+        for part, _s, _e in plan:
+            if self._stop.is_set():
+                return False
+            wavs.append(eng._render_piece(part, voice, slot.tts, slot.sr,
+                                          lock=slot.lock))
+            with self._plock:
+                self.pieces_done += 1
+                self.chars_done += len(part)
+        eng._save_item(voice, text, plan, wavs, slot.sr,
+                       book=self.book, ch=ch)
+        self._note_synth(sum(len(part) for part, _s, _e in plan),
+                         time.time() - started)
+        return True
+
+    def _note_synth(self, chars: int, seconds: float) -> None:
+        """Track throughput in chars per wall-clock second.
+
+        With several engines the sum of per-piece timings would double-count
+        overlapping work, so the rate is measured against the wall clock since
+        the first synthesis started.
+        """
+        with self._plock:
+            now = time.time()
+            if self._synth_wall0 is None:
+                self._synth_wall0 = now - max(seconds, 0.0)
+            self._synth_c += chars
+            self._synth_t = max(now - self._synth_wall0, 1e-6)
+            self.rate = self._synth_c / self._synth_t
 
     def status(self) -> dict:
         with self._plock:
@@ -2375,6 +2553,7 @@ class TTSCacheJob:
                 "pieces_total": self.pieces_total,
                 "chars_done": self.chars_done,
                 "chars_total": self.chars_total,
+                "workers": self.workers,
                 "skipped_untranslated": self.skipped_untranslated,
                 "translated_upto": self.translated_upto,
                 "eta": eta,

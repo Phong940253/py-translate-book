@@ -2187,9 +2187,11 @@
       if (job.book && ttsCacheBookName() && job.book !== ttsCacheBookName()) {
         ttsCacheNote(fmt('read.cache_other', { name: job.book, pct: Math.round(pct) }) + eta);
       } else {
+        var par = (job.workers || 1) > 1
+          ? ' · ' + fmt('read.cache_workers', { n: job.workers }) : '';
         ttsCacheNote(fmt('read.cache_run', {
           ch: job.ch_now, done: job.pieces_done, total: job.pieces_total
-        }) + eta);
+        }) + par + eta);
       }
     } else {
       var f = ttsCache.fill;
