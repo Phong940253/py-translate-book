@@ -254,6 +254,36 @@ class TestResumeTranslatesFromTheOriginal(unittest.TestCase):
         self.assertEqual(after["ch3.xhtml"], before["ch3.xhtml"])  # untouched
         self.assertNotIn("Xin chào", after["ch3.xhtml"])
 
+    def test_skipped_run_never_rewinds_the_checkpoint(self):
+        """A run whose whole range is already done must not touch the marker.
+
+        Job aeb617a8 asked for chapters 1-5 of a book whose checkpoint sat at
+        240; it finished instantly with 0 chapters and then rewrote the
+        checkpoint as ``last_completed_chapter: 5``, so the next run would have
+        re-translated 6-240 all over again.
+        """
+        self._run(StubEngine())                     # chapters 1-3 are done
+        cp = _default_checkpoint_file(self.out)
+        self.assertEqual(_load_checkpoint(cp)["last_completed_chapter"], 3)
+        with open(cp, "rb") as fh:
+            before = fh.read()
+
+        engine = StubEngine()
+        stats = run_translation(
+            config={},
+            input=self.src,
+            output=self.out,
+            engine="openai",
+            engine_obj=engine,
+            from_chapter=1,
+            to_chapter=2,                            # inside the done range
+        )
+        self.assertEqual(engine.translated, 0)
+        self.assertEqual(stats["chapters_processed"], 0)
+        with open(cp, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(_load_checkpoint(cp)["last_completed_chapter"], 3)
+
     def test_restore_without_a_range_still_restores_everything(self):
         self._run(StubEngine())
         book = epub.read_epub(self.src)

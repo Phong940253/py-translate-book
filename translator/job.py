@@ -448,6 +448,18 @@ def run_translation(
         max(start, last_completed_chapter + 1) if resume_enabled else start
     )
 
+    if resume_enabled and effective_start > end:
+        # Nothing left in the requested range: never touch the checkpoint again
+        # (writing it would move last_completed_chapter backwards and make the
+        # next run re-translate chapters that are already done).
+        logging.info(
+            "Nothing to translate: chapters %s-%s are already done "
+            "(checkpoint at chapter %s). Pass reset_checkpoint to redo them.",
+            start,
+            end,
+            last_completed_chapter,
+        )
+
     # Reuse what the output file already holds — but only for chapters this
     # run does NOT translate. The chapters from effective_start on must be
     # read from the original input epub: their copy in the output can be
@@ -580,7 +592,11 @@ def run_translation(
                             **checkpoint_signature,
                             "from_chapter": start,
                             "to_chapter": end,
-                            "last_completed_chapter": chapter_number,
+                            # never move the marker backwards (a run that resumes
+                            # inside a finished range must not lose progress)
+                            "last_completed_chapter": max(
+                                chapter_number, last_completed_chapter
+                            ),
                             "updated_at": datetime.now().isoformat(timespec="seconds"),
                         },
                     )
@@ -631,7 +647,9 @@ def run_translation(
                             **checkpoint_signature,
                             "from_chapter": start,
                             "to_chapter": end,
-                            "last_completed_chapter": chapter_number,
+                            "last_completed_chapter": max(
+                                chapter_number, last_completed_chapter
+                            ),
                             "updated_at": datetime.now().isoformat(timespec="seconds"),
                         },
                     )
@@ -645,14 +663,14 @@ def run_translation(
         save_epub(book, output, source_path=input)
         logging.info("Saved translated EPUB to %s", output)
 
-        if resume_enabled:
+        if resume_enabled and effective_start <= end:
             _save_checkpoint(
                 _checkpoint_file,
                 {
                     **checkpoint_signature,
                     "from_chapter": start,
                     "to_chapter": end,
-                    "last_completed_chapter": end,
+                    "last_completed_chapter": max(end, last_completed_chapter),
                     "completed": True,
                     "updated_at": datetime.now().isoformat(timespec="seconds"),
                 },
