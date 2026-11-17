@@ -49,6 +49,44 @@ def _norm(s):
     return re.sub(r"\s+", "", s)
 
 
+def split_leading_blob(paras):
+    """Return the fixed paragraph list, or ``None`` when there is no blob.
+
+    Some mirrors ship malformed HTML: an unterminated ``<p>`` swallows the
+    whole body, so a parser that calls ``get_text()`` on every ``<p>`` emits
+    the entire chapter as one blob paragraph *and then* the real paragraphs.
+
+    The wrapper also held the chapter's opening sentence(s) before its first
+    nested ``<p>``, so those are real text that no later paragraph carries —
+    keep just that prefix and drop the rest of the blob.
+    """
+    if len(paras) < 3:
+        return None
+    head = paras[0]
+    if len(head) < 200:
+        return None
+    for cand in paras[1:4]:
+        cand = cand.strip()
+        if not cand or len(cand) >= len(head):
+            continue
+        idx = head.find(cand)
+        if idx < 0:
+            continue
+        prefix = head[:idx].strip()
+        # a wrapper's own text is short (its opening sentence); if it is not,
+        # this was not a wrapper and we leave the paragraph alone
+        if len(prefix) > 400:
+            return None
+        return ([prefix] if prefix else []) + paras[1:]
+    return None
+
+
+def strip_leading_blob(paras):
+    """``split_leading_blob`` for callers that just want paragraphs back."""
+    fixed = split_leading_blob(paras)
+    return paras if fixed is None else fixed
+
+
 def _load_json(path, default):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
@@ -182,6 +220,7 @@ def main():
                     # safety net: drop leading dup of the final title as well
                     while paras and _norm(paras[0]) == _norm(title):
                         paras = paras[1:]
+                    paras = strip_leading_blob(paras)
                     with open(raw_path, "w", encoding="utf-8") as f:
                         f.write(title + "\n" + "\n".join("　　" + p for p in paras) + "\n")
                     done.add(key)

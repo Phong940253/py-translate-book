@@ -118,6 +118,23 @@ def parse_meta_html(html, bid):
     return book_title, author
 
 
+def _own_text(p):
+    """Text held by ``p`` itself, excluding ``<p>``/``<div>`` nested inside it.
+
+    Some chapter pages leave the *first* ``<p>`` unterminated, and
+    html.parser does not auto-close ``<p>``, so the whole chapter ends up
+    nested inside that one tag.  ``p.get_text()`` on such a wrapper returns
+    the entire chapter as one blob, which used to be written as a duplicate
+    leading paragraph on top of the correctly split ones.
+    """
+    parts = []
+    for child in p.children:
+        if getattr(child, "name", None) in ("p", "div"):
+            break
+        parts.append(child.get_text() if hasattr(child, "get_text") else str(child))
+    return "".join(parts).strip()
+
+
 def parse_chapter_page(html):
     """Return ``(paras, next_url, cut)`` for one screen of a chapter.
 
@@ -130,7 +147,8 @@ def parse_chapter_page(html):
     cut = False
     if body is not None:
         for p in body.find_all("p"):
-            text = p.get_text().strip()
+            # own text only: a wrapper <p> must not repeat the nested ones
+            text = _own_text(p)
             if not text:
                 continue
             if text == "：" or text == ":":

@@ -230,6 +230,16 @@ Mở **http://127.0.0.1:5000**.
 | `/config` | Sửa `config.yaml` (API key bị che, backup `.bak`), test Discord |
 | `/illustrations` | Gallery ảnh minh họa đã sinh |
 
+**Pre-render song song với lúc dịch:** tick *TTS disk cache* ở job không còn đợi
+dịch xong cả sách. Job dịch bật luôn một pool pre-render: một số engine cố định
+(3) cùng rút từ một hàng đợi đoạn văn chung, và chương nào dịch xong là được đưa
+vào hàng đợi ngay. Pool quét chương theo thứ tự và dừng ở chương đầu tiên chưa
+dịch, nên không bao giờ chạy trước bản dịch; vì mọi engine rút chung một hàng
+đợi, không engine nào ngồi chờ "chương của mình" trong khi chương khác đã dịch
+xong. Resume (hoặc khởi động lại rồi resume) sẽ tạo lại pool và bỏ qua các chương
+đã có trong cache, nên nó tiếp tục đúng chỗ đã dừng. Panel reader liệt kê các
+chương đã cache và cho xoá từng chương.
+
 **Dừng job:** nút Dừng dừng an toàn tại **ranh giới chương** (không ngắt giữa một
 chunk đang gọi API).
 

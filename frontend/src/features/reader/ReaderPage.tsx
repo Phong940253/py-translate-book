@@ -46,6 +46,7 @@ import {
   startTtsCache,
   stopTtsCache,
   clearTtsCache,
+  deleteTtsCacheChapter,
   updateAnnotation,
   type Annotation,
   type ReaderMeta,
@@ -423,6 +424,14 @@ export function ReaderPage() {
     mutationFn: stopTtsCache,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
+    },
+  });
+  const deleteCacheChapter = useMutation({
+    mutationFn: (ch: number) => deleteTtsCacheChapter(path, ch, tts.voice),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
     },
   });
@@ -1361,18 +1370,31 @@ export function ReaderPage() {
                   <div className="mt-3 max-h-52 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
                     {chapterCacheQuery.data.chapters.map((item) => {
                       return (
-                        <button
-                          key={item.n}
-                          className={cn(
-                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2",
-                            item.n === chapter ? "bg-accent-soft text-accent" : "text-muted",
-                          )}
-                          onClick={() => setChapter(item.n)}
-                        >
-                          <span className="w-10 shrink-0 tabular-nums">#{item.n}</span>
-                          <span className="min-w-0 flex-1 truncate">Đã cache</span>
-                          <span className="shrink-0 tabular-nums text-emerald-300">{item.cached} đoạn</span>
-                        </button>
+                        <div key={item.n} className="flex items-center gap-1">
+                          <button
+                            className={cn(
+                              "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2",
+                              item.n === chapter ? "bg-accent-soft text-accent" : "text-muted",
+                            )}
+                            onClick={() => setChapter(item.n)}
+                          >
+                            <span className="w-10 shrink-0 tabular-nums">#{item.n}</span>
+                            <span className="min-w-0 flex-1 truncate">{formatBytes(item.bytes || 0)}</span>
+                            <span className="shrink-0 tabular-nums text-emerald-300">{item.cached} đoạn</span>
+                          </button>
+                          <button
+                            className="focus-ring rounded-md p-1.5 text-faint hover:bg-red-500/10 hover:text-danger"
+                            title={`Xoá cache chương ${item.n}`}
+                            aria-label={`Xoá cache chương ${item.n}`}
+                            disabled={deleteCacheChapter.isPending}
+                            onClick={() => {
+                              if (!window.confirm(`Xoá cache TTS của chương ${item.n}?`)) return;
+                              deleteCacheChapter.mutate(item.n);
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       );
                     })}
                   </div>

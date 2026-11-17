@@ -17,7 +17,6 @@ import atexit
 import logging
 import multiprocessing
 import os
-import queue
 import threading
 import time
 
@@ -51,63 +50,139 @@ def job_is_alive(job_id: str) -> bool:
     return t is not None and t.is_alive()
 
 
-def _pre_render_tts_chapter_cache(output_path: str, chapter: int, should_stop,
-                                  voice=None) -> None:
-    """Render one completed translation chapter into the shared TTS cache."""
-    from webui import reader
-
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    reader.ENGINE.enable_disk(os.path.join(project_root, "cache", "tts"))
-    doc = reader.load_book(output_path)
-    reader.ENGINE.ensure_warm()
-    while reader.ENGINE.state not in ("ready", "error"):
-        if should_stop():
-            raise _StopRequested()
-        time.sleep(0.25)
-    if reader.ENGINE.state == "error":
-        raise RuntimeError(reader.ENGINE.error or "TTS engine failed to load")
-
-    cache_job = reader.ENGINE.start_cache(
-        doc,
-        voice=voice,
-        ch_from=chapter,
-        chapters=1,
-        book=os.path.basename(output_path),
-    )
-    while cache_job.get("state") == "running":
-        if should_stop():
-            reader.ENGINE.stop_cache()
-            raise _StopRequested()
-        time.sleep(0.5)
-        cache_job = reader.ENGINE.cache_status().get("job") or {}
-    if cache_job.get("state") == "error":
-        raise RuntimeError(cache_job.get("error") or "TTS disk cache generation failed")
+# Engine instances the live pre-render keeps warm. Fixed on purpose: the
+# queue is fed chapter by chapter, so the pool must not scale up and down
+# (each extra instance costs ~9 s of load).
+PRERENDER_WORKERS = 3
 
 
-def _run_tts_cache_worker(output_path: str, chapters: queue.Queue, should_stop,
-                          log, voice=None) -> None:
-    """Consume completed chapters sequentially without blocking translation."""
-    while True:
-        chapter = chapters.get()
+class TtsPreRender:
+    """Pre-render the TTS disk cache *while* the translation job runs.
+
+    One follow job (``TTSCacheJob(follow=True)``) owns a fixed pool of engine
+    instances and a queue of paragraphs: the translator publishes a chapter as
+    soon as it is written, ``TTSCacheJob`` picks the chapter up on its next
+    scan and its idle engines immediately start rendering it. Because the scan
+    stops at the first untranslated chapter, the pre-render never runs ahead of
+    the translation; because every engine pulls from the same queue, an engine
+    is never parked on "its" chapter while another finished chapter waits.
+
+    Restarting or resuming the job re-creates the pool: chapters already in the
+    disk cache are skipped, so it continues with the queue that was left.
+    """
+
+    def __init__(self, output_path: str, should_stop, log, voice=None,
+                 workers: int | None = None):
+        self.output_path = output_path
+        self.should_stop = should_stop
+        self.log = log
+        self.voice = voice
+        self.workers = int(workers or 0) or PRERENDER_WORKERS
+        self.finished = threading.Event()
+        self._thread = None
+        self._job = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self._run, name="tts-prerender", daemon=True)
+        self._thread.start()
+
+    def signal_finished(self) -> None:
+        """Tell the pool the translation is over — no more chapters arrive."""
+        self.finished.set()
+
+    def stop(self) -> None:
+        """Stop the pool and wait for its thread (engines are released)."""
+        self.finished.set()
+        self.request_stop()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=30)
+
+    def request_stop(self) -> None:
+        from webui import reader
+
         try:
-            if chapter is None:
-                return
-            if should_stop():
-                from webui import reader
-                reader.ENGINE.stop_cache()
-                continue
+            reader.ENGINE.stop_cache()
+        except Exception:  # noqa: BLE001 — stopping must never mask the result
+            pass
+
+    def _wait_engine(self) -> bool:
+        from webui import reader
+
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        reader.ENGINE.enable_disk(os.path.join(project_root, "cache", "tts"))
+        reader.ENGINE.ensure_warm()
+        deadline = time.time() + 900
+        while reader.ENGINE.state not in ("ready", "error"):
+            if self.should_stop() or time.time() > deadline:
+                return False
+            time.sleep(0.25)
+        return reader.ENGINE.state == "ready"
+
+    def _load_doc(self):
+        """Open the translation output, which the job writes chapter by chapter."""
+        from webui import reader
+
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            if self.should_stop():
+                return None
             try:
-                _pre_render_tts_chapter_cache(
-                    output_path, chapter, should_stop, voice=voice
-                )
-            except _StopRequested:
-                from webui import reader
-                reader.ENGINE.stop_cache()
-                continue
-            except Exception as exc:  # noqa: BLE001
-                log(f"TTS cache chapter {chapter} failed: {exc}")
-        finally:
-            chapters.task_done()
+                return reader.load_book(self.output_path)
+            except (OSError, ValueError, KeyError):
+                # The EPUB is not on disk yet (or is mid-rewrite): retry.
+                time.sleep(1.0)
+        return None
+
+    def _run(self) -> None:
+        from webui import reader
+
+        try:
+            if not self._wait_engine():
+                if reader.ENGINE.state == "error":
+                    self.log(f"TTS pre-render skipped: {reader.ENGINE.error}")
+                return
+            doc = self._load_doc()
+            if doc is None:
+                self.log("TTS pre-render skipped: no translation output yet")
+                return
+            chapters = len(getattr(doc, "chapters", []) or [])
+            self.log(f"TTS pre-render: {self.workers} engines over "
+                     f"{chapters} chapters, following the translation")
+            self._job = reader.ENGINE.start_cache(
+                doc,
+                voice=self.voice,
+                ch_from=1,
+                chapters=0,
+                book=os.path.basename(self.output_path),
+                workers=self.workers,
+                follow=True,
+                is_finished=self.finished.is_set,
+            )
+            while True:
+                state = (reader.ENGINE.cache_status().get("job") or {}).get("state")
+                if state != "running":
+                    break
+                if self.should_stop():
+                    self.request_stop()
+                time.sleep(1.0)
+            self._report()
+        except Exception as exc:  # noqa: BLE001 — never fail the translation job
+            self.log(f"TTS pre-render failed: {exc}")
+
+    def _report(self) -> None:
+        from webui import reader
+
+        job = (reader.ENGINE.cache_status().get("job") or {})
+        state = job.get("state")
+        if state == "error":
+            self.log(f"TTS pre-render error: {job.get('error')}")
+            return
+        done = int(job.get("ch_done") or 0)
+        skipped = job.get("skipped_chapters") or []
+        self.log(f"TTS pre-render {state}: {done} chapter(s) cached"
+                 + (f", skipped {skipped}" if skipped else ""))
 
 
 class _StopRequested(Exception):
@@ -141,37 +216,34 @@ def _run(registry, job, params, engine=None, should_stop=None):
     handler = JobLogHandler(job, registry)
     root = logging.getLogger()
     root.addHandler(handler)
+    prerender = None
     try:
         params = dict(params)
         config_path = params.pop("config_path", None)
         tts_disk_cache = bool(params.pop("tts_disk_cache", False))
         tts_voice = params.pop("tts_voice", None)
         config = read_config(config_path) if config_path else {}
-        cache_queue = queue.Queue()
-        cache_thread = None
         if tts_disk_cache:
-            cache_thread = threading.Thread(
-                target=_run_tts_cache_worker,
-                args=(
+            # Started before the first chapter is translated: the pool waits
+            # for the output file, then follows the translation chapter by
+            # chapter instead of queueing them for a sequential worker.
+            # Pre-rendering is a bonus: a broken TTS setup must never fail the
+            # translation it was asked to accompany.
+            try:
+                prerender = TtsPreRender(
                     params["output"],
-                    cache_queue,
                     should_stop,
                     lambda message: registry.append_log(job, message),
                     tts_voice,
-                ),
-                name=f"tts-cache-{job.id}",
-                daemon=True,
-            )
-            cache_thread.start()
+                )
+                prerender.start()
+            except Exception as exc:  # noqa: BLE001
+                prerender = None
+                registry.append_log(job, f"TTS pre-render skipped: {exc}")
 
         def cb(event, data):
             if should_stop():
                 raise _StopRequested()
-            if event == "chapter_done" and tts_disk_cache:
-                chapter = int(data.get("chapter_number") or 0)
-                if chapter < 1:
-                    raise ValueError("chapter_done event has no valid chapter number")
-                cache_queue.put(chapter)
             registry.record_event(job, event, data)
 
         stats = run_translation(
@@ -189,11 +261,11 @@ def _run(registry, job, params, engine=None, should_stop=None):
         job.error = str(exc)
         job.status = "error"
     finally:
-        if tts_disk_cache:
-            cache_queue.put(None)
-            cache_queue.join()
-            if cache_thread is not None:
-                cache_thread.join()
+        if prerender is not None:
+            # Nothing more will be translated: the pool drains the chapters it
+            # already has and exits on its own (a stop request ends it now).
+            prerender.signal_finished()
+            prerender.stop()
         root.removeHandler(handler)
         registry.save(job)
 

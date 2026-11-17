@@ -1,0 +1,282 @@
+"""Live TTS pre-render: a fixed engine pool fed by the running translation.
+
+The old pre-render waited for the whole book, then rendered a list of chapters
+one after another. What is checked here is the replacement: chapters are picked
+up as the translator writes them, one shared queue keeps every engine busy, the
+render never runs ahead of the translation, and it resumes from the disk cache.
+"""
+
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+
+from tests.test_webui import _FakeBookDoc
+
+
+class _ReadyDoc(_FakeBookDoc):
+    """A BookDoc whose translated chapters are decided by the test."""
+
+    def __init__(self, texts, path="fake.epub", ready=()):
+        super().__init__(texts)
+        self.path = path
+        self.ready = set(ready)
+
+    def chapter_ready(self, n):
+        return n in self.ready
+
+
+class _FollowCase(unittest.TestCase):
+    def _engine(self, stamp=0.1):
+        from webui import reader
+
+        tmp = tempfile.mkdtemp(prefix="tts_follow_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None):
+                self.calls.append((text, voice))
+                return [0.05] * int(48000 * stamp)
+
+        eng = reader.TTSEngine(cache_dir=tmp)
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "v1"
+        eng.voices = [{"id": "v1", "label": "v1"}]
+        return eng, stub, tmp
+
+    def _doc(self, texts, ready, completed=False):
+        """A book in a temp dir, with the checkpoint a translator writes."""
+        tmp = tempfile.mkdtemp(prefix="tts_follow_book_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = os.path.join(tmp, "book.epub")
+        doc = _ReadyDoc(texts, path=path, ready=ready)
+        self._checkpoint(path, max(ready or [0]), to=len(texts),
+                         completed=completed)
+        return doc
+
+    def _translate(self, doc, ready, completed=False):
+        """The translator reached more chapters: move the checkpoint."""
+        doc.ready = set(ready)
+        self._checkpoint(doc.path, max(ready or [0]), to=len(doc.chapters),
+                         completed=completed)
+
+    def _job(self, eng, doc, workers=None, finished=None, chapters=0):
+        eng.start_cache(doc, "v1", 1, chapters, book="book.epub",
+                        workers=workers, follow=True, is_finished=finished)
+        job = eng._job
+        job.poll_interval = 0.02
+        job.wait_timeout = 30          # the frontier must outlive a slow test
+        return job
+
+    def _wait(self, eng, timeout=10):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            st = eng.cache_status()["job"]
+            if st and st["state"] != "running":
+                return st
+            time.sleep(0.01)
+        return eng.cache_status()["job"]
+
+    def _wait_for(self, predicate, timeout=5):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.01)
+        return False
+
+    def _checkpoint(self, path, last, to=None, completed=False):
+        import json
+
+        with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
+            json.dump({"last_completed_chapter": last,
+                       "to_chapter": to if to is not None else last,
+                       "completed": completed}, f)
+
+
+TEXT = "Đoạn văn số %d, đủ dài để chia thành một mảnh riêng khi đọc."
+
+
+class TestFollowPreRender(_FollowCase):
+    def test_chapters_are_rendered_as_the_translator_finishes_them(self):
+        eng, stub, _tmp = self._engine()
+        doc = self._doc({n: [TEXT % n] for n in (1, 2, 3)}, ready={1})
+        job = self._job(eng, doc)
+
+        self.assertTrue(
+            self._wait_for(lambda: eng.inspect_cache(doc, 1, "v1")["cached"] > 0,
+                           timeout=15),
+            f"chapter 1 was never rendered: {eng.cache_status()['job']}")
+        self.assertEqual(eng.inspect_cache(doc, 2, "v1")["cached"], 0,
+                         "rendered a chapter the translator had not reached")
+        self.assertEqual(job.state, "running")
+        self.assertEqual(job.waiting_chapter, 2)
+
+        self._translate(doc, {1, 2})
+        self.assertTrue(
+            self._wait_for(lambda: eng.inspect_cache(doc, 2, "v1")["cached"] > 0,
+                           timeout=15),
+            f"chapter 2 was not picked up once translated: "
+            f"{eng.cache_status()['job']}")
+
+        self._translate(doc, {1, 2, 3}, completed=True)
+        st = self._wait(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(st["ch_done"], 3)
+        self.assertEqual(st["skipped_chapters"], [])
+        for n in (1, 2, 3):
+            inv = eng.inspect_cache(doc, n, "v1")
+            self.assertEqual(inv["cached"], inv["pieces"], f"chapter {n} incomplete")
+
+    def test_two_finished_chapters_share_one_queue(self):
+        """Both chapters are handed to the engines at once, so no engine sits
+        idle on its own chapter while the other chapter waits."""
+        eng, stub, _tmp = self._engine()
+        texts = {n: [TEXT % n, TEXT % (n * 10)] for n in (1, 2)}
+        doc = self._doc(texts, ready={1, 2})
+        job = self._job(eng, doc)
+
+        self.assertTrue(
+            self._wait_for(lambda: job._batch_chs == [1, 2]),
+            f"batch never covered both chapters: {job._batch_chs}")
+        st = self._wait(eng)
+        self.assertEqual(st["state"], "done", st)
+        for n in (1, 2):
+            inv = eng.inspect_cache(doc, n, "v1")
+            self.assertEqual(inv["cached"], inv["pieces"], f"chapter {n}")
+        # Identical clauses are memoized, so fewer pieces than planned are
+        # synthesized — but both chapters were rendered from one batch.
+        self.assertGreater(len(stub.calls), 0)
+        self.assertEqual(st["ch_done"], 2)
+
+    def test_the_engine_count_is_fixed_in_follow_mode(self):
+        eng, _stub, _tmp = self._engine()
+        doc = self._doc({1: [TEXT % 1]}, ready={1})
+        job = self._job(eng, doc, workers=3)
+        self.assertEqual(job.workers, 3)
+        self.assertFalse(job.auto, "follow mode must not scale per chapter")
+        self._wait(eng)
+
+        # No workers= means the pool size, not the per-chapter auto value.
+        eng2, _stub2, _tmp2 = self._engine()
+        doc2 = self._doc({1: [TEXT % 1]}, ready={1})
+        job2 = self._job(eng2, doc2)
+        job2.poll_interval = 0.02
+        self.assertGreaterEqual(job2.workers, 1)
+        self.assertFalse(job2.auto)
+        self._wait(eng2)
+
+    def test_nothing_more_is_rendered_once_the_translation_is_finished(self):
+        eng, _stub, _tmp = self._engine()
+        doc = self._doc({1: [TEXT % 1], 2: ["still Chinese source text"]},
+                        ready={1})
+        finished = threading.Event()
+        self._job(eng, doc, finished=finished.is_set)
+
+        self.assertTrue(self._wait_for(
+            lambda: eng.inspect_cache(doc, 1, "v1")["cached"] > 0))
+        self.assertEqual(eng.cache_status()["job"]["state"], "running")
+        finished.set()                       # the translation job ended
+        st = self._wait(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(st["skipped_chapters"], [2])
+        self.assertEqual(eng.inspect_cache(doc, 2, "v1")["cached"], 0)
+
+    def test_a_resumed_job_continues_from_the_disk_cache(self):
+        eng, stub, _tmp = self._engine()
+        texts = {1: [TEXT % 1], 2: [TEXT % 2]}
+        doc = self._doc(texts, ready={1})
+        self._job(eng, doc)
+        self.assertTrue(self._wait_for(
+            lambda: eng.inspect_cache(doc, 1, "v1")["cached"] > 0))
+        eng.stop_cache()
+        self._wait(eng)
+        calls_before = len(stub.calls)
+
+        # Restart / resume: the same cache, the same book, chapter 2 now done.
+        doc2 = self._doc(texts, ready={1, 2})
+        self._job(eng, doc2)
+        st = self._wait(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(eng.inspect_cache(doc2, 1, "v1")["cached"],
+                         eng.inspect_cache(doc2, 1, "v1")["pieces"])
+        # Chapter 1 came off disk; only chapter 2 was synthesized.
+        self.assertEqual(len(stub.calls), calls_before + 1)
+        self.assertEqual(st["skipped_chapters"], [])
+
+    def test_a_stopped_follow_job_stops_rendering(self):
+        eng, stub, _tmp = self._engine(stamp=0.3)
+        texts = {1: [TEXT % n for n in range(1, 6)]}
+        doc = self._doc(texts, ready={1})
+        self._job(eng, doc)
+        self.assertTrue(self._wait_for(lambda: bool(stub.calls)))
+        eng.stop_cache()
+        st = self._wait(eng)
+        self.assertEqual(st["state"], "stopped", st)
+        rendered = len(stub.calls)
+        time.sleep(0.2)
+        self.assertEqual(len(stub.calls), rendered)
+
+
+class TestDeleteCachedChapter(_FollowCase):
+    def _cache_two(self, eng, doc):
+        eng.start_cache(doc, "v1", 1, 2, book="book.epub", workers=1)
+        self._wait(eng)
+        for n in (1, 2):
+            self.assertGreater(eng.inspect_cache(doc, n, "v1")["cached"], 0)
+
+    def test_one_chapter_can_be_deleted_without_touching_the_other(self):
+        eng, stub, _tmp = self._engine()
+        doc = self._doc({n: [TEXT % n] for n in (1, 2)}, ready={1, 2})
+        self._cache_two(eng, doc)
+        before = eng.disk.stats()
+        listing = eng.cached_chapters(doc, "v1")["chapters"]
+        self.assertEqual([item["n"] for item in listing], [1, 2])
+
+        data = eng.delete_cached_chapter(doc, 1, "v1")
+        self.assertTrue(data["deleted"])
+        self.assertGreater(data["bytes"], 0)
+        self.assertEqual([item["n"] for item in data["chapters"]], [2])
+        after = eng.disk.stats()
+        self.assertEqual(after["files"], before["files"] - 2)
+        self.assertEqual(after["bytes"], before["bytes"] - data["bytes"])
+        self.assertEqual(eng.inspect_cache(doc, 1, "v1")["cached"], 0)
+        inv2 = eng.inspect_cache(doc, 2, "v1")
+        self.assertEqual(inv2["cached"], inv2["pieces"])
+
+        # The paragraph is a miss again, so a later pre-render refills it.
+        text = TEXT % 1
+        self.assertFalse(eng.disk.has_item("v1", text, 1))
+        self._translate(doc, {1})
+        eng.start_cache(doc, "v1", 1, 1, book="book.epub", workers=1)
+        self._wait(eng)
+        self.assertGreater(eng.inspect_cache(doc, 1, "v1")["cached"], 0)
+
+    def test_deleting_a_chapter_that_is_not_cached_is_a_no_op(self):
+        eng, _stub, _tmp = self._engine()
+        doc = self._doc({1: [TEXT % 1]}, ready={1})
+        data = eng.delete_cached_chapter(doc, 1, "v1")
+        self.assertFalse(data["deleted"])
+        self.assertEqual(data["bytes"], 0)
+        self.assertEqual(data["chapters"], [])
+
+    def test_an_out_of_range_chapter_is_rejected(self):
+        eng, _stub, _tmp = self._engine()
+        doc = self._doc({1: [TEXT % 1]}, ready={1})
+        with self.assertRaises(ValueError):
+            eng.delete_cached_chapter(doc, 9, "v1")
+        with self.assertRaises(ValueError):
+            eng.delete_cached_chapter(doc, 0, "v1")
+
+
+if __name__ == "__main__":
+    unittest.main()

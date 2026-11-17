@@ -1837,6 +1837,41 @@ class TTSChapterCache:
             pass
         return sorted(found, key=lambda item: item["n"])
 
+    def delete_chapter(self, book: str, voice: str, ch) -> dict:
+        """Drop one chapter bundle (audio + index) and its index entries.
+
+        The panel offers this per chapter: a chapter rendered with a stale
+        voice/setting or from a mistranslated text can be re-rendered without
+        wiping the whole store. Bundles are self-contained (every paragraph
+        has its own byte range in that chapter's audio), so removing both
+        files leaves no orphaned pieces behind.
+        """
+        base = self._base(voice, book, ch)
+        freed = 0
+        removed = False
+        with self._lock:
+            self._ensure_index_locked()
+            for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
+                try:
+                    freed += os.path.getsize(path)
+                except OSError:
+                    pass
+                try:
+                    os.remove(path)
+                    removed = True
+                except OSError:
+                    pass
+            for key in [key for key, value in self._index.items()
+                        if value[0] == base]:
+                del self._index[key]
+            if self._stats is not None:
+                self._stats = {
+                    "files": max(0, int(self._stats["files"]) - (2 if removed else 0)),
+                    "bytes": max(0, int(self._stats["bytes"]) - freed),
+                }
+            self._chapter_listing.pop((book or "", voice or ""), None)
+        return {"ch": int(ch), "deleted": removed, "bytes": freed}
+
     def clear(self) -> dict:
         import shutil
 
@@ -2264,13 +2299,18 @@ class TTSEngine:
         }
 
     def start_cache(self, doc, voice, ch_from: int, chapters: int,
-                    book: str = "", workers: int | None = None) -> dict:
+                    book: str = "", workers: int | None = None,
+                    follow: bool = False, is_finished=None) -> dict:
         """Start the background pre-render job; returns its first status.
 
         The range is accepted as asked — nothing is validated up front. While
         the job runs it checks each chapter just before rendering it and, when
         that chapter has no translation yet, waits for the running translation
         job to reach it (see ``TTSCacheJob``).
+
+        ``follow=True`` is the live pre-render started by a translation job:
+        ``chapters=0`` means "to the end of the book", the engine count is
+        fixed, and chapters are queued as the translator finishes them.
 
         Raises RuntimeError while the model is not ready, ValueError when the
         disk cache is disabled or another job is already running.
@@ -2284,7 +2324,8 @@ class TTSEngine:
             voice = self.resolve_voice(voice)
             self._session(voice)          # RuntimeError while not ready
             job = TTSCacheJob(self, doc, voice, ch_from, chapters,
-                              book=book, workers=workers)
+                              book=book, workers=workers, follow=follow,
+                              is_finished=is_finished)
             self._job = job
         threading.Thread(target=job.run, name="tts-cache", daemon=True).start()
         return job.status()
@@ -2317,6 +2358,20 @@ class TTSEngine:
                 cached_chars += size
         return {"ch": ch, "voice": voice, "pieces": pieces, "cached": cached,
                 "chars": chars, "cached_chars": cached_chars}
+
+    def delete_cached_chapter(self, doc, ch: int, voice=None) -> dict:
+        """Remove one chapter from the disk cache (see
+        ``TTSChapterCache.delete_chapter``)."""
+        if self.disk is None:
+            raise ValueError("disk cache disabled")
+        voice = self.resolve_voice(voice)
+        book = os.path.basename(getattr(doc, "path", "") or "")
+        if not 1 <= int(ch) <= len(doc.chapters):
+            raise ValueError(f"chapter {ch} out of range (1..{len(doc.chapters)})")
+        result = self.disk.delete_chapter(book, voice, int(ch))
+        result["voice"] = voice
+        result["chapters"] = self.disk.cached_chapters(book, voice)
+        return result
 
     def inspect_chapters(self, doc, voice=None) -> dict:
         """Return cache coverage for every chapter in a book."""
@@ -2366,15 +2421,27 @@ class TTSCacheJob:
     """
 
     def __init__(self, engine, doc, voice, ch_from: int, chapters: int,
-                 book: str = "", workers: int | None = None):
+                 book: str = "", workers: int | None = None,
+                 follow: bool = False, is_finished=None):
         """*workers*: ``None`` = the engine default, ``0`` = auto-scale,
-        ``n`` = exactly ``n`` engine instances."""
+        ``n`` = exactly ``n`` engine instances.
+
+        *follow* turns the job into the live pre-render of a translation job
+        (see ``_run_follow``): chapters enter the work queue as the translator
+        finishes them, and every engine instance pulls from one shared queue, so
+        a finished chapter is never left waiting behind another engine's
+        chapter. ``chapters=0`` then means "to the end of the book" and
+        *is_finished* is polled to know that no chapter can arrive any more."""
         self.engine = engine
         self.doc = doc
         self.voice = voice
         # basename, for bundle naming + the panel hint
         self.book = book or os.path.basename(getattr(doc, "path", "") or "")
+        self.follow = bool(follow)
+        self.is_finished = is_finished
         self.ch_from = ch_from
+        if self.follow and not chapters:
+            chapters = max(1, len(getattr(doc, "chapters", []) or []) - ch_from + 1)
         self.chapters = chapters
         self.state = "running"            # running | done | stopped | error
         self.error = None
@@ -2394,6 +2461,12 @@ class TTSCacheJob:
         self._synth_wall0 = None          # first synthesis start (rate base)
         self.auto = workers == 0          # scale with the size of each chapter
         default_workers = max(1, int(getattr(engine, "prefetch_workers", 1) or 1))
+        # A follow job keeps a *fixed* number of engines: it is fed chapters as
+        # they are translated, so scaling per chapter would load and unload
+        # instances all the time. Unset means the engine default (3 with the
+        # translation job, which asks for it explicitly).
+        if self.follow and not workers:
+            workers = max(1, int(default_workers))
         self.max_workers = default_workers if not workers else int(workers)
         # Engine instances used in parallel. A fixed count is known up front;
         # auto starts at one and grows per chapter (see _target_workers).
@@ -2411,6 +2484,10 @@ class TTSCacheJob:
         self.poll_interval = 5.0          # seconds between "translated yet?"
         self.waiting_chapter = None       # chapter the job is waiting on
         self.skipped_chapters = []        # untranslated chapters given up on
+        self._next_ch = ch_from           # follow mode: first chapter not yet taken
+        self._batch_chs = []              # follow mode: chapters in the batch
+        self._frontier_hint = None        # follow mode: last seen checkpoint hint
+        self._frontier_moved = time.time()
 
     def _estimate(self, n_from: int, n_to: int) -> int:
         """Spine char counts for ``[n_from, n_to)`` — refined with exact
@@ -2430,6 +2507,9 @@ class TTSCacheJob:
         eng = self.engine
         try:
             self._prebuild_workers(eng)
+            if self.follow:
+                self._run_follow(eng)
+                return
             for i in range(self.chapters):
                 if self._stop.is_set():
                     self.state = "stopped"
@@ -2454,14 +2534,7 @@ class TTSCacheJob:
                             "TTS pre-render: chapter %d has no translation yet "
                             "— skipped", ch)
                         continue
-                items = []
-                for it in self.doc.chapter(ch)["items"]:
-                    if not isinstance(it, dict) or it.get("type") != "p":
-                        continue
-                    text = _collapse(it.get("text") or "")[:MAX_TEXT]
-                    plan = eng.piece_plan(text)
-                    if plan:
-                        items.append((text, plan))
+                items = self._chapter_items(eng, ch)
                 exact = sum(len(part) for _text, plan in items
                             for part, _s, _e in plan)
                 rest = self._estimate(ch + 1, self.ch_from + self.chapters)
@@ -2484,6 +2557,160 @@ class TTSCacheJob:
             self.error = f"{type(e).__name__}: {e}"
         finally:
             self.finished = time.time()
+
+    # -- follow mode: pre-render alongside a running translation job --------
+    def _run_follow(self, eng) -> None:
+        """Render every chapter the translator has finished, as it finishes.
+
+        One shared list of paragraph tasks serves all engine instances, so no
+        engine waits for "its" chapter while another finished chapter is
+        already available. Chapters are taken strictly in order and the scan
+        stops at the first untranslated one, which is what keeps the
+        pre-render behind the translation.
+        """
+        while not self._stop.is_set():
+            tasks = self._next_batch(eng)
+            batch = list(self._batch_chs)
+            if batch:
+                self._next_ch = batch[-1] + 1
+                with self._plock:
+                    self.waiting_chapter = None
+            if tasks:
+                if not self._render_tasks(eng, tasks):
+                    self.state = "stopped"
+                    return
+                with self._plock:
+                    self.ch_done += len(batch)
+                    self.ch_now = batch[-1]
+                    self.pieces_done = self.pieces_total
+                continue
+            if self._next_ch > self.ch_from + self.chapters - 1:
+                self.state = "done"
+                return
+            with self._plock:
+                self.waiting_chapter = self._next_ch
+            if self._frontier_gave_up(self._next_ch):
+                self._skip_chapter(self._next_ch)
+                self._next_ch += 1
+                continue
+            self._stop.wait(self.poll_interval)
+        self.state = "stopped"
+
+    def _next_batch(self, eng) -> list:
+        """Paragraph tasks of the next already-translated chapters.
+
+        Whole chapters are taken in order; an empty result means the next
+        chapter is not translated yet (or the range is exhausted). Chapters
+        whose paragraphs are all bundled cost nothing and are reported in
+        ``_batch_chs`` so the caller can count them as done.
+        """
+        voice = self.voice
+        ch_to = self.ch_from + self.chapters - 1
+        tasks, cover, chars = [], [], 0
+        ch = self._next_ch
+        while ch <= ch_to and chars < _AUTO_CHARS_FOR_THREE:
+            if not self._chapter_known(ch):
+                break
+            if not self._chapter_is_ready(ch):
+                break
+            pending = []
+            for text, plan in self._chapter_items(eng, ch):
+                size = sum(len(part) for part, _s, _e in plan)
+                # refresh=False: as in the range job, a pre-render misses on
+                # every new paragraph and a full index walk per paragraph
+                # would dominate its runtime.
+                if (eng.disk is not None
+                        and eng.disk.has_item(voice, text, len(plan),
+                                              refresh=False)):
+                    with self._plock:
+                        self.chars_done += size
+                    continue
+                pending.append((text, plan))
+                chars += size
+            cover.append(ch)
+            tasks.extend((ch, text, plan) for text, plan in pending)
+            ch += 1
+        self._batch_chs = cover
+        if tasks:
+            with self._plock:
+                self.pieces_total = sum(len(plan) for _c, _t, plan in tasks)
+                self.pieces_done = 0
+                self.ch_now = cover[0]
+                self.chars_total = max(self.chars_total,
+                                       self.chars_done + chars)
+        return tasks
+
+    def _chapter_known(self, ch) -> bool:
+        """True when the spine has chapter ``ch`` (re-reads a regrown book)."""
+        try:
+            if ch <= len(self.doc.chapters):
+                return True
+        except (AttributeError, TypeError):
+            return False
+        self._reload_doc()
+        try:
+            return ch <= len(self.doc.chapters)
+        except (AttributeError, TypeError):
+            return False
+
+    def _chapter_items(self, eng, ch) -> list:
+        """``(text, piece plan)`` of every renderable paragraph of a chapter."""
+        items = []
+        try:
+            raw = self.doc.chapter(ch)["items"]
+        except (KeyError, IndexError, TypeError, ValueError):
+            return items
+        for it in raw:
+            if not isinstance(it, dict) or it.get("type") != "p":
+                continue
+            text = _collapse(it.get("text") or "")[:MAX_TEXT]
+            plan = eng.piece_plan(text)
+            if plan:
+                items.append((text, plan))
+        return items
+
+    def _frontier_gave_up(self, ch) -> bool:
+        """True when chapter ``ch`` can never be translated any more.
+
+        In follow mode the translation job is this process's own run, so its
+        "finished" flag is authoritative; otherwise the checkpoint decides (no
+        job ever wrote the book, or the finished job stopped before this
+        chapter). A chapter that stays untranslated while nothing moves for
+        ``wait_timeout`` seconds is given up on as well.
+        """
+        self._reload_doc()
+        if self._chapter_is_ready(ch):
+            return False
+        if self.is_finished is not None:
+            try:
+                if self.is_finished():
+                    return True
+            except Exception:  # noqa: BLE001 — a broken callback must not stall
+                pass
+        info = checkpoint_info(getattr(self.doc, "path", ""))
+        now = time.time()
+        hint = None if info is None else info["last_completed"]
+        if hint != self._frontier_hint:
+            self._frontier_hint, self._frontier_moved = hint, now
+        if info is None:
+            return True
+        if info["completed"] and hint < ch:
+            return True
+        return now - self._frontier_moved > self.wait_timeout
+
+    def _skip_chapter(self, ch) -> None:
+        """Count an unreachable chapter as done and shrink the estimate."""
+        size = 0
+        try:
+            size = int(self.doc.chapters[ch - 1].get("chars") or 0)
+        except (IndexError, AttributeError, TypeError, ValueError):
+            pass
+        with self._plock:
+            self.skipped_chapters.append(ch)
+            self.ch_done += 1
+            self.chars_total = max(self.chars_done, self.chars_total - size)
+        logging.info("TTS pre-render: chapter %d has no translation yet "
+                     "— skipped", ch)
 
     def _chapter_is_ready(self, ch) -> bool:
         """True when chapter ``ch`` can be rendered from a translation."""
@@ -2593,7 +2820,7 @@ class TTSCacheJob:
         half the cores idle no matter how many threads it gets.
         """
         voice = self.voice
-        todo, pending_chars = [], 0
+        todo = []
         for text, plan in items:
             # refresh=False: a pre-render misses on every new paragraph, and
             # re-scanning the whole 18 GB index for each one stalled the job
@@ -2606,10 +2833,22 @@ class TTSCacheJob:
                                            for part, _s, _e in plan)
                 continue
             todo.append((text, plan))
-            pending_chars += sum(len(part) for part, _s, _e in plan)
         if not todo:
             return True
+        return self._render_tasks(eng, [(ch, text, plan) for text, plan in todo])
 
+    def _render_tasks(self, eng, tasks) -> bool:
+        """Render ``(chapter, text, plan)`` tasks over the engine instances.
+
+        The tasks come from one chapter in the range job and from several in
+        follow mode; either way a fixed pool of slots pulls from one queue, so
+        a slow paragraph never leaves another engine idle.
+        """
+        voice = self.voice
+        if not tasks:
+            return True
+        pending_chars = sum(len(part) for _ch, _text, plan in tasks
+                            for part, _s, _e in plan)
         slots = None
         if pending_chars >= _PARALLEL_MIN_CHARS:
             try:
@@ -2620,10 +2859,10 @@ class TTSCacheJob:
                 slots = None
         if slots is None:
             slot = eng.synth_slots(1, voice)[0]
-            for piece_no, (text, plan) in enumerate(todo, 1):
+            for piece_no, (ch, text, plan) in enumerate(tasks, 1):
                 if not self._render_paragraph(eng, slot, voice, text, plan, ch,
                                               slot_no=1, piece=piece_no,
-                                              pieces=len(todo)):
+                                              pieces=len(tasks)):
                     return False
             return True
 
@@ -2632,20 +2871,21 @@ class TTSCacheJob:
         for slot in slots:
             free.put(slot)
 
-        def render(piece_no, text, plan):
+        def render(piece_no, ch, text, plan):
             slot = free.get()
             try:
                 return self._render_paragraph(
                     eng, slot, voice, text, plan, ch,
-                    slot_no=slot_no[id(slot)], piece=piece_no, pieces=len(todo),
+                    slot_no=slot_no[id(slot)], piece=piece_no,
+                    pieces=len(tasks),
                 )
             finally:
                 free.put(slot)
 
         with concurrent.futures.ThreadPoolExecutor(
                 max_workers=len(slots), thread_name_prefix="tts-render") as pool:
-            futures = [pool.submit(render, piece_no, text, plan)
-                       for piece_no, (text, plan) in enumerate(todo, 1)]
+            futures = [pool.submit(render, piece_no, ch, text, plan)
+                       for piece_no, (ch, text, plan) in enumerate(tasks, 1)]
             for future in futures:
                 if not future.result():
                     return False

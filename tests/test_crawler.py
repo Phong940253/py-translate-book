@@ -475,6 +475,30 @@ XSZJ_CHAPTER_WATERMARK = """
 """
 
 
+class TestStripLeadingBlob(unittest.TestCase):
+    """Safety net in crawler/crawl.py for mirrors that glue the body into one
+    paragraph (unterminated <p>): the blob goes, its opening sentence stays."""
+
+    def test_drops_blob_but_keeps_lost_prefix(self):
+        p2 = "黄柏涵的询问对她来说不会产生任何情绪波动，毕竟她从来就没有真正在意过他。"
+        p3 = "实际上在感情的世界里，情绪太过稳定并不是好事，因为它本质上代表着不在乎。"
+        p4 = "所以许悦对黄柏涵是没有任何感觉的，哪怕他确实是个不错的人，也仅此而已。"
+        prefix = "许悦站在阳台，看完黄柏涵的信息后，面无表情的放下手机。"
+        rest = [p2, p3, p4] * 2  # a realistic blob is a whole chapter
+        paras = [prefix + "".join(rest)] + rest
+        fixed = crawl_cli.strip_leading_blob(paras)
+        self.assertGreater(len(paras[0]), 200)
+        self.assertEqual(fixed, [prefix] + rest)
+
+    def test_leaves_normal_chapter_alone(self):
+        paras = ["第一段。", "第二段。", "第三段。"]
+        self.assertEqual(crawl_cli.strip_leading_blob(paras), paras)
+        # a real long paragraph that merely starts with the next one is not a blob
+        long_para = "啊。" + "很长的一段" * 60
+        paras2 = [long_para, "啊。" + "很长的一段" * 60 + "尾巴。", "第三段。"]
+        self.assertEqual(crawl_cli.strip_leading_blob(paras2), paras2)
+
+
 class TestXszjChapter(unittest.TestCase):
     def test_title_from_tag_and_cut_marker(self):
         title = xszj.chapter_title_from_html(XSZJ_CHAPTER_PAGE1)
@@ -520,6 +544,53 @@ class TestXszjChapter(unittest.TestCase):
                 "苏校花找的人，居然是新生代表，家世也很好。",
                 "这要是接了奶茶，就成了眼中钉肉中刺了。",
                 "真是人比人气死人！！",
+            ],
+        )
+
+    def test_unterminated_first_p_does_not_duplicate_body(self):
+        # xszj leaves the first <p> open on some pages; html.parser then nests
+        # the whole chapter inside it, and a naive get_text() emits the entire
+        # body as one blob in front of the real paragraphs.
+        page = """
+        <html><head><title>t-小说之家</title></head><body>
+        <div id="booktxt">
+          <p>　　第263章 精彩纷呈的众生相圣诞节（中）</p>
+          <p>　　许悦站在阳台，看完黄柏涵的信息后，面无表情的放下手机。<p>　　黄柏涵的询问对她来说不会产生任何情绪波动。</p>
+          <p>　　实际上在感情的世界里，情绪太过稳定并不是好事。</p>
+          <p>　　所以许悦对黄柏涵是没有任何感觉的。</p>
+        </div></body></html>
+        """
+        paras, _nxt, _cut = xszj.parse_chapter_page(page)
+        self.assertEqual(
+            paras,
+            [
+                "第263章 精彩纷呈的众生相圣诞节（中）",
+                "许悦站在阳台，看完黄柏涵的信息后，面无表情的放下手机。",
+                "黄柏涵的询问对她来说不会产生任何情绪波动。",
+                "实际上在感情的世界里，情绪太过稳定并不是好事。",
+                "所以许悦对黄柏涵是没有任何感觉的。",
+            ],
+        )
+
+    def test_unterminated_mid_chapter_p_does_not_duplicate(self):
+        # same malformed markup, but the open <p> is mid-chapter (a later
+        # screen), which used to glue the rest of the screen into one line
+        page = """
+        <html><head><title>t-小说之家</title></head><body>
+        <div id="booktxt">
+          <p>　　以陈着现在的积累和阅历，什么样的下属都能够妥善使用。</p>
+          <p>　　有德有才像宋晴那样的，破格重用；<p>　　有德无才的，培养使用；</p>
+          <p>　　无德无才的，限制使用。</p>
+        </div></body></html>
+        """
+        paras, _nxt, _cut = xszj.parse_chapter_page(page)
+        self.assertEqual(
+            paras,
+            [
+                "以陈着现在的积累和阅历，什么样的下属都能够妥善使用。",
+                "有德有才像宋晴那样的，破格重用；",
+                "有德无才的，培养使用；",
+                "无德无才的，限制使用。",
             ],
         )
 

@@ -1164,6 +1164,33 @@ def api_tts_cache_chapters():
     return jsonify(data)
 
 
+@app.route("/api/tts/cache/delete", methods=["POST"])
+def api_tts_cache_delete():
+    """Drop one cached chapter of a book (see the reader panel).
+
+    Deleting a chapter never touches the EPUB, the checkpoint or the job: it
+    only frees that chapter's audio + index so a later pre-render (or a
+    read-aloud) renders it again.
+    """
+    payload = request.get_json(silent=True) or {}
+    doc, err = _reader_doc_for(payload.get("path", ""))
+    if err:
+        return err
+    try:
+        ch = int(payload.get("ch", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "ch must be an integer"}), 400
+    voice = payload.get("voice")
+    if voice is not None and not isinstance(voice, str):
+        return jsonify({"error": "voice must be a string"}), 400
+    try:
+        data = reader.ENGINE.delete_cached_chapter(doc, ch, voice)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    data.update(reader.ENGINE.cache_status())
+    return jsonify(data)
+
+
 @app.route("/api/tts/cache/start", methods=["POST"])
 def api_tts_cache_start():
     payload = request.get_json(silent=True) or {}

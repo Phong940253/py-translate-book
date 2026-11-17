@@ -2407,46 +2407,134 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(st["state"], "stopped")
         self.assertEqual(len(stub.calls), 1)   # held piece done, then stopped
 
-    def test_translation_enqueues_tts_cache_without_waiting_for_it(self):
+    def _run_with_prerender(self, fake_prerender, fake_translation, **params):
+        """Run one translation job with a recording pre-render stand-in."""
         import threading
 
         from webui import core_runner
 
-        job = self.registry.create({
+        job_params = {
             "engine": "openai",
             "input": self.src,
             "output": self.out,
             "tts_disk_cache": True,
-        })
-        cache_started = threading.Event()
-        release_cache = threading.Event()
-        translation_progressed = threading.Event()
-
-        def fake_cache(*_args, **_kwargs):
-            cache_started.set()
-            self.assertTrue(release_cache.wait(2))
-
-        def fake_translation(_config, progress_cb, **_kwargs):
-            progress_cb("chapter_done", {"chapter_number": 1})
-            progress_cb("chapter_done", {"chapter_number": 2})
-            translation_progressed.set()
-            return {"chapters": 2}
-
+        }
+        job_params.update(params)
+        job = self.registry.create(job_params)
         worker = threading.Thread(
             target=core_runner._run,
             args=(self.registry, job, dict(job.params)),
             daemon=True,
         )
         with mock.patch.object(core_runner, "run_translation", fake_translation), \
-                mock.patch.object(core_runner, "_pre_render_tts_chapter_cache", fake_cache):
+                mock.patch.object(core_runner, "TtsPreRender", fake_prerender):
             worker.start()
-            self.assertTrue(cache_started.wait(2))
-            self.assertTrue(translation_progressed.wait(2))
-            release_cache.set()
-            worker.join(2)
-
+            worker.join(5)
         self.assertFalse(worker.is_alive())
+        return job
+
+    def test_the_tts_prerender_starts_before_the_first_chapter_is_translated(self):
+        """Pre-rendering follows the translation: it is running while chapters
+        are still being produced, not started after the last one."""
+        import threading
+
+        order = []
+        started = threading.Event()
+
+        class _PreRender:
+            def __init__(self, output_path, should_stop, log, voice=None, **_kw):
+                order.append(("created", output_path))
+
+            def start(self):
+                order.append("start")
+                started.set()
+
+            def signal_finished(self):
+                order.append("finished")
+
+            def stop(self):
+                order.append("stop")
+
+        def fake_translation(_config, progress_cb, **_kwargs):
+            self.assertTrue(started.is_set(),
+                            "the pre-render must already be running")
+            progress_cb("chapter_done", {"chapter_number": 1})
+            order.append("chapter1")
+            progress_cb("chapter_done", {"chapter_number": 2})
+            return {"chapters": 2}
+
+        job = self._run_with_prerender(_PreRender, fake_translation)
         self.assertEqual(job.status, "done")
+        self.assertEqual(order[0][0], "created")
+        self.assertEqual(order[1], "start")
+        self.assertLess(order.index("start"), order.index("chapter1"))
+        self.assertIn("finished", order)
+        self.assertEqual(order[-1], "stop")
+
+    def test_the_prerender_is_told_when_the_translation_is_over(self):
+        """The pool polls a "finished" flag: without it, it would wait forever
+        for chapters that will never be written."""
+        seen = {}
+
+        class _PreRender:
+            def __init__(self, output_path, should_stop, log, voice=None, **_kw):
+                seen["finished"] = threading.Event()
+
+            def start(self):
+                pass
+
+            def signal_finished(self):
+                seen["finished"].set()
+
+            def stop(self):
+                seen["stopped"] = True
+
+        import threading
+
+        def fake_translation(_config, progress_cb, **_kwargs):
+            self.assertFalse(seen["finished"].is_set())
+            progress_cb("chapter_done", {"chapter_number": 1})
+            return {"chapters": 1}
+
+        job = self._run_with_prerender(_PreRender, fake_translation)
+        self.assertEqual(job.status, "done")
+        self.assertTrue(seen["finished"].is_set())
+        self.assertTrue(seen["stopped"])
+
+    def test_a_stopped_translation_stops_the_prerender(self):
+        from translator.translator import _TranslationStopped as TranslationStopped
+
+        class _PreRender:
+            def __init__(self, *args, **_kw):
+                pass
+
+            def start(self):
+                pass
+
+            def signal_finished(self):
+                pass
+
+            def stop(self):
+                pass
+
+        def fake_translation(_config, progress_cb, **_kwargs):
+            raise TranslationStopped("stop requested")
+
+        job = self._run_with_prerender(_PreRender, fake_translation)
+        self.assertEqual(job.status, "stopped")
+
+    def test_a_failing_prerender_never_fails_the_translation(self):
+        class _PreRender:
+            def __init__(self, *args, **_kwargs):
+                raise RuntimeError("no TTS model here")
+
+        def fake_translation(_config, progress_cb, **_kwargs):
+            progress_cb("chapter_done", {"chapter_number": 1})
+            return {"chapters": 1}
+
+        job = self._run_with_prerender(_PreRender, fake_translation)
+        self.assertEqual(job.status, "done")
+        self.assertEqual(job.result, {"chapters": 1})
 
     def test_read_page_bootstraps_tts_disk_cache(self):
         path = self._reader_epub()
@@ -2495,8 +2583,10 @@ class TestWebUI(unittest.TestCase):
             r = self.client.get("/api/tts/cache/inspect?path=%s&ch=99" % path)
         self.assertEqual(r.status_code, 400)
 
-        # start: model not ready → 503 with state, no job created
-        with self._warm_noop():
+        # start: model not ready → 503 with state, no job created. The state is
+        # pinned: a warm-up started by an earlier test may still be running,
+        # and this must not depend on how fast the suite got here.
+        with self._warm_noop(),                 mock.patch.object(reader.ENGINE, "state", "loading"):
             r = self.client.post("/api/tts/cache/start",
                                  json={"path": path, "ch": 1, "chapters": 1})
         self.assertEqual(r.status_code, 503)
@@ -2588,6 +2678,29 @@ class TestWebUI(unittest.TestCase):
             r = self.client.post("/api/tts/cache/clear")
         self.assertEqual(r.status_code, 409)
 
+        # per-chapter delete: the reader panel manages single chapters
+        deleted = {"ch": 2, "deleted": True, "bytes": 1024, "chapters": [],
+                   "job": None, "disk": {"files": 2, "bytes": 1024}}
+        with mock.patch.object(reader.ENGINE, "delete_cached_chapter",
+                               return_value=dict(deleted)) as delete:
+            r = self.client.post("/api/tts/cache/delete",
+                                 json={"path": path, "ch": 2, "voice": "v1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["deleted"], True)
+        self.assertEqual(delete.call_args.args[1], 2)
+        self.assertEqual(delete.call_args.args[2], "v1")
+
+        with mock.patch.object(reader.ENGINE, "delete_cached_chapter",
+                               side_effect=ValueError("chapter 9 out of range")):
+            r = self.client.post("/api/tts/cache/delete",
+                                 json={"path": path, "ch": 9})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("out of range", r.get_json()["error"])
+
+        r = self.client.post("/api/tts/cache/delete",
+                             json={"path": path, "ch": "abc"})
+        self.assertEqual(r.status_code, 400)
+
         # the old budget endpoint is gone — the cache is uncapped on purpose
         r = self.client.post("/api/tts/cache/limit",
                              json={"max_bytes": 1024})
@@ -2647,7 +2760,8 @@ class TestWebUI(unittest.TestCase):
 
             files = [os.path.join(d, n)
                      for d, _s, ns in os.walk(tmp) for n in ns]
-            self.assertEqual(len(files), 2)          # one pair for chapter 1
+            self.assertEqual(len(files), 2,        # one pair for chapter 1
+                             [os.path.basename(f) for f in files])
 
             # replay: same frames from the bundle, model untouched
             r2 = self.client.post("/api/tts/stream",

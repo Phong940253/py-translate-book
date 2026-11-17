@@ -254,6 +254,17 @@ library claims ~3x, needs a VNNI-capable CPU and a locally copied `onnx_int8`
 folder) and `Vieneu(mode="v3nano")` (24 kHz, much smaller model, weaker
 pronunciation).
 
+**Pre-rendering while translating:** ticking *TTS disk cache* on a job no longer
+waits for the whole book. The translator starts a pre-render pool the moment the
+job starts: a fixed set of engine instances (3) pulls from one shared queue of
+paragraphs, and a chapter joins that queue as soon as the translator writes it.
+The pool scans chapters in order and stops at the first untranslated one, so it
+can never run ahead of the translation; because every engine pulls from the same
+queue, an engine is never parked on "its" chapter while another finished chapter
+waits. Resuming (or restarting and resuming) the job re-creates the pool, and
+chapters already on disk cost nothing, so it continues where it stopped. The
+reader panel lists cached chapters and can delete a single one.
+
 **Stopping a job:** the Stop button halts safely at a **chapter boundary** (it will
 not abort a chunk that is mid-API-call).
 
