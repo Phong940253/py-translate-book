@@ -210,6 +210,7 @@ class JobRegistry:
                             "source": cc.get("source"),
                             "translated": cc.get("translated"),
                             "payload": cc.get("payload"),
+                            "answer": cc.get("answer"),
                             "api_ms": cc.get("api_ms"),
                             "status": cc.get("status"),
                             "attempt": cc.get("attempt"),

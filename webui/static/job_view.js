@@ -73,6 +73,7 @@
   var diffSource = document.getElementById('diffSource');
   var diffTrans = document.getElementById('diffTrans');
   var diffPayload = document.getElementById('diffPayload');
+  var diffAnswer = document.getElementById('diffAnswer');
   var TERMINAL = ['done', 'error', 'stopped', 'interrupted'];
   var lastProgress = null;
   var lastError = null;
@@ -164,6 +165,7 @@
     if (cc && diffSource) diffSource.textContent = cc.source || '';
     if (cc && diffTrans) diffTrans.textContent = cc.translated || '';
     if (cc && diffPayload) diffPayload.textContent = cc.payload || '';
+    if (cc && diffAnswer) diffAnswer.textContent = cc.answer || '';
     renderDiff(p);
     renderStruct(p);
   }

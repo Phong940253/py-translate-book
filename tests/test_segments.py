@@ -481,6 +481,54 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertIn("xin chào", out)
 
 
+class TestTruncatedAnswer(unittest.TestCase):
+    """A max_tokens cut keeps every number: only the ending betrays it."""
+
+    def test_last_line_cut_mid_sentence_is_retried(self):
+        html = (
+            "<div><p>妈。</p>"
+            "<p>下车前调戏了一下黄柏涵，陈着的心情很愉悦。</p></div>"
+        )
+        calls = {"n": 0}
+
+        def answer(rows, call):
+            calls["n"] = call
+            lines = [f"**{i}** VI:{t}" for i, t in rows]
+            if call == 1:
+                lines[-1] = f"**{rows[-1][0]}** VI:anh ta noi xong roi"  # cut
+            return "\n".join(lines)
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(f"<html><body>{html}</body></html>", "html.parser"),
+                chapter_number=1,
+            )
+        self.assertEqual(calls["n"], 2)
+        self.assertNotIn("anh ta noi xong roi", out)   # the cut version was dropped
+        self.assertIn("VI:下车前调戏了一下黄柏涵，陈着的心情很愉悦。", out)
+
+    def test_finished_sentence_is_not_retried(self):
+        html = "<div><p>他说完之后就走了。</p></div>"
+        engine = _SegmentEngine()
+        t = Translator(engine, consistency_config={})
+        with mock.patch("time.sleep"):
+            t.translate_html(
+                BeautifulSoup(f"<html><body>{html}</body></html>", "html.parser"),
+                chapter_number=1,
+            )
+        self.assertEqual(engine.calls, 1)
+
+    def test_guard_thresholds(self):
+        from translator.translator import _looks_truncated
+
+        self.assertTrue(_looks_truncated("他说完之后就走了。", "Anh ấy nói xong"))
+        self.assertFalse(_looks_truncated("他说完之后就走了。", "Anh ấy nói xong."))
+        self.assertFalse(_looks_truncated("未完成", "anh ta"))     # too short
+        self.assertFalse(_looks_truncated("未完", "anh ta"))
+
+
 class TestBoundedRetry(unittest.TestCase):
     """An answer that keeps losing ids must never retry forever.
 

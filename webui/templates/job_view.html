@@ -76,9 +76,15 @@ window.APP.jobData = {
         <pre id="diffTrans" class="log"></pre>
       </div>
     </div>
-    <div class="mt">
-      <div class="muted small">{{ t('job.view.payload') }}</div>
-      <pre id="diffPayload" class="log"></pre>
+    <div class="diff-grid mt">
+      <div>
+        <div class="muted small">{{ t('job.view.payload') }}</div>
+        <pre id="diffPayload" class="log"></pre>
+      </div>
+      <div>
+        <div class="muted small">{{ t('job.view.answer') }}</div>
+        <pre id="diffAnswer" class="log"></pre>
+      </div>
     </div>
   </div>
   <div id="rulesView" class="mt" hidden>

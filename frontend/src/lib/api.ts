@@ -255,6 +255,8 @@ export type JobProgress = {
     translated?: string;
     /** Exactly what was sent to the model for this request (numbered text). */
     payload?: string;
+    /** Raw answer the model returned for the latest attempt. */
+    answer?: string;
     status?: string;
     attempt?: number;
     error?: string;

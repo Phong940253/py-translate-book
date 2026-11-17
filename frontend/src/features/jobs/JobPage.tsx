@@ -580,9 +580,15 @@ export function JobPage() {
                 <div><p className="label mb-2">Nguồn (markup)</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.source || "—"}</pre></div>
                 <div><p className="label mb-2">Bản dịch (markup)</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.translated || "—"}</pre></div>
               </div>
-              <div>
-                <p className="label mb-2">Đã gửi model</p>
-                <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-emerald-200">{currentChunk?.payload || "—"}</pre>
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div>
+                  <p className="label mb-2">Đã gửi model</p>
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-emerald-200">{currentChunk?.payload || "—"}</pre>
+                </div>
+                <div>
+                  <p className="label mb-2">Model trả về</p>
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-sky-200">{currentChunk?.answer || "—"}</pre>
+                </div>
               </div>
             </div>
           ) : null}

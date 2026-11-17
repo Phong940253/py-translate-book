@@ -90,6 +90,44 @@ PINYIN_MAPPING_REFUSAL_AFTER = 3
 # Segment mode: a segment that keeps failing (broken JSON id, echo, pinyin,
 # calque) is handed to the chunk pipeline after this many rejections — that
 # path owns the whitelist/repair policy, so no segment can loop forever.
+# Live-monitor text cap. The monitor shows the request, the answer and the
+# rebuilt markup so a bad chunk can be diagnosed without reading the code;
+# anything longer is clipped with a visible marker instead of a silent cut.
+MONITOR_TEXT_MAX = 20000
+
+
+def _clip_monitor_text(text: str) -> str:
+    text = text or ""
+    if len(text) <= MONITOR_TEXT_MAX:
+        return text
+    return text[:MONITOR_TEXT_MAX] + "\n… (đã cắt bớt phần còn lại)"
+
+
+# A model answer cut by max_tokens loses the tail of its last line while still
+# carrying every number, so the count check cannot see it.  These two patterns
+# compare the sentence ending of the source and its translation.
+_SOURCE_END_RE = re.compile(r"[。！？…”』」!?]$")
+_OUTPUT_END_RE = re.compile(r"[.!?…:;”。！？」』\"’)\]]$")
+
+
+def _looks_truncated(source_text: str, output_text: str) -> bool:
+    """True when a translated segment looks cut off mid-sentence.
+
+    A max_tokens cut keeps every number, so only the sentence ending tells the
+    story: the source finishes (它。 / ！ / ”) while the translation just stops.
+    Vietnamese sentences essentially always end in punctuation, so a missing
+    terminator on a real sentence is a cut — the id is retried (bounded) and
+    handed to the chunk pipeline if it keeps happening.
+    """
+    src = (source_text or "").strip()
+    out = (output_text or "").strip()
+    if len(src) < 8 or not out:
+        return False                 # too short to judge
+    if not _SOURCE_END_RE.search(src):
+        return False                 # source itself runs into the next segment
+    return not _OUTPUT_END_RE.search(out)
+
+
 SEGMENT_HANDOFF_AFTER = 2
 # A segment batch whose ids keep coming back wrong is halved so the model has
 # less JSON to get right; the depth cap stops pathological recursion.
@@ -426,6 +464,8 @@ class Translator:
         # Names already offered to the repair pass this run (never re-pay
         # for the same pinyin form on every chapter).
         self._name_repair_attempted: set[str] = set()
+        # Raw model answer of the latest segment request (live monitor).
+        self._last_segment_answer: str = ""
 
         consistency_config = consistency_config or {}
         self.consistency_enabled = bool(consistency_config.get("enabled", False))
@@ -853,6 +893,7 @@ class Translator:
             status: str,
             attempt: int | None = None,
             error: str | None = None,
+            answer: str | None = None,
         ) -> None:
             """Expose what this request did to the live monitor.
 
@@ -870,12 +911,14 @@ class Translator:
                 "chapter": chapter_number,
                 "index": index + 1,
                 "total": len(groups),
-                "source": source_html[:4000],
-                "translated": translated_html[:4000],
+                "source": _clip_monitor_text(source_html),
+                "translated": _clip_monitor_text(translated_html),
                 # What the model actually receives for this request: numbered
                 # text, never markup. Shown in the monitor so "is HTML being
                 # sent?" is answerable without reading the code.
-                "payload": payloads[index][:4000],
+                "payload": _clip_monitor_text(payloads[index]),
+                # Raw model answer for the latest attempt of this request.
+                "answer": _clip_monitor_text(answer or self._last_segment_answer),
                 "api_ms": self.stats["api_time_last_ms"] or None,
                 "status": worst.get(index, status),
                 "attempt": attempt,
@@ -917,12 +960,13 @@ class Translator:
                     chapter_file_name=chapter_file_name,
                     chapter_title=chapter_title,
                     should_stop=should_stop,
-                    publish=lambda values, status, attempt, error: publish(
+                    publish=lambda values, status, attempt, error, answer=None: publish(
                         index,
                         values,
                         status=status,
                         attempt=attempt,
                         error=error,
+                        answer=answer,
                     ),
                 )
                 self._translation_cache[cache_key] = json.dumps(
@@ -969,8 +1013,7 @@ class Translator:
         chapter_title: str | None,
         should_stop: Callable[[], bool] | None,
         split_depth: int = 0,
-        publish: Callable[[dict[int, str], str, int | None, str | None], None]
-        | None = None,
+        publish: Callable[..., None] | None = None,
     ) -> dict[int, str]:
         """Translate one request worth of segments, retrying only bad ids."""
         sources = {segment.id: segment for segment in group}
@@ -1067,6 +1110,18 @@ class Translator:
                 issue, names, hits = self._segment_issues(
                     sources[seg_id].core, value
                 )
+                if issue is None and seg_id == pending[-1] and _looks_truncated(
+                    sources[seg_id].core, value
+                ):
+                    # The last line is where a max_tokens cut lands; the count
+                    # is still right, so only this check can catch it.
+                    logging.warning(
+                        "Segment %s looks cut off (%s -> %s chars) — retrying",
+                        seg_id,
+                        len(sources[seg_id].core),
+                        len(value),
+                    )
+                    issue = "truncated"
                 if issue is None:
                     results[seg_id] = value
                     continue
@@ -1076,6 +1131,9 @@ class Translator:
                 elif issue == "calque" and hits:
                     calque_hits = list(hits)
 
+            # Raw answer of this attempt (set by _request_segments even when
+            # the mapping was rejected, so the monitor can show what came back).
+            answer = self._last_segment_answer
             pending = [seg_id for seg_id in pending if seg_id not in results]
 
             if rejected:
@@ -1098,9 +1156,10 @@ class Translator:
                         "retry",
                         attempt,
                         str(map_error) if map_error is not None else reason,
+                        answer,
                     )
                 else:
-                    publish(reported, "ok", attempt, None)
+                    publish(reported, "ok", attempt, None, answer)
 
             if len(results) == before:
                 # Nothing landed: either the ids are unrecoverable or the model
@@ -1177,6 +1236,7 @@ class Translator:
         self.stats["api_time_total_ms"] += elapsed_ms
         self.stats["api_time_last_ms"] = elapsed_ms
         log_text("AI_RESPONSE", output or "")
+        self._last_segment_answer = output or ""
         return parse_segment_output(output, expected_ids)
 
     def _segment_issues(
@@ -1242,6 +1302,11 @@ class Translator:
                 "Previous output REJECTED: it copied the source instead of "
                 f"translating. Every \"text\" value must be {lang}, with no "
                 "source-language sentence left in it.\n"
+            )
+        elif reason == "truncated":
+            head = (
+                "Previous output REJECTED: the last line stopped mid-sentence, "
+                "so the answer was cut off. Translate every line completely.\n"
             )
         elif reason == "structure":
             head = (
@@ -1443,8 +1508,10 @@ class Translator:
                     "chapter": chapter_number,
                     "index": chunk_index,
                     "total": total_chunks,
-                    "source": text,
-                    "translated": result,
+                    "source": _clip_monitor_text(text),
+                    "translated": _clip_monitor_text(result),
+                    "payload": _clip_monitor_text(text_to_translate),
+                    "answer": _clip_monitor_text(result),
                     "api_ms": dt_ms,
                 }
                 return result
