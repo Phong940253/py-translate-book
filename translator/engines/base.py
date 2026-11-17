@@ -389,7 +389,7 @@ Quality self-check before finalizing each chunk:
         return guidance
 
     def segment_system_prompt(self) -> str:
-        """System prompt for numbered-segment (JSON in / JSON out) requests."""
+        """System prompt for numbered-segment requests (``**1** …`` in and out)."""
         if self.custom_prompt:
             base = self._expand_custom_prompt()
         else:
@@ -401,23 +401,25 @@ Quality self-check before finalizing each chunk:
 
         contract = (
             "\nSEGMENT CONTRACT (must follow exactly):\n"
-            "- The input is one JSON object: "
-            '{"segments": [{"id": 1, "text": "..."}, ...]}.\n'
-            "- Each \"text\" is one piece of a book chapter, in reading order.\n"
-            "  Consecutive ids usually belong to the same sentence or paragraph\n"
-            "  (an inline tag split them), so keep the wording continuous.\n"
-            "- Output ONE JSON object with the SAME shape and the SAME ids:\n"
-            '  {"segments": [{"id": 1, "text": "<translation>"}, ...]}.\n'
-            "- Output every input id exactly once. Never add, drop, merge, split,\n"
-            "  reorder or renumber ids. Ids are integers, not strings.\n"
-            "- Translate only \"text\" values; keep \"id\" values unchanged.\n"
+            "- The input is a numbered list of text pieces, one per line:\n"
+            "  **1** first piece\n"
+            "  **2** second piece\n"
+            "- Each piece is part of a book chapter, in reading order. Consecutive\n"
+            "  numbers usually belong to the same sentence or paragraph (an inline\n"
+            "  tag split them), so keep the wording continuous across them.\n"
+            "- Output the SAME numbered list: one line per number, same order.\n"
+            "  **1** bản dịch của đoạn 1\n"
+            "  **2** bản dịch của đoạn 2\n"
+            "- The number of lines must match exactly. Output every input number\n"
+            "  exactly once: never add, drop, merge, split, reorder or renumber.\n"
+            "- Every line starts with the marker **N** (two asterisks, the number,\n"
+            "  two asterisks) followed by the translation of that number.\n"
             "- No HTML (there is none in the input). No prose, no notes, no\n"
-            "  markdown, no code fences, no comments around the JSON.\n"
+            "  headings, no code fences, no JSON, nothing outside the list.\n"
             "- Keep entities (&amp;, &lt;), numbers, URLs, code-like tokens and\n"
             "  transmission markers (<<...>>) unchanged.\n"
-            "- Within one text value: no line breaks. If the source text ends\n"
-            "  mid-sentence, keep the translation open-ended too.\n"
-            "- If a text is already target-language or is a name you must keep,\n"
+            "- Keep each translation on one line: never wrap a long piece.\n"
+            "- If a piece is already target-language or is a name you must keep,\n"
             "  return it unchanged rather than inventing content.\n"
         )
 

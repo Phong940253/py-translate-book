@@ -15,7 +15,7 @@ English version: see [README.md](README.md).
 ## Tính năng
 
 - **Dịch EPUB** mà **không gửi HTML cho model**: chương được cắt thành các
-  đoạn text có số thứ tự (`{"segments":[{"id":1,"text":"..."}]}`) rồi chèn
+  đoạn text có số thứ tự (`**1** đoạn thứ nhất`, `**2** đoạn thứ hai`) rồi chèn
   lại vào đúng chỗ trong HTML gốc theo id. Thiếu / thừa / trùng id đều được
   phát hiện và retry, nên không thể làm hỏng cấu trúc chương một cách âm thầm.
   Đặt `translation.segment_translation.enabled: false` để dùng lại cách cũ
@@ -49,17 +49,20 @@ English version: see [README.md](README.md).
 ## Một chương được dịch thế nào (chế độ segment)
 
 Model **không bao giờ nhận HTML**. Chương được cắt thành các **đoạn text có số
-thứ tự** và gửi dạng JSON:
+thứ tự** và gửi dạng danh sách đánh số:
 
-```json
-{"segments": [{"id": 1, "text": "..."}, {"id": 2, "text": "..."}]}
+```
+**1** đoạn text thứ nhất
+**2** đoạn text thứ hai
 ```
 
-Model phải trả lại đúng cấu trúc đó với đúng các id. Mọi câu trả lời đều được
-kiểm tra trước khi ghi:
+Model phải trả lại đúng danh sách đó: đúng số dòng, đúng số thứ tự. Dạng JSON
+(`{"segments":[{"id":1,"text":"..."}]}`) vẫn được chấp nhận, nhưng danh sách
+đánh số là thứ model tái tạo ổn định nhất — ngắn hơn, và mất dòng là thấy ngay.
+Mọi câu trả lời đều được kiểm tra trước khi ghi:
 
-- **thiếu id** → chỉ đoạn đó được gửi lại
-- **thừa / trùng / đánh số lại id** → báo trong log, không bao giờ ghi vào sách
+- **thiếu số, hoặc ít dòng hơn yêu cầu** → chỉ những đoạn đó được gửi lại
+- **thừa / trùng / đánh số lại** → báo trong log, không bao giờ ghi vào sách
 - **giá trị rỗng hoặc có HTML** → đoạn đó được gửi lại
 - pinyin và calque Hán-Việt từng chữ vẫn bị chặn **theo từng đoạn** (giữ nguyên
   guard cũ), retry chỉ đúng tên/marker sai
@@ -69,8 +72,9 @@ Sau đó text đã dịch được chèn lại vào markup đã lưu, nên tag, 
 request mặc định tối đa **2000 ký tự nguồn** và 80 đoạn
 (`translation.segment_translation`, và chỉnh được cho từng job ngay trên form
 tạo job — ô *Kích thước mỗi request (ký tự)*). Đoạn nào fail mãi (hoặc model
-không trả JSON nổi) sẽ được chuyển sang pipeline chunk cũ để retry dạng plain
-text — job không bao giờ bị treo.
+liên tục làm mất số thứ tự) sẽ được chuyển sang pipeline chunk cũ để retry dạng
+plain text — job không bao giờ bị treo, và số lần retry cho mỗi đoạn là có hạn
+(không lặp vô tận).
 
 Chế độ segment **không** sinh ảnh minh họa (đặt
 `translation.segment_translation.enabled: false` nếu cần).

@@ -6,14 +6,19 @@ corruption.  Every bad result then had to be inspected by hand as HTML.
 
 This module inverts that: the chapter is cut into *text runs* (everything
 outside ``<`` ... ``>``), numbered in reading order, and the markup is kept
-aside as an ordered list of pieces.  The model sees only JSON::
+aside as an ordered list of pieces.  The model sees only numbered text::
 
-    {"segments": [{"id": 1, "text": "..."}, {"id": 2, "text": "..."}]}
+    **1** first piece
+    **2** second piece
 
-and returns the same shape.  Reassembly is a pure substitution of returned
-text back into the stored markup, so the HTML cannot be corrupted by the
-model — no tag is ever sent to it, and an id that is missing from the answer
-is detected before anything is written (see ``parse_segment_output``).
+and must return the same numbered list (JSON is still accepted as a fallback
+because some models insist on it).  A numbered list is cheaper than JSON, the
+line count is visually obvious, and it is what models reproduce most reliably.
+
+Reassembly is a pure substitution of returned text back into the stored markup,
+so the HTML cannot be corrupted by the model — no tag is ever sent to it, and a
+number that is missing, repeated or extra is detected before anything is
+written (see ``parse_segment_output``).
 
 Public API::
 
@@ -21,7 +26,7 @@ Public API::
 
     doc = segment_html(chapter_html)
     for group in build_requests(doc.translatable):
-        payload = build_payload(group)          # JSON string for the model
+        payload = build_payload(group)          # "**1** …" lines for the model
         answer = parse_segment_output(out, [s.id for s in group])
     final_html = doc.assemble({1: "Xin chào", 2: "Thế giới"})
 """
@@ -49,14 +54,20 @@ BLOCK_TAGS = frozenset(
 # Their content is code/CSS, never prose: copied through untouched.
 RAW_TEXT_TAGS = frozenset({"script", "style"})
 
-# Request caps. 2000 source characters is ~40 short text segments: a size the
-# model can answer with valid JSON reliably (a bigger batch makes it drop,
-# merge or renumber ids). Overridable per job / in config.yaml.
+# Request caps. 2000 source characters is ~40 short text segments: the size a
+# model still answers with one numbered line per segment (a bigger batch makes
+# it drop, merge or renumber lines). Overridable per job / in config.yaml.
 DEFAULT_SEGMENT_MAX_CHARS = 2000
 DEFAULT_SEGMENT_MAX_SEGMENTS = 80
 MAX_REQUEST_CHARS = DEFAULT_SEGMENT_MAX_CHARS
 MAX_SEGMENTS_PER_REQUEST = DEFAULT_SEGMENT_MAX_SEGMENTS
-SEGMENT_JSON_OVERHEAD = 16
+# Per-segment cost of the wire format ("**12** " + a newline).
+SEGMENT_LINE_OVERHEAD = 16
+SEGMENT_JSON_OVERHEAD = SEGMENT_LINE_OVERHEAD   # kept for older callers
+
+# Wire format: one marker line per segment, e.g. ``**1** Translation here``.
+SEGMENT_MARKER_OPEN = "**"
+SEGMENT_MARKER_CLOSE = "**"
 
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 _TAG_NAME_RE = re.compile(r"<\s*(/?)\s*([A-Za-z][A-Za-z0-9:._-]*)")
@@ -65,6 +76,14 @@ _ENTITY_RE = re.compile(
 )
 _LINE_ID_RE = re.compile(r'^\s*"?(\d{1,7})"?\s*(?:[:=|\t]|->|\))\s*(.*?)\s*,?\s*$')
 _FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$")
+# Marker shapes accepted at the start of a line; group 1 is the id, 2 the text.
+_MARKER_PATTERNS = (
+    re.compile(r"^\*\*\s*(\d{1,7})\s*[:.\-–]?\s*\*\*\s*(.*)$"),
+    re.compile(r"^\[\s*(\d{1,7})\s*\]\s*[:.\-–]?\s*(.*)$"),
+    re.compile(r"^#\s*(\d{1,7})\b\s*[:.\-–]?\s*(.*)$"),
+    re.compile(r"^(\d{1,7})\s*[.):\-–]\s+(.*)$"),
+    re.compile(r"^(\d{1,7})\s*[:=|\t]\s*(.*)$"),
+)
 _ID_KEYS = ("id", "i", "n", "index", "so", "stt")
 _TEXT_KEYS = ("text", "translation", "translated", "vi", "target", "output", "value")
 
@@ -344,7 +363,7 @@ def build_requests(
         block_cut = 0
         hard_cut = 0
         for offset, segment in enumerate(pending):
-            cost = len(segment.core) + SEGMENT_JSON_OVERHEAD
+            cost = len(segment.core) + SEGMENT_LINE_OVERHEAD
             if current and (size + cost > max_chars or len(current) >= max_segments):
                 break
             current.append(segment)
@@ -364,15 +383,26 @@ def build_requests(
     return groups
 
 
-def build_payload(segments: Iterable[Segment]) -> str:
-    """JSON string sent to the model for one request."""
-    payload = {
-        "segments": [
-            {"id": segment.id, "text": segment.core}
-            for segment in segments
-        ]
-    }
-    return json.dumps(payload, ensure_ascii=False)
+def build_payload(segments: Iterable[Segment], *, as_json: bool = False) -> str:
+    """One request body: numbered text lines (default) or JSON.
+
+    Numbered lines are the default because they are what models reproduce most
+    reliably: one short marker per segment, no braces or quoting to get wrong,
+    and the count is visible at a glance (``**1** … `` to ``**N** …``).
+    """
+    items = list(segments)
+    if as_json:
+        payload = {
+            "segments": [
+                {"id": segment.id, "text": segment.core}
+                for segment in items
+            ]
+        }
+        return json.dumps(payload, ensure_ascii=False)
+    return "\n".join(
+        f"{SEGMENT_MARKER_OPEN}{segment.id}{SEGMENT_MARKER_CLOSE} {segment.core}"
+        for segment in items
+    )
 
 
 def _json_candidates(text: str) -> Iterable[str]:
@@ -490,35 +520,100 @@ def _normalize_payload(data) -> tuple[dict[int, str], set[int]]:
     return mapping, duplicates
 
 
-def _parse_lines(text: str) -> dict[int, str]:  # noqa: D401 - see callers
-    """Last-resort parse of ``12: câu dịch`` style answers (no JSON at all)."""
-    mapping: dict[int, str] = {}
-    for line in text.splitlines():
-        line = line.strip().strip(",")
-        if not line:
-            continue
-        match = _LINE_ID_RE.match(line)
+def _marker_id(line: str, max_id: int) -> tuple[int, str] | None:
+    """``(id, text)`` when *line* starts with a segment marker, else None.
+
+    Accepts the formats models actually produce: ``**3** text``, ``**3:** text``,
+    ``[3] text``, ``#3 text``, ``3. text``, ``3) text``, ``3: text``, ``3 - text``.
+    A number is only a marker when it is a plausible segment id (``1..max_id``),
+    so a translation that happens to start with a year (``1990. Năm đó …``) stays
+    text instead of being read as a renumbering.
+    """
+    stripped = line.strip()
+    if not stripped:
+        return None
+    for pattern in _MARKER_PATTERNS:
+        match = pattern.match(stripped)
         if not match:
             continue
         seg_id = int(match.group(1))
-        value = match.group(2).strip()
-        if value.startswith("{") or value.startswith("["):
-            continue
-        if seg_id in mapping:
-            continue
-        mapping[seg_id] = value
-    return mapping
+        if seg_id < 1 or seg_id > max_id:
+            return None
+        return seg_id, match.group(2).strip().rstrip("*").strip()
+    return None
 
 
-def _load_payload(output: str) -> tuple[dict[int, str], set[int]]:
+def _parse_numbered(
+    text: str, max_id: int, slack: int = 0
+) -> tuple[dict[int, str], set[int], int]:
+    """Parse ``**N** text`` answers -> (mapping, duplicates, block count).
+
+    Only ids inside ``1..max_id + slack`` count as markers (a little slack above
+    the highest expected id lets a renumbered/duplicated answer be reported as
+    an extra instead of being glued into the previous segment as text).  Wrapped
+    lines continue the current segment; the first value for an id wins and a
+    repeated id is reported as a duplicate.  Prose before the first marker is
+    ignored.
+    """
+    mapping: dict[int, str] = {}
+    duplicates: set[int] = set()
+    blocks = 0
+    current: int | None = None
+    parts: list[str] = []
+
+    def flush() -> None:
+        nonlocal blocks
+        if current is None:
+            return
+        value = " ".join(part for part in parts if part).strip().rstrip("*").strip()
+        if not value:
+            return
+        if current in mapping:
+            duplicates.add(current)
+            return
+        mapping[current] = value
+        blocks += 1
+
+    for raw_line in (text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("```"):
+            continue
+        marker = _marker_id(line, max_id + slack)
+        if marker is None:
+            if current is not None:
+                parts.append(line)
+            continue
+        flush()
+        current, first = marker
+        parts = [first]
+    flush()
+    return mapping, duplicates, blocks
+
+
+def _load_payload(
+    output: str, expected_ids: Iterable[int] | None = None
+) -> tuple[dict[int, str], set[int], int]:
+    """Read a model answer -> (mapping, duplicates, block count).
+
+    Numbered lines are parsed first (the format we ask for), JSON is accepted
+    as a fallback.  Nothing is raised here: a non-empty answer without numbers
+    simply yields an empty mapping, so the caller can report every expected id
+    as missing (and retry them) instead of failing without details.
+    """
     text = (output or "").strip()
-    if not text:
-        raise SegmentMapError("model returned an empty answer")
+    ids = list(expected_ids or [])
+    max_id = max(ids) if ids else 10_000
+    slack = len(ids) if ids else 10
 
     candidates = [text]
     stripped = _FENCE_RE.sub("", text).strip()
     if stripped and stripped != text:
         candidates.insert(0, stripped)
+
+    for candidate in candidates:
+        mapping, duplicates, blocks = _parse_numbered(candidate, max_id, slack)
+        if mapping:
+            return mapping, duplicates, blocks
 
     for candidate in candidates:
         for chunk in _json_candidates(candidate):
@@ -528,12 +623,9 @@ def _load_payload(output: str) -> tuple[dict[int, str], set[int]]:
                 continue
             mapping, duplicates = _normalize_payload(data)
             if mapping:
-                return mapping, duplicates
+                return mapping, duplicates, len(mapping) + len(duplicates)
 
-    mapping = _parse_lines(stripped or text)
-    if mapping:
-        return mapping, set()
-    raise SegmentMapError("model answer is not segment JSON")
+    return {}, set(), 0
 
 
 def parse_segment_output(
@@ -542,13 +634,21 @@ def parse_segment_output(
 ) -> dict[int, str]:
     """Parse *output* and validate it maps exactly onto *expected_ids*.
 
-    Duplicate and extra ids are reported through the exception object but are
-    not fatal on their own (the caller only needs the expected ids); missing,
-    empty or structurally broken entries are fatal for those ids so they can
-    be retried.
+    The contract is checked on three levels, because a model that loses the
+    numbers is the failure mode that silently corrupts a book:
+
+    1. every expected id must be present with non-empty, markup-free text;
+    2. the answer must contain exactly ``len(expected)`` numbered blocks —
+       dropping or repeating a block is a count mismatch even when the ids that
+       do appear are valid;
+    3. ids outside the request are reported as extras.
+
+    Missing/empty/HTML ids are fatal for those ids (``retry_ids()``), and the
+    ids that did parse are kept in ``partial`` so only the broken ones are asked
+    for again.  Nothing here loops: the caller bounds the retries.
     """
     expected = list(expected_ids)
-    mapping, duplicates = _load_payload(output)
+    mapping, duplicates, blocks = _load_payload(output, expected)
 
     values: dict[int, str] = {}
     missing: list[int] = []
@@ -568,8 +668,14 @@ def parse_segment_output(
         values[seg_id] = value
 
     extra = sorted(set(mapping) - set(expected))
-    if missing or empty or invalid:
+    # Count verification: one numbered block per requested id, no repeats.
+    count_mismatch = bool(expected) and (blocks != len(expected) or bool(duplicates))
+    if missing or empty or invalid or count_mismatch:
         parts = []
+        if count_mismatch:
+            parts.append(
+                f"expected {len(expected)} numbered blocks, got {blocks}"
+            )
         if missing:
             parts.append(f"missing ids: {_preview(missing)}")
         if empty:
@@ -581,7 +687,7 @@ def parse_segment_output(
         if duplicates:
             parts.append(f"duplicate ids: {_preview(sorted(duplicates))}")
         raise SegmentMapError(
-            "model answer does not cover the requested segments ("
+            "model answer does not match the requested segments ("
             + "; ".join(parts)
             + ")",
             missing=missing,

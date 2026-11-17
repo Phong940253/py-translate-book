@@ -1204,10 +1204,11 @@ class Translator:
     ) -> str:
         lang = to_lang or "the target language"
         contract = (
-            'Reply with ONE JSON object: {"segments": [{"id": <id>, '
-            '"text": "<translation>"}, ...]}\n'
-            "- exactly the ids of the input below, each exactly once;\n"
-            "- JSON only: no prose, no markdown, no code fences.\n"
+            "Reply in the SAME numbered format: one line per number, same digits,\n"
+            "e.g. `**7** bản dịch`. Nothing before or after the list.\n"
+            "- exactly the numbers of the input below, each exactly once;\n"
+            "- the same number of lines as the input: no added, merged or\n"
+            "  dropped numbers, no blank lines.\n"
         )
         if reason == "pinyin":
             correction_block = ""

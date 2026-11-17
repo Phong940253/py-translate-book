@@ -14,8 +14,8 @@ editing `config.yaml`, and browsing illustrations.
 ## Features
 
 - **Translate EPUB** without ever sending HTML to the model: the chapter is cut
-  into numbered text segments (`{"segments":[{"id":1,"text":"..."}]}`) and put
-  back into the untouched markup by id. Missing/extra/duplicate ids are
+  into numbered text lines (`**1** first piece`, `**2** second piece`) and put
+  back into the untouched markup by number. Missing/extra/duplicate ids are
   detected and retried, so a chapter can never be silently corrupted; set
   `translation.segment_translation.enabled: false` for the legacy raw-HTML
   chunk pipeline.
@@ -50,17 +50,21 @@ editing `config.yaml`, and browsing illustrations.
 ## How a chapter is translated (segment mode)
 
 The model never sees your HTML. A chapter is cut into **numbered text
-segments** and sent as JSON:
+segments** and sent as a numbered list:
 
-```json
-{"segments": [{"id": 1, "text": "..."}, {"id": 2, "text": "..."}]}
+```
+**1** first piece of text
+**2** second piece of text
 ```
 
-The model must return the same shape with the same ids. Every answer is
-validated before anything is written:
+The model must return the same numbered list, one line per number, same count.
+JSON (`{"segments":[{"id":1,"text":"..."}]}`) is still accepted, but the
+numbered list is what models reproduce most reliably — it is shorter, and a lost
+line is obvious. Every answer is validated before anything is written:
 
-- **missing id** → only that segment is re-requested
-- **extra / duplicate / renumbered id** → reported in the log, never written
+- **missing number, or fewer lines than requested** → only those segments are
+  re-requested
+- **extra / duplicate / renumbered line** → reported in the log, never written
 - **empty value or HTML inside a value** → that segment is re-requested
 - pinyin names and word-by-word Hán-Việt calque are still rejected per segment
   (same guards as before), and the retry points at the offending names/markers
@@ -70,8 +74,9 @@ attributes, `koboSpan` ids, illustrations and `<script>`/`<style>` blocks cannot
 change. Requests are capped at **2000 source characters** and 80 segments by
 default (`translation.segment_translation`, and per job on the create-job form,
 field *Request size (characters)*). A segment that keeps failing (or a model
-that cannot produce JSON) is handed to the old chunk pipeline, which retries it
-as plain text — so a job always progresses.
+that keeps dropping the numbers) is handed to the old chunk pipeline, which
+retries it as plain text — so a job always progresses, and the per-segment retry
+count is bounded (no endless loop).
 
 Illustration generation is skipped in segment mode (set
 `translation.segment_translation.enabled: false` to use it).

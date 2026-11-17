@@ -13,6 +13,7 @@ Covers:
 """
 import json
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -147,36 +148,171 @@ class TestParseSegmentOutput(unittest.TestCase):
             parse_segment_output("I cannot do that.", [1])
 
 
-class _JsonEngine(TranslationEngine):
-    """Answers segment requests in the requested JSON shape."""
+class TestNumberedFormat(unittest.TestCase):
+    """The wire format is ``**N** text`` — the count must be verified.
 
-    def __init__(self, marker="VI", drop_first_time=None, refuse_ids=()):
+    Losing the numbers is the failure mode that silently corrupts a book, so
+    every shape that does not carry exactly one block per requested id has to
+    be rejected (and therefore retried with a bounded budget).
+    """
+
+    def test_payload_is_one_marker_line_per_segment(self):
+        payload = build_payload(
+            [Segment(id=1, text=" 你好 "), Segment(id=2, text="再见")]
+        )
+        self.assertEqual(payload, "**1** 你好\n**2** 再见")
+        self.assertEqual(len(payload.splitlines()), 2)
+
+    def test_json_payload_is_still_available(self):
+        payload = build_payload([Segment(id=1, text="你好")], as_json=True)
+        self.assertIn('"segments"', payload)
+
+    def test_marker_variants_are_accepted(self):
+        expected = {1: "a", 2: "b"}
+        for out in (
+            "**1** a\n**2** b",
+            "**1:** a\n**2:** b",
+            "[1] a\n[2] b",
+            "#1 a\n#2 b",
+            "1. a\n2. b",
+            "1) a\n2) b",
+            "1: a\n2: b",
+            "1 - a\n2 - b",
+            "```\n**1** a\n**2** b\n```",
+            "Here you go:\n**1** a\n**2** b",
+            "**2** b\n**1** a",                     # order does not matter
+            "**1** a\n**2** b\n",
+        ):
+            with self.subTest(out=out):
+                self.assertEqual(parse_segment_output(out, [1, 2]), expected)
+
+    def test_wrapped_line_continues_the_same_segment(self):
+        out = "**1** một câu rất\ndài xuống dòng\n**2** hai"
+        self.assertEqual(
+            parse_segment_output(out, [1, 2]),
+            {1: "một câu rất dài xuống dòng", 2: "hai"},
+        )
+
+    def test_number_at_line_start_is_text_not_a_marker(self):
+        # A year far outside the requested id range must not split a segment.
+        out = "**1** Năm 1990. Tôi ra đời\n**2** 1991. Năm sau"
+        self.assertEqual(
+            parse_segment_output(out, [1, 2]),
+            {1: "Năm 1990. Tôi ra đời", 2: "1991. Năm sau"},
+        )
+
+    def test_lost_numbers_are_rejected_not_silently_zipped(self):
+        # The model translated everything but dropped the numbering: mapping by
+        # position would look fine and corrupt the chapter, so it must fail.
+        out = "Xin chào\nThế giới"
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output(out, [1, 2])
+        self.assertEqual(ctx.exception.missing, [1, 2])
+        self.assertEqual(ctx.exception.retry_ids(), [1, 2])
+        self.assertEqual(ctx.exception.partial, {})
+
+    def test_count_mismatch_is_rejected_even_when_ids_are_valid(self):
+        # Two paragraphs merged into one line: id 2 is simply gone.
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output("**1** a", [1, 2])
+        self.assertIn("expected 2 numbered blocks, got 1", str(ctx.exception))
+        self.assertEqual(ctx.exception.missing, [2])
+        self.assertEqual(ctx.exception.retry_ids(), [2])
+        self.assertEqual(ctx.exception.partial, {1: "a"})
+
+    def test_extra_block_is_rejected(self):
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output("**1** a\n**2** b\n**3** c", [1, 2])
+        self.assertEqual(ctx.exception.extra, [3])
+        self.assertEqual(ctx.exception.partial, {1: "a", 2: "b"})
+
+    def test_repeated_block_is_rejected(self):
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output("**1** a\n**1** b\n**2** c", [1, 2])
+        self.assertEqual(ctx.exception.duplicates, [1])
+
+    def test_empty_and_html_values_are_rejected(self):
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output("**1** a\n**2**", [1, 2])
+        self.assertEqual(ctx.exception.missing, [2])
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output("**1** <b>a</b>\n**2** b", [1, 2])
+        self.assertEqual(ctx.exception.invalid, [1])
+
+    def test_count_is_checked_for_a_large_request(self):
+        ids = list(range(1, 41))
+        lines = [f"**{i}** texte {i}" for i in ids]
+        self.assertEqual(len(parse_segment_output("\n".join(lines), ids)), 40)
+        with self.assertRaises(SegmentMapError) as ctx:
+            parse_segment_output("\n".join(lines[:-1]), ids)
+        self.assertEqual(ctx.exception.missing, [40])
+
+
+def numbered_request(text: str) -> list:
+    """Read the ``**N** text`` request the translator sends (test helper)."""
+    body = text.split("Input:")[-1]
+    rows = []
+    for line in body.splitlines():
+        match = re.match(r"^\*\*(\d+)\*\*\s*(.*)$", line.strip())
+        if match:
+            rows.append((int(match.group(1)), match.group(2)))
+    return rows
+
+
+class _SegmentEngine(TranslationEngine):
+    """Answers segment requests in the numbered format the prompt asks for."""
+
+    def __init__(self, marker="VI", drop_first_time=None, refuse_ids=(), answer=None):
         super().__init__(from_lang="zh", to_lang="vi")
         self.marker = marker
         self.drop_first_time = drop_first_time
         self.refuse_ids = set(refuse_ids)
+        self.answer = answer        # callable(rows, call_number) -> answer text
         self.calls = 0
         self.payloads = []
         self.modes = []
+        self.requests = []
 
     def translate(self, text):
         self.calls += 1
         self.modes.append(self.prompt_mode)
-        start = text.rfind('{"segments"')
-        if start == -1:
+        rows = numbered_request(text)
+        if not rows:
             # Plain-text handoff from the chunk pipeline.
             return f"{self.marker}_PLAIN:{text.strip()}"
-        payload = json.loads(text[start:].split("\n\nInput:")[0].strip())
-        self.payloads.append([seg["id"] for seg in payload["segments"]])
+        self.requests.append(rows)
+        self.payloads.append([seg_id for seg_id, _ in rows])
+        if self.answer is not None:
+            return self.answer(rows, self.calls)
         dropped = self.drop_first_time if self.calls == 1 else None
-        entries = []
-        for seg in payload["segments"]:
-            if seg["id"] in self.refuse_ids:
+        lines = []
+        for seg_id, seg_text in rows:
+            if seg_id in self.refuse_ids or seg_id == dropped:
                 continue
-            entries.append({"id": seg["id"], "text": f"{self.marker}:{seg['text']}"})
-        if dropped is not None and entries:
-            entries = [entry for entry in entries if entry["id"] != dropped]
-        return json.dumps({"segments": entries}, ensure_ascii=False)
+            lines.append(f"**{seg_id}** {self.marker}:{seg_text}")
+        return "\n".join(lines)
+
+
+class _JsonEngine(_SegmentEngine):
+    """The JSON answer shape must keep working (older/other prompts)."""
+
+    def translate(self, text):
+        self.calls += 1
+        self.modes.append(self.prompt_mode)
+        rows = numbered_request(text)
+        if not rows:
+            return f"{self.marker}_PLAIN:{text.strip()}"
+        self.requests.append(rows)
+        self.payloads.append([seg_id for seg_id, _ in rows])
+        return json.dumps(
+            {
+                "segments": [
+                    {"id": seg_id, "text": f"{self.marker}:{seg_text}"}
+                    for seg_id, seg_text in rows
+                ]
+            },
+            ensure_ascii=False,
+        )
 
 
 class TestTranslatorSegmentMode(unittest.TestCase):
@@ -200,7 +336,7 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertEqual(set(engine.modes), {"segments"})
 
     def test_missing_id_is_requested_again_alone(self):
-        engine = _JsonEngine(drop_first_time=1)
+        engine = _SegmentEngine(drop_first_time=1)
         t = Translator(engine, consistency_config={})
         with mock.patch("time.sleep"):
             out = t.translate_html(
@@ -215,7 +351,7 @@ class TestTranslatorSegmentMode(unittest.TestCase):
 
     def test_stuck_segment_is_handed_to_the_chunk_pipeline(self):
         # id 3 never comes back -> after two rejections the chunk path takes it.
-        engine = _JsonEngine(refuse_ids={3})
+        engine = _SegmentEngine(refuse_ids={3})
         t = Translator(engine, consistency_config={})
         with mock.patch("time.sleep"):
             out = t.translate_html(
@@ -244,6 +380,81 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertIn("xin chào", out)
 
 
+class TestBoundedRetry(unittest.TestCase):
+    """An answer that keeps losing ids must never retry forever.
+
+    Segment mode has three bounded stages: per-id retry (2 rejections), group
+    halving (2 consecutive empty answers), then a handoff to the chunk pipeline,
+    which owns its own attempts cap.  These tests pin the call budget down.
+    """
+
+    HTML = "<div><p>第一段</p><p>第二段</p><p>第三段</p></div>"
+
+    def _run(self, engine):
+        t = Translator(engine, consistency_config={})
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(f"<html><body>{self.HTML}</body></html>", "html.parser"),
+                chapter_number=1,
+            )
+        return t, out
+
+    def test_answers_without_numbers_terminate(self):
+        # Model translates but never numbers the lines: unparsable every time.
+        engine = _SegmentEngine(answer=lambda rows, call: "bản dịch không số")
+        t, out = self._run(engine)
+        self.assertGreaterEqual(t.stats["segment_map_errors"], 1)
+        # every segment ends up with text (handoff), nothing is lost
+        self.assertIn("第一段", out)
+        self.assertLessEqual(engine.calls, 3 * t.stats["segments_total"] + 4)
+
+    def test_numbering_only_some_ids_terminates(self):
+        # Only id 1 is ever returned: the other ids must be handed off, not
+        # re-requested in an endless loop.
+        engine = _SegmentEngine(
+            answer=lambda rows, call: "\n".join(
+                f"**{seg_id}** VI:{seg_text}" for seg_id, seg_text in rows if seg_id == 1
+            )
+        )
+        t, out = self._run(engine)
+        self.assertGreaterEqual(t.stats["segment_handoffs"], 1)
+        self.assertIn("VI:第一段", out)
+        self.assertLessEqual(engine.calls, 40)
+
+    def test_repeated_ids_terminate(self):
+        # Model repeats the first number for every line (ids are "lost").
+        engine = _SegmentEngine(answer=lambda rows, call: "**1** VI:sai")
+        t, out = self._run(engine)
+        self.assertGreaterEqual(t.stats["segment_map_errors"], 1)
+        self.assertLessEqual(engine.calls, 40)
+        self.assertIn("第二段", out)          # unfixable text stays as the source
+
+    def test_huge_batch_of_missing_ids_still_covers_everything(self):
+        # 40 segments, answers always one short: the count check must keep
+        # asking, see progress, and finish with every segment translated.
+        html = "<div>" + "".join(f"<p>câu {i}</p>" for i in range(1, 41)) + "</div>"
+        engine = _SegmentEngine(
+            answer=lambda rows, call: "\n".join(
+                f"**{seg_id}** VI:{seg_text}"
+                for seg_id, seg_text in rows
+                if seg_id != rows[0][0]
+            )
+        )
+        t = Translator(engine, consistency_config={})
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(f"<html><body>{html}</body></html>", "html.parser"),
+                chapter_number=1,
+            )
+        self.assertLessEqual(engine.calls, 120)
+        # 39 came back with numbers, the stubborn one was handed to the chunk
+        # pipeline: nothing is lost and the loop still terminated.
+        self.assertEqual(out.count("VI:câu"), 39)
+        self.assertEqual(out.count("VI_PLAIN:câu"), 1)
+        self.assertEqual(t.stats["segments_translated"], 40)
+        self.assertEqual(t.stats["segment_handoffs"], 1)
+
+
 class TestSegmentGuards(unittest.TestCase):
     """Pinyin and Hán-Việt calque stay rejected in segment mode too."""
 
@@ -263,30 +474,11 @@ class TestSegmentGuards(unittest.TestCase):
         )
 
     def test_pinyin_segment_is_rejected_and_retried(self):
-        class Engine(_JsonEngine):
-            def translate(self, text):
-                self.calls += 1
-                self.payloads.append(None)
-                start = text.rfind('{"segments"')
-                payload = json.loads(text[start:].split("\n\nInput:")[0].strip())
-                if self.calls == 1:
-                    return json.dumps(
-                        {"segments": [
-                            {"id": seg["id"], "text": "Bai Qing Xia đi tới"}
-                            for seg in payload["segments"]
-                        ]},
-                        ensure_ascii=False,
-                    )
-                return json.dumps(
-                    {"segments": [
-                        {"id": seg["id"], "text": "Bạch Thanh Hạ đi tới"}
-                        for seg in payload["segments"]
-                    ]},
-                    ensure_ascii=False,
-                )
+        def answer(rows, call):
+            name = "Bai Qing Xia" if call == 1 else "Bạch Thanh Hạ"
+            return "\n".join(f"**{seg_id}** {name} đi tới" for seg_id, _ in rows)
 
-        engine = Engine()
-        engine.payloads = []
+        engine = _SegmentEngine(answer=answer)
         t = self._translator(engine)
         with mock.patch("time.sleep"):
             out = t.translate_html(
@@ -328,7 +520,8 @@ class TestEnginePromptModes(unittest.TestCase):
         self.assertIn("Tag safety protocol", engine.system_prompt())
         engine.set_prompt_mode("segments")
         prompt = engine.system_prompt()
-        self.assertIn('{"segments"', prompt)
+        self.assertIn("**1**", prompt)
+        self.assertIn("SEGMENT CONTRACT", prompt)
         self.assertNotIn("Tag safety protocol", prompt)
         engine.set_prompt_mode("html")
         self.assertIn("Tag safety protocol", engine.system_prompt())
@@ -341,7 +534,7 @@ class TestEnginePromptModes(unittest.TestCase):
         engine = Engine("zh", "vi")
         engine.set_prompt_mode("segments")
         wrapped = engine.build_contextual_input(
-            '{"segments": []}', chapter_rules="rules", previous_translated=["a"]
+            "**1** 你好", chapter_rules="rules", previous_translated=["a"]
         )
         self.assertIn("<CURRENT_SEGMENTS>", wrapped)
         self.assertIn("<CHAPTER_RULES>", wrapped)

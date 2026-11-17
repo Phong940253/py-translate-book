@@ -110,9 +110,12 @@ class TestRunTranslationCore(unittest.TestCase):
             from_chapter=1,
             to_chapter=1,
         )
-        # segment mode is on by default: the engine only ever sees JSON
+        # segment mode is on by default: the engine only ever sees numbered
+        # text lines (no HTML, no JSON envelope).
         self.assertTrue(engine.seen)
-        self.assertTrue(all('{"segments"' in text for text in engine.seen))
+        for text in engine.seen:
+            self.assertNotIn("<p>", text)
+            self.assertRegex(text, r"\*\*\d+\*\* ")
 
     def test_per_job_segment_size_override(self):
         engine = RecordingEngine()
