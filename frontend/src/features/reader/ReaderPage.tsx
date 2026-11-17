@@ -196,8 +196,6 @@ export function ReaderPage() {
   const [hitIndex, setHitIndex] = useState(0);
   const [pendingQuery, setPendingQuery] = useState<{ q: string; ch: number } | null>(null);
   const [cacheChapters, setCacheChapters] = useState(50);
-  // Set when a pre-render was clamped to the translated part of the book.
-  const [cacheNote, setCacheNote] = useState<string | null>(null);
   const [showCachedChapters, setShowCachedChapters] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -404,14 +402,7 @@ export function ReaderPage() {
 
   const startCache = useMutation({
     mutationFn: () => startTtsCache(path, chapter!, cacheChapters, tts.voice),
-    onSuccess: (data) => {
-      const skipped = data.skipped_untranslated || 0;
-      const upto = data.job?.translated_upto;
-      setCacheNote(
-        skipped > 0 && upto
-          ? `Chỉ render tới chương ${upto} — ${skipped} chương sau chưa dịch xong.`
-          : null,
-      );
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
@@ -1368,7 +1359,7 @@ export function ReaderPage() {
                 {cacheJob ? (
                   <div className="mt-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-muted">
-                      <span>{cacheJob.state === "running" ? `Đang render chương ${cacheJob.ch_now || "…"}` : cacheJob.state}</span>
+                      <span>{cacheJob.state === "running" ? (cacheJob.waiting_chapter ? `Chờ dịch chương ${cacheJob.waiting_chapter}…` : `Đang render chương ${cacheJob.ch_now || "…"}`) : cacheJob.state}</span>
                       <span>{cacheJob.ch_done || 0}/{cacheJob.chapters || 0} ch · ETA {formatEta(cacheJob.eta)}</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full bg-accent transition-all" style={{ width: `${cachePercent}%` }} /></div>
@@ -1383,7 +1374,9 @@ export function ReaderPage() {
                   <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>
                   <button className="btn btn-ghost min-h-8 px-2 text-xs text-red-300" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>Xoá</button>
                 </div>
-                {cacheNote ? <p className="mt-2 text-xs text-warning">{cacheNote}</p> : null}
+                {cacheJob?.skipped_chapters?.length ? (
+                  <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>
+                ) : null}
                 {startCache.isError ? <p className="mt-2 text-xs text-danger">{startCache.error instanceof Error ? startCache.error.message : "Không bắt đầu được cache."}</p> : null}
               </section>
 

@@ -381,10 +381,12 @@ export type TtsCacheJob = {
   eta?: number | null;
   elapsed?: number;
   error?: string | null;
-  /** chapters of the requested range left out because they are untranslated */
-  skipped_untranslated?: number;
-  /** last chapter that has a translation (the clamp target) */
-  translated_upto?: number | null;
+  /** chapter the job is waiting for the translator to reach */
+  waiting_chapter?: number | null;
+  /** chapters skipped because they still had no translation */
+  skipped_chapters?: number[];
+  /** engine instances used in parallel */
+  workers?: number;
 };
 
 export type TtsCacheStatus = {
@@ -574,7 +576,7 @@ export function inspectTtsCacheChapters(path: string, voice?: string | null) {
 }
 
 export function startTtsCache(path: string, ch: number, chapters: number, voice?: string | null) {
-  return request<{ job: TtsCacheJob; skipped_untranslated?: number }>(
+  return request<{ job: TtsCacheJob }>(
     "/api/tts/cache/start",
     {
       method: "POST",

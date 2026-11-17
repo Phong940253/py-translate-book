@@ -258,9 +258,12 @@ Mở **http://127.0.0.1:5000/v2/**.
   Muốn nhanh hơn nữa: `Vieneu(precision="int8")` (thư viện ghi ~3x, cần CPU có
   VNNI và phải copy thư mục `onnx_int8` ra đĩa) và `Vieneu(mode="v3nano")`
   (24 kHz, model nhỏ hơn nhiều, phát âm kém hơn).
-- **Tạo trước cache giọng đọc** (Pre-render) chỉ chạy tới chương đã dịch xong:
-  dải chương được cắt theo checkpoint + quét chữ Hán/CJK trong EPUB, và nếu
-  chương bắt đầu chưa dịch thì từ chối (409) thay vì đọc audio tiếng gốc.
+- **Tạo trước cache giọng đọc** (Pre-render) **không kiểm tra gì khi bấm nút**: job
+  nhận đủ dải chương, rồi ngay trước khi render từng chương mới xem chương đó đã
+  dịch xong chưa — nếu chưa thì **chờ** job dịch chạy tới (theo dõi qua
+  `<sách>.checkpoint.json`) và render tiếp. Chỉ bỏ qua chương khi đã chờ
+  `PYTB_TTS_WAIT` giây mà không có tiến độ (mặc định 900). Nhờ vậy bấm render
+  1→100 lúc dịch mới tới 26 vẫn đúng: render 1–26, rồi 27–100 khi bản dịch tới.
 - BGM hỗ trợ phát local, lưu âm lượng/loop, tên dài và import YouTube bằng
   `yt-dlp` + `ffmpeg` (`bestaudio`, MP3 192 kbps).
 - Build output `webui/static/v2/` bị git-ignore; chạy lại `npm run build` sau khi

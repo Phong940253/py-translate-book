@@ -1152,21 +1152,11 @@ def api_tts_cache_start():
     try:
         job = reader.ENGINE.start_cache(doc, voice, ch, chapters,
                                         book=os.path.basename(doc.path))
-    except reader.NotTranslatedError as e:
-        # Never pre-render source-language audio: the range has to wait for
-        # the translation job to reach it.
-        return jsonify({
-            "error": str(e),
-            "code": "not_translated",
-            "translated_upto": e.translated_upto,
-            "ch": e.ch_from,
-        }), 409
     except RuntimeError as e:
         return jsonify({"error": str(e), "state": reader.ENGINE.state}), 503
     except ValueError as e:
         return jsonify({"error": str(e)}), 409
-    return jsonify({"job": job, "skipped_untranslated":
-                    job.get("skipped_untranslated", 0)})
+    return jsonify({"job": job})
 
 
 @app.route("/api/tts/cache/stop", methods=["POST"])

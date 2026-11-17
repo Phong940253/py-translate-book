@@ -56,9 +56,6 @@ def _pre_render_tts_chapter_cache(output_path: str, chapter: int, should_stop,
         ch_from=chapter,
         chapters=1,
         book=os.path.basename(output_path),
-        # This chapter was just translated: the output EPUB on disk may still
-        # be the previous copy, so the translated-upto scan would refuse it.
-        require_translated=False,
     )
     while cache_job.get("state") == "running":
         if should_stop():

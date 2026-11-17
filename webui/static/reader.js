@@ -2184,6 +2184,12 @@
       var pct = job.chars_total > 0 ? (job.chars_done * 100 / job.chars_total) : 0;
       ttsCacheBar(pct);
       var eta = job.eta ? ' · ' + fmt('read.cache_eta', { eta: fmtEta(job.eta) }) : '';
+      if (job.waiting_chapter) {
+        // Chapter not translated yet: the job waits for the translator instead
+        // of rendering source-language audio.
+        ttsCacheNote(fmt('read.cache_waiting', { ch: job.waiting_chapter }));
+        return;
+      }
       if (job.book && ttsCacheBookName() && job.book !== ttsCacheBookName()) {
         ttsCacheNote(fmt('read.cache_other', { name: job.book, pct: Math.round(pct) }) + eta);
       } else {
@@ -2234,7 +2240,15 @@
       }
       var msg = '';
       if (prev === 'running' && ttsCache.job) {
-        if (ttsCache.job.state === 'done') msg = i18n('read.cache_done');
+        if (ttsCache.job.state === 'done') {
+          msg = i18n('read.cache_done');
+          var skipped = ttsCache.job.skipped_chapters || [];
+          if (skipped.length) {
+            msg += ' · ' + fmt('read.cache_skipped', {
+              upto: skipped.join(', '), n: skipped.length
+            });
+          }
+        }
         else if (ttsCache.job.state === 'stopped') msg = i18n('read.cache_stopped');
         else if (ttsCache.job.state === 'error')
           msg = i18n('read.cache_error') + ' ' + (ttsCache.job.error || '');
@@ -2272,35 +2286,16 @@
     }).then(function (res) {
       return res.json().then(function (d) {
         ttsCache.busy = false;
-        if (!res.ok) {
-          var err = new Error((d && d.error) || ('HTTP ' + res.status));
-          err.code = d && d.code;
-          err.translatedUpto = d && d.translated_upto;
-          err.ch = d && d.ch;
-          throw err;
-        }
+        if (!res.ok) throw new Error((d && d.error) || ('HTTP ' + res.status));
         return d;
       });
     }).then(function (d) {
       ttsCache.job = d.job || null;
       ttsCachePaint();
-      // Part of the requested range had no translation yet: say so instead of
-      // silently rendering less than the user asked for.
-      if (d.skipped_untranslated > 0 && d.job) {
-        ttsCacheNote(fmt('read.cache_skipped', {
-          upto: d.job.translated_upto, n: d.skipped_untranslated
-        }));
-      }
       ttsCachePoll();
     }).catch(function (e) {
       ttsCache.busy = false;
-      if (e.code === 'not_translated') {
-        ttsCacheNote(fmt('read.cache_not_translated', {
-          ch: e.ch, upto: e.translatedUpto
-        }));
-      } else {
-        ttsCacheNote(i18n('read.cache_error') + ' ' + e.message);
-      }
+      ttsCacheNote(i18n('read.cache_error') + ' ' + e.message);
       ttsCacheButtons();
     });
   }

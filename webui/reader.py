@@ -61,28 +61,41 @@ _CACHE_MAX = 4
 # Parsed chapters kept per book (items + rendered HTML).
 _CH_CACHE_MAX = 8
 # A chapter that still reads as Chinese/Japanese was never translated: the
-# TTS cache must not spend minutes synthesizing source-language audio, so the
-# pre-render range is clamped to the chapters that already have a translation.
+# TTS cache must not spend minutes synthesizing source-language audio. The check
+# runs per chapter *while* the job renders, never up front: a translation job
+# writes its output EPUB chapter by chapter, so a range requested now may be
+# translated by the time the pre-render reaches it.
 _CJK_CHAR_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 
-def checkpoint_translated_upto(path: str):
-    """Last chapter a finished translation job wrote to ``path``, or None.
+def checkpoint_info(path: str):
+    """``<book>.checkpoint.json`` as ``{last_completed, completed, to_chapter}``.
 
-    ``<book>.checkpoint.json`` sits next to a translated output file and knows
-    how far the job got, which also covers books whose source language uses
-    Latin script (an unfinished English→Vietnamese book is still all Latin).
-    A corrupt or absent checkpoint simply returns None.
+    The translation job writes it next to its output file, once per finished
+    chapter, so it doubles as the progress signal a waiting pre-render polls.
+    Returns None when there is no (readable) checkpoint.
     """
     if not path:
         return None
     try:
         with open(f"{path}.checkpoint.json", "r", encoding="utf-8") as f:
             data = json.load(f)
-        done = int(data.get("last_completed_chapter") or 0)
     except (OSError, ValueError, TypeError, AttributeError):
         return None
-    return done if done > 0 else None
+    if not isinstance(data, dict):
+        return None
+
+    def _int(key):
+        try:
+            return int(data.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    return {
+        "last_completed": _int("last_completed_chapter"),
+        "completed": bool(data.get("completed")),
+        "to_chapter": _int("to_chapter"),
+    }
 
 
 def looks_untranslated(text: str) -> bool:
@@ -759,24 +772,18 @@ class BookDoc:
         )
         return not looks_untranslated(text)
 
-    def translated_upto(self, end):
-        """Highest chapter <= ``end`` that is translated, counting from 1.
+    def chapter_ready(self, n):
+        """True when chapter ``n`` has a translation to read aloud.
 
-        Stops at the first chapter that still reads as the source language, so
-        the answer is a contiguous range: an unfinished chapter N means N-1 is
-        the last playable one even if a later chapter was translated first.
-        Returns 0 when nothing in the range is translated.
+        The checkpoint wins (the job declared the chapter finished), otherwise
+        the chapter text is inspected: a chapter still written in Chinese has
+        no translation yet. Later chapters are judged on their own, so a gap in
+        the middle of a book never hides a finished chapter behind it.
         """
-        end = max(0, min(int(end), len(self.chapters)))
-        hint = checkpoint_translated_upto(getattr(self, "path", ""))
-        if hint is not None:
-            # The checkpoint is only an upper bound: the file on disk may lag
-            # behind it, so the text scan below still has the last word.
-            end = min(end, hint)
-        for n in range(1, end + 1):
-            if not self.chapter_is_translated(n):
-                return n - 1
-        return end
+        info = checkpoint_info(getattr(self, "path", ""))
+        if info and info["last_completed"] >= n:
+            return True
+        return self.chapter_is_translated(n)
 
     def doc_html(self, n):
         n = self._check(n)
@@ -2217,30 +2224,19 @@ class TTSEngine:
         }
 
     def start_cache(self, doc, voice, ch_from: int, chapters: int,
-                    book: str = "", require_translated: bool = True) -> dict:
+                    book: str = "") -> dict:
         """Start the background pre-render job; returns its first status.
 
-        ``require_translated`` clamps the range to chapters that already have a
-        translation (and refuses a range that starts inside the untranslated
-        part), so a pre-render never synthesizes source-language audio while a
-        job is still translating. Pass False for the per-chapter cache the
-        translation worker writes right after finishing a chapter.
+        The range is accepted as asked — nothing is validated up front. While
+        the job runs it checks each chapter just before rendering it and, when
+        that chapter has no translation yet, waits for the running translation
+        job to reach it (see ``TTSCacheJob``).
 
         Raises RuntimeError while the model is not ready, ValueError when the
-        disk cache is disabled, the range is untranslated, or another job is
-        already running.
+        disk cache is disabled or another job is already running.
         """
         if self.disk is None:
             raise ValueError("disk cache disabled")
-        skipped = 0
-        upto = ch_from + chapters - 1
-        scan = getattr(doc, "translated_upto", None)
-        if require_translated and scan is not None:
-            upto = scan(ch_from + chapters - 1)
-            if upto < ch_from:
-                raise NotTranslatedError(ch_from, upto)
-            skipped = ch_from + chapters - 1 - upto
-            chapters = upto - ch_from + 1
         with self._job_lock:
             job = self._job
             if job is not None and job.state == "running":
@@ -2249,8 +2245,6 @@ class TTSEngine:
             self._session(voice)          # RuntimeError while not ready
             job = TTSCacheJob(self, doc, voice, ch_from, chapters, book=book)
             job.workers = max(1, int(self.prefetch_workers))
-            job.skipped_untranslated = skipped
-            job.translated_upto = upto
             self._job = job
         threading.Thread(target=job.run, name="tts-cache", daemon=True).start()
         return job.status()
@@ -2318,18 +2312,6 @@ class TTSEngine:
         return self.cache_status()
 
 
-class NotTranslatedError(ValueError):
-    """The requested chapter range has no translation yet."""
-
-    def __init__(self, ch_from: int, translated_upto: int):
-        self.ch_from = ch_from
-        self.translated_upto = translated_upto
-        super().__init__(
-            f"chapter {ch_from} is not translated yet "
-            f"(translated up to chapter {translated_upto})"
-        )
-
-
 class TTSCacheJob:
     """Pre-render a chapter range into the disk cache (one MP3 + one index
     file per chapter).
@@ -2369,10 +2351,18 @@ class TTSCacheJob:
         self._synth_wall0 = None          # first synthesis start (rate base)
         self.workers = 1                  # engine instances used in parallel
         self._stop = threading.Event()
-        # Pre-renders clamp themselves to the translated part of the book; the
-        # UI reports how many chapters were left for later.
-        self.skipped_untranslated = 0
-        self.translated_upto = None
+        # A chapter with no translation yet is waited for, not refused: the
+        # translation job writes its output chapter by chapter, so it usually
+        # catches up long before the pre-render arrives. Everything below is
+        # tuned by tests (poll_interval) and by PYTB_TTS_WAIT otherwise.
+        try:
+            self.wait_timeout = max(
+                30.0, float(os.environ.get("PYTB_TTS_WAIT", "900") or 900))
+        except ValueError:
+            self.wait_timeout = 900.0
+        self.poll_interval = 5.0          # seconds between "translated yet?"
+        self.waiting_chapter = None       # chapter the job is waiting on
+        self.skipped_chapters = []        # untranslated chapters given up on
 
     def _estimate(self, n_from: int, n_to: int) -> int:
         """Spine char counts for ``[n_from, n_to)`` — refined with exact
@@ -2397,6 +2387,25 @@ class TTSCacheJob:
                     self.state = "stopped"
                     return
                 ch = self.ch_from + i
+                if not self._chapter_is_ready(ch):
+                    with self._plock:
+                        self.waiting_chapter = ch
+                    ready = self._wait_for_translation(ch)
+                    with self._plock:
+                        self.waiting_chapter = None
+                    if not ready:
+                        with self._plock:
+                            self.skipped_chapters.append(ch)
+                            self.ch_done += 1
+                            # the bar must still reach 100% without this chapter
+                            self.chars_total = max(
+                                self.chars_done,
+                                self.chars_total - int(
+                                    self.doc.chapters[ch - 1].get("chars") or 0))
+                        logging.info(
+                            "TTS pre-render: chapter %d has no translation yet "
+                            "— skipped", ch)
+                        continue
                 items = []
                 for it in self.doc.chapter(ch)["items"]:
                     if not isinstance(it, dict) or it.get("type") != "p":
@@ -2424,6 +2433,65 @@ class TTSCacheJob:
             self.error = f"{type(e).__name__}: {e}"
         finally:
             self.finished = time.time()
+
+    def _chapter_is_ready(self, ch) -> bool:
+        """True when chapter ``ch`` can be rendered from a translation."""
+        ready = getattr(self.doc, "chapter_ready", None)
+        if ready is None:                     # test doubles without the check
+            return True
+        try:
+            return bool(ready(ch))
+        except Exception:  # noqa: BLE001 — an unreadable chapter is not ready
+            return False
+
+    def _reload_doc(self) -> None:
+        """Re-open the book so a chapter written since the last check counts.
+
+        ``load_book`` caches by path+mtime, so this is a re-parse only when the
+        translation job rewrote the file.
+        """
+        loader = globals().get("load_book")
+        path = getattr(self.doc, "path", "")
+        if loader is None or not path:
+            return
+        try:
+            doc = loader(path)
+        except Exception:  # noqa: BLE001 — keep the current parse on a bad file
+            return
+        if doc is not None:
+            self.doc = doc
+
+    def _wait_for_translation(self, ch) -> bool:
+        """Poll until chapter ``ch`` has a translation; False when it won't.
+
+        Watches the checkpoint rather than a wall-clock deadline: as long as
+        the chapter count keeps moving the job keeps waiting (a translation of
+        a big chapter takes minutes). It gives up when the chapter cannot
+        arrive any more — no checkpoint at all, the finished job never covered
+        this chapter, or nothing has changed for ``wait_timeout`` seconds.
+        """
+        started = time.time()
+        last_hint, last_change = None, started
+        while not self._stop.is_set():
+            self._reload_doc()
+            if self._chapter_is_ready(ch):
+                return True
+            info = checkpoint_info(getattr(self.doc, "path", ""))
+            now = time.time()
+            if info is None:
+                return False                  # no job ever wrote this book
+            hint = info["last_completed"]
+            if hint != last_hint:
+                last_hint, last_change = hint, now
+            elif now - last_change > self.wait_timeout:
+                logging.info(
+                    "TTS pre-render: chapter %d still untranslated after %d s "
+                    "without progress — skipped", ch, int(self.wait_timeout))
+                return False
+            if info["completed"] and hint < ch:
+                return False                  # the job ended and never got here
+            time.sleep(self.poll_interval)
+        return False
 
     def _prebuild_workers(self, eng) -> None:
         """Load the extra engine instances while chapter 1 renders.
@@ -2554,8 +2622,8 @@ class TTSCacheJob:
                 "chars_done": self.chars_done,
                 "chars_total": self.chars_total,
                 "workers": self.workers,
-                "skipped_untranslated": self.skipped_untranslated,
-                "translated_upto": self.translated_upto,
+                "waiting_chapter": self.waiting_chapter,
+                "skipped_chapters": list(self.skipped_chapters),
                 "eta": eta,
                 "elapsed": int((self.finished or time.time()) - self.started),
             }

@@ -1982,56 +1982,121 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(st2["state"], "done", st2)
         self.assertEqual(len(stub.calls), calls)
 
-    def test_tts_cache_skips_untranslated_chapters(self):
-        """A pre-render may not synthesize source-language audio, so the range
-        is clamped to the chapters that already have a translation."""
+    def test_pre_render_waits_for_translation_instead_of_validating_first(self):
+        """Nothing is checked when the button is pressed: a chapter that is
+        still untranslated is waited for, and only skipped when it cannot
+        arrive (the finished translation job never covered it)."""
         from webui import reader
 
-        class _ScanDoc(_FakeBookDoc):
-            """Fake doc that knows which chapters are translated."""
+        tmp = tempfile.mkdtemp(prefix="tts_wait_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = os.path.join(tmp, "book.epub")
 
-            def __init__(self, texts, translated):
+        class _Doc(_FakeBookDoc):
+            """translated: chapters already done; the checkpoint is the job."""
+
+            def __init__(self, texts, done):
                 super().__init__(texts)
-                self.translated = translated
+                self.path = path
+                self.done = done
 
-            def chapter_is_translated(self, n):
-                return n in self.translated
-
-            def translated_upto(self, end):
-                end = max(0, min(int(end), len(self.chapters)))
-                for n in range(1, end + 1):
-                    if not self.chapter_is_translated(n):
-                        return n - 1
-                return end
+            def chapter_ready(self, n):
+                return n in self.done
 
         texts = {n: [f"Đoạn văn của chương {n}, đủ dài để thành một mảnh."]
                  for n in range(1, 6)}
-        eng, stub, _tmp = self._disk_engine()
-        # chapters 1-2 translated, 3-5 still source language
-        doc = _ScanDoc(texts, {1, 2})
 
-        job = eng.start_cache(doc, "v1", 1, 5)
-        self.assertEqual(job["chapters"], 2)          # clamped to 1..2
-        self.assertEqual(job["skipped_untranslated"], 3)
+        eng, stub, _tmp = self._disk_engine()
+        eng_job = None
+
+        def start(doc):
+            nonlocal eng_job
+            eng_job = eng.start_cache(doc, "v1", 1, 5)
+            eng_job = {"job": eng_job}
+            eng.cache_status  # noqa: B018
+            job = eng._job
+            job.poll_interval = 0.02
+            job.wait_timeout = 0.3
+            return job
+
+        # The translation job never covered chapters 4-5 and has finished:
+        # those are skipped, 1-3 render, and pressing the button was accepted
+        # even though nothing was translated at that moment.
+        doc = _Doc(texts, set())
+        job = start(doc)
+        self.assertEqual(job.chapters, 5)             # full range accepted
+        job.doc.done = {1, 2, 3}                      # appears while waiting
+        with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
+            f.write('{"last_completed_chapter": 3, "to_chapter": 3, '
+                    '"completed": true}')
         st = self._wait_job(eng)
         self.assertEqual(st["state"], "done", st)
-        self.assertEqual(st["ch_done"], 2)
-        self.assertEqual(st["skipped_untranslated"], 3)
+        self.assertEqual(st["skipped_chapters"], [4, 5])
+        self.assertEqual(st["ch_done"], 5)
         self.assertTrue(stub.calls, "nothing was rendered")
-        for n in (3, 4, 5):
-            self.assertEqual(eng.inspect_cache(doc, n, "v1")["cached"], 0)
+        self.assertGreater(eng.inspect_cache(doc, 1, "v1")["cached"], 0)
+        self.assertEqual(eng.inspect_cache(doc, 4, "v1")["cached"], 0)
 
-        # a range that starts inside the untranslated part is refused
-        with self.assertRaises(reader.NotTranslatedError) as ctx:
-            eng.start_cache(doc, "v1", 4, 2)
-        self.assertEqual(ctx.exception.translated_upto, 2)
-        self.assertEqual(ctx.exception.ch_from, 4)
+    def test_pre_render_picks_up_chapters_translated_while_it_runs(self):
+        """A chapter still untranslated when the job starts is rendered once
+        the translation job reaches it — the range is never clamped up front."""
+        import threading
 
-        # the per-chapter write-through after a translation is not clamped
-        doc2 = _ScanDoc({1: texts[1]}, set())        # nothing detected yet
-        job2 = eng.start_cache(doc2, "v1", 1, 1, require_translated=False)
-        self.assertEqual(job2["skipped_untranslated"], 0)
-        self.assertEqual(self._wait_job(eng)["state"], "done")
+        from webui import reader
+
+        tmp = tempfile.mkdtemp(prefix="tts_catchup_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        path = os.path.join(tmp, "book.epub")
+        converted = threading.Event()
+
+        class _Doc(_FakeBookDoc):
+            def __init__(self, texts):
+                super().__init__(texts)
+                self.path = path
+
+            def chapter_ready(self, n):
+                return converted.is_set() or n == 1
+
+        eng, stub, _tmp = self._disk_engine()
+        doc = _Doc({1: ["Chương một đã dịch, đủ dài để thành một mảnh."],
+                    2: ["Chapter two is still source text."]})
+        eng.start_cache(doc, "v1", 1, 2)
+        job = eng._job
+        job.poll_interval = 0.02
+        job.wait_timeout = 5
+        with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
+            f.write('{"last_completed_chapter": 1, "to_chapter": 2}')
+        deadline = time.time() + 3
+        while job.waiting_chapter != 2 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(job.waiting_chapter, 2, "job did not wait for ch2")
+        converted.set()                      # the translator finished ch2
+        st = self._wait_job(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(st["skipped_chapters"], [])
+        self.assertEqual(eng.inspect_cache(doc, 2, "v1")["cached"], 1)
+
+    def test_pre_render_gives_up_when_no_translation_job_exists(self):
+        """A source-language book (no checkpoint at all) is skipped, not
+        waited on forever."""
+        from webui import reader
+
+        class _Doc(_FakeBookDoc):
+            def __init__(self, texts):
+                super().__init__(texts)
+                self.path = os.path.join(tempfile.gettempdir(), "nope.epub")
+
+            def chapter_ready(self, n):
+                return False
+
+        eng, _stub, _tmp = self._disk_engine()
+        eng.start_cache(_Doc({1: ["下车前调戏了一下黄柏涵。"]}), "v1", 1, 1)
+        job = eng._job
+        job.poll_interval = 0.02
+        job.wait_timeout = 5
+        st = self._wait_job(eng)
+        self.assertEqual(st["state"], "done", st)
+        self.assertEqual(st["skipped_chapters"], [1])
 
     def test_chapter_translation_detection(self):
         from webui import reader
@@ -2045,52 +2110,39 @@ class TestWebUI(unittest.TestCase):
         self.assertFalse(reader.looks_untranslated(
             "Anh ấy viết chữ 你好 lên bảng rồi cười."))
 
-    def test_translated_upto_scans_contiguously(self):
+    def test_chapter_ready_uses_checkpoint_and_text(self):
+        """A finished chapter counts as ready even when its text still trips
+        the CJK heuristic, and a late chapter is judged on its own (no
+        contiguity: chapter 4 is ready while 2-3 are not)."""
         from webui import reader
 
-        class _Doc(reader.BookDoc):
-            def __init__(self, flags):
-                self.flags = flags
-                self.chapters = [{"n": i + 1} for i in range(len(flags))]
-
-            def chapter_is_translated(self, n):
-                return self.flags[n - 1]
-
-        self.assertEqual(_Doc([True, True, False, True]).translated_upto(4), 2)
-        self.assertEqual(_Doc([False, True]).translated_upto(2), 0)
-        self.assertEqual(_Doc([True, True]).translated_upto(9), 2)
-        self.assertEqual(_Doc([True]).translated_upto(0), 0)
-
-    def test_checkpoint_caps_translated_upto(self):
-        """An unfinished job's checkpoint bounds the range even when the text
-        looks translated (Latin-script sources)."""
-        from webui import reader
-
-        tmp = tempfile.mkdtemp(prefix="tts_ckpt_")
+        tmp = tempfile.mkdtemp(prefix="tts_ready_")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         path = os.path.join(tmp, "book.epub")
 
         class _Doc(reader.BookDoc):
             def __init__(self):
                 self.path = path
-                self.chapters = [{"n": i + 1} for i in range(10)]
+                self.chapters = [{"n": i + 1} for i in range(5)]
 
             def chapter_is_translated(self, n):
-                return True     # e.g. an English book: no CJK anywhere
+                return n == 4          # only a later chapter has a translation
 
         doc = _Doc()
-        self.assertIsNone(reader.checkpoint_translated_upto(path))
-        self.assertEqual(doc.translated_upto(6), 6)
+        self.assertIsNone(reader.checkpoint_info(path))
+        self.assertEqual([doc.chapter_ready(n) for n in range(1, 6)],
+                         [False, False, False, True, False])
 
         with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
-            f.write('{"last_completed_chapter": 3}')
-        self.assertEqual(reader.checkpoint_translated_upto(path), 3)
-        self.assertEqual(doc.translated_upto(6), 3)
+            f.write('{"last_completed_chapter": 3, "to_chapter": 3}')
+        self.assertEqual(reader.checkpoint_info(path)["last_completed"], 3)
+        self.assertEqual([doc.chapter_ready(n) for n in range(1, 6)],
+                         [True, True, True, True, False])
 
         with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
             f.write("{not json")
-        self.assertIsNone(reader.checkpoint_translated_upto(path))
-        self.assertEqual(doc.translated_upto(6), 6)
+        self.assertIsNone(reader.checkpoint_info(path))
+        self.assertEqual(doc.chapter_ready(1), False)
 
     def test_pre_render_uses_parallel_engine_instances(self):
         """A long chapter is rendered by several engine instances at once: one
@@ -2315,26 +2367,17 @@ class TestWebUI(unittest.TestCase):
             r = self.client.post("/api/tts/cache/start", json={"path": path, "ch": 1})
         self.assertEqual(r.status_code, 409)
 
-        # untranslated chapter → 409 with a code the reader UI can translate
+        # nothing is validated before the job starts: an untranslated range is
+        # accepted and the job waits/skips chapter by chapter
         with self._warm_noop(), \
                 mock.patch.object(reader.ENGINE, "start_cache",
-                                  side_effect=reader.NotTranslatedError(1, 0)):
+                                  return_value=dict(job, waiting_chapter=2,
+                                                    skipped_chapters=[])) as start:
             r = self.client.post("/api/tts/cache/start",
                                  json={"path": path, "ch": 1, "chapters": 1})
-        self.assertEqual(r.status_code, 409)
-        data = r.get_json()
-        self.assertEqual(data["code"], "not_translated")
-        self.assertEqual((data["ch"], data["translated_upto"]), (1, 0))
-
-        # a partially translated range reports how much was skipped
-        with self._warm_noop(), \
-                mock.patch.object(reader.ENGINE, "start_cache",
-                                  return_value=dict(job, skipped_untranslated=4,
-                                                    translated_upto=3)):
-            r = self.client.post("/api/tts/cache/start",
-                                 json={"path": path, "ch": 1, "chapters": 7})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["skipped_untranslated"], 4)
+        self.assertEqual(r.get_json()["job"]["waiting_chapter"], 2)
+        self.assertNotIn("require_translated", start.call_args.kwargs)
 
         # status + stop + clear (mocked: never touch the real cache dir)
         with mock.patch.object(reader.ENGINE, "cache_status",
