@@ -1445,6 +1445,11 @@ _INDEX_EXT = ".json"
 _DB_NAME = "cache.sqlite3"
 _DB_SCHEMA = 1
 _DB_TIMEOUT = 10.0
+# ``os.path.isfile`` costs ~40 us on Windows, which doubled the price of a
+# lookup. A chapter only ever touches one or two bundles, so the answer is kept
+# for a moment: a bundle deleted behind the app's back (by hand, or by another
+# process clearing the store) is still noticed within this window.
+_BUNDLE_TTL = 10.0
 _DB_SQL = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS chapter(
@@ -1525,6 +1530,7 @@ class TTSChapterCache:
         self._lock = threading.RLock()
         self._db = None
         self._ready = False
+        self._present = {}       # audio rel path -> (exists, checked_at)
 
     # -- manifest ----------------------------------------------------------
     def close(self) -> None:
@@ -1755,6 +1761,18 @@ class TTSChapterCache:
         """
         return None
 
+    def _bundle_present_locked(self, audio_rel: str) -> bool:
+        """Is the bundle's audio file still on disk? Answer cached for a bit."""
+        now = time.monotonic()
+        known = self._present.get(audio_rel)
+        if known is not None and now - known[1] < _BUNDLE_TTL:
+            return known[0]
+        exists = os.path.isfile(os.path.join(self.root, audio_rel) + _AUDIO_EXT)
+        if len(self._present) > 8192:        # bounded: a store has a few thousand
+            self._present.clear()
+        self._present[audio_rel] = (exists, now)
+        return exists
+
     def _entry(self, voice, text: str, refresh: bool = True):
         """``(base, entry, sample_rate)`` of a cached paragraph, or None.
 
@@ -1773,14 +1791,14 @@ class TTSChapterCache:
             if row is None:
                 return None
             audio_rel, off, length, parts, ok, sr = row
-            base = os.path.join(self.root, audio_rel)
-            if not os.path.isfile(base + _AUDIO_EXT):
+            if not self._bundle_present_locked(audio_rel):
                 # The audio went away behind our back: drop the dangling row.
                 self._db.execute(
                     "DELETE FROM para WHERE voice = ? AND hash = ?",
                     (voice or "", h))
                 self._db.commit()
                 return None
+            base = os.path.join(self.root, audio_rel)
         entry = {"off": int(off or 0), "len": int(length or 0),
                  "parts": _unpack_parts(parts)}
         if ok:
@@ -2048,6 +2066,7 @@ class TTSChapterCache:
                 base = os.path.join(self.root, audio_rel)
             else:
                 chap, base = None, self._base(voice, book, ch)
+            self._present.pop(os.path.relpath(base, self.root), None)
             freed = 0
             removed = False
             for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
@@ -2085,6 +2104,7 @@ class TTSChapterCache:
         """
         with self._lock:
             self._ensure_ready_locked()
+            self._present.clear()
             try:
                 for dirpath, _dirs, names in os.walk(self.root):
                     for name in names:

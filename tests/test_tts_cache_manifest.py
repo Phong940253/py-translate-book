@@ -194,8 +194,22 @@ class TestManifestWrites(unittest.TestCase):
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
         base, _entry, _sr = disk._entry("v1", text)
         os.remove(base + reader._AUDIO_EXT)
-        self.assertFalse(disk.has_item("v1", text, 1))
+        # The existence answer is cached for a moment (it is a syscall per
+        # lookup otherwise), so expire it here as a 10 s wait would.
+        with mock.patch.object(reader, "_BUNDLE_TTL", 0.0):
+            self.assertFalse(disk.has_item("v1", text, 1))
         # The dangling row was dropped, so the paragraph can be written again.
+        self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
+
+    def test_playback_reads_a_deleted_bundle_as_a_miss(self):
+        """Playback opens the file itself, so it heals without the check."""
+        disk = reader.TTSChapterCache(self.tmp)
+        text = "Đoạn có âm thanh bị xoá."
+        self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
+        base, _entry, _sr = disk._entry("v1", text)
+        os.remove(base + reader._AUDIO_EXT)
+        self.assertIsNone(disk.get_item("v1", text, 1))
+        self.assertIsNone(disk._entry("v1", text))     # row forgotten
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
 
 
