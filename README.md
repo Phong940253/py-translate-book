@@ -235,8 +235,10 @@ Open **http://127.0.0.1:5000**.
 chars/s no matter how many intra-op threads it gets (3, 6 and 12 threads all land
 within 3% — the decode loop is latency-bound), so the pre-render job runs **two
 engine instances** (`PYTB_TTS_WORKERS`, default 2; 3 measured +10% more, each extra instance
-holds another ~0.7 GB copy of the model). A two-chapter pre-render goes 78 s → 62 s, and the gap widens with the
-range since the ~9 s extra-engine load amortizes. Playback always uses the single
+holds another ~0.7 GB copy of the model). The split is inside a chapter — engine A and B render different paragraphs of
+the same chapter — so it already pays off on a single chapter: one 2156-char
+chapter went 99.7 s → 54.8 s (1.8x). A two-chapter range goes 78 s → 62 s (that
+run included a short chapter below the 1200-char parallelism gate). Playback always uses the single
 warm engine. Other levers, if you need more: `Vieneu(precision="int8")` (the
 library claims ~3x, needs a VNNI-capable CPU and a locally copied `onnx_int8`
 folder) and `Vieneu(mode="v3nano")` (24 kHz, much smaller model, weaker
