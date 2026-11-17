@@ -54,7 +54,7 @@ import {
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { rememberBook } from "../../lib/legacy";
-import { markChapterRead, recordReading, startReadingSession } from "../../lib/readingStats";
+import { markChapterRead, markChapterVisit, recordReading, startReadingSession } from "../../lib/readingStats";
 import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
 import {
@@ -299,6 +299,7 @@ export function ReaderPage() {
     if (!statsChaptersRef.current.has(chapterKey)) {
       statsChaptersRef.current.add(chapterKey);
       markChapterRead(path);
+      markChapterVisit(path, chapter);
     }
 
     const flush = () => {

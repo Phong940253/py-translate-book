@@ -1,50 +1,64 @@
 import { useMemo, useState } from "react";
-import { BarChart3, BookOpen, Clock3, Flame, RotateCcw, TimerReset, Trash2 } from "lucide-react";
-import { clearReadingStats, formatReadingDuration, getReadingStats, readingDayKey, type ReadingDay } from "../../lib/readingStats";
+import { BarChart3, BookOpen, ChevronRight, Clock3, Flame, ListTree, RotateCcw, TimerReset, Trash2, TrendingUp } from "lucide-react";
+import {
+  bestDay,
+  bookSummaries,
+  chapterRows,
+  chartScale,
+  clearReadingStats,
+  dayWindow,
+  formatClock,
+  formatReadingDuration,
+  getReadingStats,
+  labelIndices,
+  readingDayKey,
+  streakDays,
+  totals,
+} from "../../lib/readingStats";
+import { cn } from "../../lib/cn";
 
-function dateLabel(key: string) {
-  return new Intl.DateTimeFormat("vi-VN", { weekday: "short", day: "numeric", month: "numeric" })
-    .format(new Date(`${key}T12:00:00`));
+function dayLabel(key: string, short = false) {
+  const date = new Date(`${key}T12:00:00`);
+  return short
+    ? new Intl.DateTimeFormat("vi-VN", { day: "numeric", month: "numeric" }).format(date)
+    : new Intl.DateTimeFormat("vi-VN", { weekday: "short", day: "numeric", month: "numeric" }).format(date);
 }
 
-function daysFor(period: number, days: Record<string, ReadingDay>) {
-  const result: Array<{ key: string; value: ReadingDay }> = [];
-  for (let index = period - 1; index >= 0; index -= 1) {
-    const date = new Date();
-    date.setHours(12, 0, 0, 0);
-    date.setDate(date.getDate() - index);
-    const key = readingDayKey(date.getTime());
-    result.push({ key, value: days[key] ?? { seconds: 0, sessions: 0, chapters: 0, books: [] } });
-  }
-  return result;
+function dateTime(ms: number) {
+  if (!ms) return "—";
+  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(ms);
 }
 
 export function StatisticsPage() {
   const [period, setPeriod] = useState(30);
   const [revision, setRevision] = useState(0);
+  const [openBook, setOpenBook] = useState<string | null>(null);
   const stats = useMemo(() => getReadingStats(), [revision]);
-  const days = useMemo(() => daysFor(period, stats.days), [period, stats.days]);
-  const seconds = days.reduce((sum, day) => sum + day.value.seconds, 0);
-  const sessions = days.reduce((sum, day) => sum + day.value.sessions, 0);
-  const chapters = days.reduce((sum, day) => sum + day.value.chapters, 0);
-  const maxSeconds = Math.max(1, ...days.map((day) => day.value.seconds));
-  const streak = (() => {
-    let count = 0;
-    for (let index = 0; index < 365; index += 1) {
-      const date = new Date();
-      date.setHours(12, 0, 0, 0);
-      date.setDate(date.getDate() - index);
-      if (!stats.days[readingDayKey(date.getTime())]?.seconds) break;
-      count += 1;
-    }
-    return count;
-  })();
-  const books = Object.values(stats.books).sort((a, b) => b.lastReadAt - a.lastReadAt);
+  const days = useMemo(() => dayWindow(stats, period), [period, stats]);
+  const sum = totals(days);
+  const maxSeconds = days.reduce((max, day) => Math.max(max, day.value.seconds || 0), 0);
+  const scale = chartScale(maxSeconds);
+  const labels = labelIndices(days.length, period <= 7 ? 7 : 8);
+  const streak = useMemo(() => streakDays(stats), [stats]);
+  const best = bestDay(days);
+  const books = useMemo(() => bookSummaries(stats), [stats]);
+  const totalSeconds = books.reduce((value, book) => value + book.seconds, 0);
+  const chapterRowsFor = useMemo(
+    () => (openBook ? chapterRows(stats, openBook) : []),
+    [openBook, stats],
+  );
+  const busiestChapters = useMemo(() => {
+    const rows = books.flatMap((book) =>
+      chapterRows(stats, book.path).map((row) => ({ ...row, bookTitle: book.title, path: book.path })),
+    );
+    return rows.sort((a, b) => b.seconds - a.seconds).slice(0, 8);
+  }, [books, stats]);
 
   const reset = () => {
     if (!window.confirm("Xóa toàn bộ thống kê đọc? Vị trí đọc và thư viện không bị ảnh hưởng.")) return;
     clearReadingStats();
     setRevision((value) => value + 1);
+    setOpenBook(null);
   };
 
   return (
@@ -60,15 +74,16 @@ export function StatisticsPage() {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: "Thời gian đọc", value: formatReadingDuration(seconds), icon: Clock3 },
-          { label: "Phiên đọc", value: sessions, icon: TimerReset },
-          { label: "Chương đã đọc", value: chapters, icon: BookOpen },
-          { label: "Chuỗi hiện tại", value: `${streak} ngày`, icon: Flame },
-        ].map(({ label, value, icon: Icon }) => (
+          { label: `${period} ngày qua`, value: formatReadingDuration(sum.seconds), icon: Clock3, note: `${formatClock(sum.seconds)} tổng cộng` },
+          { label: "Trung bình / ngày", value: formatReadingDuration(sum.seconds / Math.max(1, period)), icon: TrendingUp, note: `${sum.sessions} phiên đọc` },
+          { label: "Ngày đọc nhiều nhất", value: best ? formatReadingDuration(best.value.seconds) : "—", icon: BarChart3, note: best ? dayLabel(best.key) : "chưa có dữ liệu" },
+          { label: "Chuỗi hiện tại", value: `${streak} ngày`, icon: Flame, note: `${sum.chapters} chương đã đọc` },
+        ].map(({ label, value, icon: Icon, note }) => (
           <div className="card p-4 sm:p-5" key={label}>
             <Icon className="h-5 w-5 text-accent" />
             <p className="mt-4 text-[11px] uppercase tracking-[0.1em] text-faint">{label}</p>
             <p className="mt-1 text-2xl font-bold text-ink">{value}</p>
+            <p className="mt-1 text-[11px] text-faint">{note}</p>
           </div>
         ))}
       </div>
@@ -84,36 +99,162 @@ export function StatisticsPage() {
             ))}
           </div>
         </div>
-        <div className="mt-6 flex h-48 items-end gap-1.5 overflow-x-auto sm:gap-2">
-          {days.map((day) => (
-            <div className="group flex h-full min-w-5 flex-1 flex-col items-center justify-end gap-2 sm:min-w-7" key={day.key} title={`${dateLabel(day.key)}: ${formatReadingDuration(day.value.seconds)}`}>
-              <div className="w-full rounded-t-md bg-accent/80 transition group-hover:bg-accent" style={{ height: `${Math.max(day.value.seconds ? 4 : 1, (day.value.seconds / maxSeconds) * 100)}%` }} />
-              {(period <= 7 || day.key.endsWith("-01") || day.key.endsWith("-15")) && <span className="whitespace-nowrap text-[9px] text-faint">{dateLabel(day.key)}</span>}
+
+        {/* Plot area: Y ticks on their own column, bars, then the x labels in a
+            separate row so a label can never sit on top of a bar. */}
+        <div className="mt-6 flex gap-2">
+          <div className="flex h-48 w-12 shrink-0 flex-col justify-between pb-0 text-right text-[10px] leading-none text-faint">
+            {scale.ticks.map((tick) => <span key={tick.value}>{tick.label}</span>)}
+          </div>
+          <div className="relative min-w-0 flex-1">
+            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+              {scale.ticks.map((tick, index) => (
+                <span key={tick.value} className={cn("block border-t border-line/60", index === scale.ticks.length - 1 && "border-line-strong")} />
+              ))}
             </div>
-          ))}
+            <div className="relative flex h-48 items-end gap-[2px] overflow-hidden sm:gap-1">
+              {days.map((day) => {
+                const seconds = day.value.seconds || 0;
+                const height = seconds ? Math.max(3, (seconds / scale.top) * 100) : 0;
+                return (
+                  <div
+                    key={day.key}
+                    className="group relative flex h-full flex-1 items-end"
+                    title={`${dayLabel(day.key)}: ${formatReadingDuration(seconds)} · ${day.value.sessions} phiên · ${day.value.chapters} chương`}
+                  >
+                    <div
+                      className={cn("w-full rounded-t bg-accent/75 transition group-hover:bg-accent", !seconds && "bg-line")}
+                      style={{ height: `${seconds ? height : 2}%` }}
+                    />
+                    {seconds ? (
+                      <span className="pointer-events-none absolute -top-1 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-medium text-ink shadow group-hover:block">
+                        {formatReadingDuration(seconds)}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex gap-[2px] sm:gap-1">
+              {days.map((day, index) => (
+                <div key={day.key} className="min-w-0 flex-1 text-center">
+                  {labels.includes(index) ? (
+                    <span className="block truncate text-[9px] leading-3 text-faint">{dayLabel(day.key, true)}</span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
+        <p className="mt-3 text-[11px] text-faint">Trục dọc: thời gian đọc mỗi ngày (tối đa {formatReadingDuration(scale.top)}).</p>
       </section>
 
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line p-5">
-          <h2 className="font-semibold text-ink">Sách đã đọc</h2>
-          <span className="text-xs text-faint">{books.length} sách</span>
+          <h2 className="flex items-center gap-2 font-semibold text-ink"><BookOpen className="h-4 w-4 text-accent" /> Thống kê từng sách</h2>
+          <span className="text-xs text-faint">{books.length} sách · {formatReadingDuration(totalSeconds)}</span>
         </div>
         {books.length ? (
           <ul className="divide-y divide-line">
-            {books.map((book) => (
-              <li className="flex items-center gap-3 px-5 py-4" key={book.path}>
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><BookOpen className="h-5 w-5" /></span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-ink">{book.title}</p>
-                  <p className="mt-1 text-xs text-muted">{formatReadingDuration(book.seconds)} · {book.sessions} phiên · chương {book.lastChapter}/{book.totalChapters || "?"}</p>
-                </div>
-                <span className="hidden text-xs text-faint sm:block">{new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" }).format(book.lastReadAt)}</span>
-              </li>
-            ))}
+            {books.map((book) => {
+              const isOpen = openBook === book.path;
+              return (
+                <li key={book.path}>
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-surface-2/60"
+                    onClick={() => setOpenBook(isOpen ? null : book.path)}
+                    aria-expanded={isOpen}
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><BookOpen className="h-5 w-5" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-ink">{book.title}</p>
+                      <p className="mt-1 text-xs text-muted">
+                        {formatReadingDuration(book.seconds)} · {book.percent}% tổng thời gian · {book.sessions} phiên · {book.chapters} chương
+                      </p>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
+                        <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(2, book.percent)}%` }} />
+                      </div>
+                    </div>
+                    <div className="hidden shrink-0 text-right text-[11px] text-faint sm:block">
+                      <p>Đọc lần cuối</p>
+                      <p className="mt-0.5 text-muted">{dateTime(book.lastReadAt)}</p>
+                      <p className="mt-1">~{formatReadingDuration(book.secondsPerChapter)}/chương</p>
+                    </div>
+                    <ChevronRight className={cn("h-4 w-4 shrink-0 text-faint transition", isOpen && "rotate-90 text-accent")} />
+                  </button>
+                  {isOpen ? (
+                    <div className="border-t border-line bg-surface-2/30 p-4">
+                      <div className="mb-2 flex items-center gap-2 text-xs text-muted">
+                        <ListTree className="h-3.5 w-3.5" /> Thời gian theo chương
+                        <span className="text-faint">({chapterRowsFor.length} chương có dữ liệu)</span>
+                      </div>
+                      {chapterRowsFor.length ? (
+                        <div className="max-h-72 overflow-y-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="text-[10px] uppercase tracking-wide text-faint">
+                              <tr>
+                                <th className="py-1 pr-2 font-medium">Chương</th>
+                                <th className="py-1 pr-2 font-medium">Thời gian</th>
+                                <th className="py-1 pr-2 font-medium">Lượt mở</th>
+                                <th className="py-1 font-medium">Lần cuối</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {chapterRowsFor.map((row) => (
+                                <tr key={row.chapter} className="border-t border-line/60">
+                                  <td className="py-1.5 pr-2 tabular-nums text-ink">{row.chapter}</td>
+                                  <td className="py-1.5 pr-2">
+                                    <span className="flex items-center gap-2">
+                                      <span className="tabular-nums text-muted">{formatReadingDuration(row.seconds)}</span>
+                                      <span className="hidden h-1 w-16 overflow-hidden rounded-full bg-surface-3 sm:block">
+                                        <span className="block h-full rounded-full bg-accent/70" style={{ width: `${Math.max(2, Math.round(row.share * 100))}%` }} />
+                                      </span>
+                                    </span>
+                                  </td>
+                                  <td className="py-1.5 pr-2 tabular-nums text-muted">{row.visits}</td>
+                                  <td className="py-1.5 text-faint">{dateTime(row.lastReadAt)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : <p className="text-xs text-faint">Chưa ghi nhận thời gian cho chương nào của sách này.</p>}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         ) : <div className="p-8 text-center text-sm text-muted">Chưa có dữ liệu. Mở một cuốn sách để bắt đầu.</div>}
       </section>
+
+      <section className="card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-line p-5">
+          <h2 className="flex items-center gap-2 font-semibold text-ink"><TimerReset className="h-4 w-4 text-accent" /> Chương đọc lâu nhất</h2>
+          <span className="text-xs text-faint">toàn bộ sách</span>
+        </div>
+        {busiestChapters.length ? (
+          <ul className="divide-y divide-line">
+            {busiestChapters.map((row) => (
+              <li key={`${row.path}-${row.chapter}`} className="flex items-center gap-3 px-5 py-3">
+                <span className="w-12 shrink-0 text-right text-xs tabular-nums text-faint">#{row.chapter}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs text-ink">{row.bookTitle}</p>
+                  <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-surface-3">
+                    <div className="h-full rounded-full bg-accent/70" style={{ width: `${Math.max(2, Math.round(row.share * 100))}%` }} />
+                  </div>
+                </div>
+                <span className="shrink-0 text-xs tabular-nums text-muted">{formatReadingDuration(row.seconds)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <div className="p-8 text-center text-sm text-muted">Chưa có dữ liệu theo chương.</div>}
+      </section>
+
+      <p className="flex items-center gap-2 text-[11px] text-faint">
+        <RotateCcw className="h-3 w-3" /> Số liệu được lưu trên trình duyệt này (localStorage), mốc ngày {readingDayKey(Date.now())}.
+      </p>
     </div>
   );
 }

@@ -1,0 +1,246 @@
+// Pure reading-statistics logic (no storage, no DOM) so node tests can import
+// it directly, following the mediaController/backgroundAudio pattern.
+//
+// The reader feeds this module through lib/readingStats.ts, which owns the
+// localStorage side.  Everything here is a pure function of the stats object.
+
+export const VERSION = 2;
+
+/** Seconds credited per recordReading() call, so a tab left open cannot add
+ *  an hour of "reading" in one tick. */
+export const MAX_SECONDS_PER_TICK = 60;
+
+export function emptyStats() {
+  return { version: VERSION, days: {}, books: {}, chapters: {} };
+}
+
+export function dayKey(timestamp) {
+  const date = new Date(timestamp);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/** Accept v1 payloads (days + books only) and fill in the chapter map. */
+export function normalizeStats(raw) {
+  if (!raw || typeof raw !== "object") return emptyStats();
+  const days = raw.days && typeof raw.days === "object" ? raw.days : {};
+  const books = raw.books && typeof raw.books === "object" ? raw.books : {};
+  const chapters = raw.chapters && typeof raw.chapters === "object" ? raw.chapters : {};
+  const version = Number(raw.version || 0);
+  if (version !== VERSION && version !== 1) return emptyStats();
+  return { version: VERSION, days, books, chapters };
+}
+
+function emptyDay() {
+  return { seconds: 0, sessions: 0, chapters: 0, books: [] };
+}
+
+function ensureDay(stats, key) {
+  if (!stats.days[key]) stats.days[key] = emptyDay();
+  return stats.days[key];
+}
+
+function ensureBook(stats, book, now) {
+  let current = stats.books[book.path];
+  if (!current) {
+    current = {
+      path: book.path,
+      title: book.title,
+      author: book.author ?? null,
+      seconds: 0,
+      sessions: 0,
+      chapters: 0,
+      lastChapter: 0,
+      totalChapters: book.totalChapters || 0,
+      firstReadAt: now,
+      lastReadAt: now,
+    };
+    stats.books[book.path] = current;
+  }
+  if (book.title) current.title = book.title;
+  if (book.author !== undefined && book.author !== null) current.author = book.author;
+  if (book.totalChapters) current.totalChapters = book.totalChapters;
+  current.lastReadAt = now;
+  return current;
+}
+
+function ensureChapter(stats, path, chapter, now) {
+  if (!stats.chapters[path]) stats.chapters[path] = {};
+  const key = String(chapter);
+  if (!stats.chapters[path][key]) {
+    stats.chapters[path][key] = { seconds: 0, visits: 0, lastReadAt: now };
+  }
+  return stats.chapters[path][key];
+}
+
+export function applySession(stats, book, now) {
+  const day = ensureDay(stats, dayKey(now));
+  day.sessions += 1;
+  if (!day.books.includes(book.path)) day.books.push(book.path);
+  const current = ensureBook(stats, book, now);
+  current.sessions += 1;
+  return stats;
+}
+
+export function applyReading(stats, input, now) {
+  const seconds = Number(input.seconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return stats;
+  const credited = Math.min(seconds, MAX_SECONDS_PER_TICK);
+
+  const day = ensureDay(stats, dayKey(now));
+  day.seconds += credited;
+  if (!day.books.includes(input.path)) day.books.push(input.path);
+
+  const current = ensureBook(stats, input, now);
+  current.seconds += credited;
+  if (input.chapter) current.lastChapter = Math.max(current.lastChapter, input.chapter);
+
+  if (input.chapter) {
+    const chapter = ensureChapter(stats, input.path, input.chapter, now);
+    chapter.seconds += credited;
+    chapter.lastReadAt = now;
+  }
+  return stats;
+}
+
+export function applyChapterRead(stats, path, now) {
+  const book = stats.books[path];
+  if (book) book.chapters += 1;
+  const day = ensureDay(stats, dayKey(now));
+  day.chapters += 1;
+  return stats;
+}
+
+export function markChapterVisit(stats, path, chapter, now) {
+  if (!path || !chapter) return stats;
+  const row = ensureChapter(stats, path, chapter, now);
+  row.visits += 1;
+  row.lastReadAt = now;
+  return stats;
+}
+
+/** One entry per day of the window, oldest first, zero-filled. */
+export function dayWindow(stats, period, now = Date.now()) {
+  const out = [];
+  for (let index = period - 1; index >= 0; index -= 1) {
+    const date = new Date(now);
+    date.setHours(12, 0, 0, 0);
+    date.setDate(date.getDate() - index);
+    const key = dayKey(date.getTime());
+    out.push({ key, value: stats.days[key] ?? emptyDay() });
+  }
+  return out;
+}
+
+export function totals(days) {
+  return days.reduce(
+    (sum, day) => ({
+      seconds: sum.seconds + (day.value.seconds || 0),
+      sessions: sum.sessions + (day.value.sessions || 0),
+      chapters: sum.chapters + (day.value.chapters || 0),
+    }),
+    { seconds: 0, sessions: 0, chapters: 0 },
+  );
+}
+
+export function bestDay(days) {
+  return days.reduce(
+    (best, day) => ((day.value.seconds || 0) > (best?.value.seconds || 0) ? day : best),
+    null,
+  );
+}
+
+/** Consecutive days with reading time, ending today (or yesterday). */
+export function streakDays(stats, now = Date.now()) {
+  let count = 0;
+  for (let index = 0; index < 3650; index += 1) {
+    const date = new Date(now);
+    date.setHours(12, 0, 0, 0);
+    date.setDate(date.getDate() - index);
+    const day = stats.days[dayKey(date.getTime())];
+    if (!day?.seconds) {
+      // Today may not have been read yet: the streak may still be alive.
+      if (index === 0) continue;
+      break;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+export function bookSummaries(stats) {
+  const list = Object.values(stats.books).sort((a, b) => b.lastReadAt - a.lastReadAt);
+  const total = list.reduce((sum, book) => sum + book.seconds, 0);
+  return list.map((book) => ({
+    ...book,
+    chaptersTracked: Object.keys(stats.chapters[book.path] || {}).length,
+    percent: total ? Math.round((book.seconds / total) * 100) : 0,
+    secondsPerChapter: book.chapters ? Math.round(book.seconds / book.chapters) : 0,
+  }));
+}
+
+/** Per-chapter rows for one book, sorted by chapter number. */
+export function chapterRows(stats, path) {
+  const rows = Object.entries(stats.chapters[path] || {})
+    .map(([chapter, value]) => ({
+      chapter: Number(chapter),
+      seconds: value.seconds || 0,
+      visits: value.visits || 0,
+      lastReadAt: value.lastReadAt || 0,
+    }))
+    .filter((row) => Number.isFinite(row.chapter))
+    .sort((a, b) => a.chapter - b.chapter);
+  const total = rows.reduce((sum, row) => sum + row.seconds, 0);
+  const max = rows.reduce((value, row) => Math.max(value, row.seconds), 0);
+  return rows.map((row) => ({
+    ...row,
+    percent: total ? Math.round((row.seconds / total) * 100) : 0,
+    share: max ? row.seconds / max : 0,
+  }));
+}
+
+/** Rough read-aloud speed used to convert words into reading time. */
+export function formatDuration(seconds) {
+  const minutes = Math.round(Math.max(0, seconds || 0) / 60);
+  if (minutes < 60) return `${minutes} phút`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours}g ${rest}p` : `${hours} giờ`;
+}
+
+export function formatClock(seconds) {
+  const total = Math.max(0, Math.round(seconds || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  if (hours) return `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+const NICE_STEPS = [30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200];
+
+/** Y-axis scale for the daily bar chart: a rounded maximum plus labelled ticks
+ *  (0 in the middle and at the top) so the bar heights mean something without
+ *  hovering. */
+export function chartScale(maxSeconds, ticks = 3) {
+  const peak = Math.max(1, Number(maxSeconds) || 0);
+  // Pick a round step for the gaps between grid lines (not for the top), so
+  // every label is a round duration: 0 / 10 / 20 / 30 phút, never 7 or 13.
+  const step = NICE_STEPS.find((value) => value >= peak / ticks) || NICE_STEPS[NICE_STEPS.length - 1];
+  const top = step * ticks;
+  const values = [];
+  for (let index = ticks; index >= 0; index -= 1) values.push(step * index);
+  return { top, step, ticks: values.map((value) => ({ value, label: formatDuration(value) })) };
+}
+
+/** Indices of the x labels to draw: at most `maxLabels`, always the last day. */
+export function labelIndices(count, maxLabels) {
+  if (count <= 0) return [];
+  if (count <= maxLabels) return Array.from({ length: count }, (_, index) => index);
+  const step = Math.ceil(count / maxLabels);
+  const out = [];
+  for (let index = count - 1; index >= 0; index -= step) out.unshift(index);
+  return out;
+}
