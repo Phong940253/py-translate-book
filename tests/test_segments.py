@@ -816,7 +816,7 @@ class TestSegmentGuards(unittest.TestCase):
 
     def test_pinyin_segment_is_rejected_and_retried(self):
         def answer(rows, call):
-            name = "Bai Qing Xia" if call == 1 else "Bạch Thanh Hạ"
+            name = "Chen Zhao" if call == 1 else "Trần Trứ"
             return "\n".join(f"**{seg_id}** {name} đi tới" for seg_id, _ in rows)
 
         engine = _SegmentEngine(answer=answer)
@@ -824,12 +824,12 @@ class TestSegmentGuards(unittest.TestCase):
         with mock.patch("time.sleep"):
             out = t.translate_html(
                 BeautifulSoup(
-                    "<html><body><p>白清夏 走了过来</p></body></html>", "html.parser"
+                    "<html><body><p>陈着 走了过来</p></body></html>", "html.parser"
                 ),
                 chapter_number=1,
             )
         self.assertEqual(engine.calls, 2)
-        self.assertIn("Bạch Thanh Hạ", out)
+        self.assertIn("Trần Trứ", out)
 
     def test_calque_segment_is_rejected(self):
         t = self._translator(_JsonEngine())

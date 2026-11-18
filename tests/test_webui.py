@@ -3029,13 +3029,13 @@ class TestWebUI(unittest.TestCase):
             json.dump(
                 {
                     "characters": {
-                        "Bạch Thanh Hạ": {
-                            "names": ["Bạch Thanh Hạ"],
-                            "calls": {"Lục Viễn Thu": "tôi - anh"},
+                        "Trần Trứ": {
+                            "names": ["Trần Trứ"],
+                            "calls": {"Hoàng Bách Hàm": "tôi - anh"},
                             "pronouns": {},
                             # quan hệ nằm trong nhân vật (schema gộp)
                             "relations": {
-                                "Lục Viễn Thu": {
+                                "Hoàng Bách Hàm": {
                                     "type": "người yêu",
                                     "label": "người yêu: xưng anh/em",
                                 },
@@ -3043,9 +3043,9 @@ class TestWebUI(unittest.TestCase):
                             },
                             "notes": "",
                         },
-                        "Lục Viễn Thu": {
-                            "names": ["Lục Viễn Thu"],
-                            "calls": {"Bạch Thanh Hạ": "em - tôi"},
+                        "Hoàng Bách Hàm": {
+                            "names": ["Hoàng Bách Hàm"],
+                            "calls": {"Trần Trứ": "em - tôi"},
                             "pronouns": {},
                             "notes": "",
                         },
@@ -3056,12 +3056,12 @@ class TestWebUI(unittest.TestCase):
                             "notes": "",
                         },
                     },
-                    "narration_defaults": {"Bạch Thanh Hạ": "hắn"},
+                    "narration_defaults": {"Trần Trứ": "hắn"},
                     "fallback": "tôi - người khác",
                     "_chapter_analyses": {
                         "5": (
-                            "1) Characters: Bạch Thanh Hạ, Lục Viễn Thu\n"
-                            "Bạch Thanh Hạ -> Lục Viễn Thu: tôi - anh"
+                            "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
+                            "Trần Trứ -> Hoàng Bách Hàm: tôi - anh"
                         ),
                     },
                 },
@@ -3073,28 +3073,28 @@ class TestWebUI(unittest.TestCase):
         data = self.client.get(f"/api/jobs/{job.id}/rules").get_json()
         self.assertEqual(
             set(data["characters"]),
-            {"Bạch Thanh Hạ", "Lục Viễn Thu", "Người lạ"},
+            {"Trần Trứ", "Hoàng Bách Hàm", "Người lạ"},
         )
         self.assertIsNone(data["meta"]["chapter"])
         self.assertEqual(data["meta"]["total_characters"], 3)
         self.assertIn("5", data["analyses"])
         # relationships travel inside their character, never as a sibling key
         self.assertNotIn("relations", data)
-        rels = data["characters"]["Bạch Thanh Hạ"]["relations"]
-        self.assertEqual(rels["Lục Viễn Thu"]["type"], "người yêu")
+        rels = data["characters"]["Trần Trứ"]["relations"]
+        self.assertEqual(rels["Hoàng Bách Hàm"]["type"], "người yêu")
         # a bare string written by hand is normalised on load
         self.assertEqual(
             rels["Người lạ"], {"type": "hàng xóm", "label": "hàng xóm"}
         )
-        self.assertEqual(data["characters"]["Lục Viễn Thu"].get("relations", {}), {})
+        self.assertEqual(data["characters"]["Hoàng Bách Hàm"].get("relations", {}), {})
 
         # Scoped payload: only chapter 5's characters + only its analysis.
         data = self.client.get(f"/api/jobs/{job.id}/rules?chapter=5").get_json()
-        self.assertEqual(set(data["characters"]), {"Bạch Thanh Hạ", "Lục Viễn Thu"})
+        self.assertEqual(set(data["characters"]), {"Trần Trứ", "Hoàng Bách Hàm"})
         self.assertNotIn("Người lạ", data["characters"])
         # a returned character keeps its whole relationship profile
         self.assertIn(
-            "Lục Viễn Thu", data["characters"]["Bạch Thanh Hạ"]["relations"]
+            "Hoàng Bách Hàm", data["characters"]["Trần Trứ"]["relations"]
         )
         self.assertEqual(data["meta"]["chapter"], 5)
         self.assertEqual(data["meta"]["returned_characters"], 2)

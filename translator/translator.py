@@ -1836,7 +1836,10 @@ class Translator:
                 chapter_number
             ) != cached:
                 self.global_rules.merge_from_analysis(
-                    cached, chapter_number, content_hash=chapter_hash
+                    cached,
+                    chapter_number,
+                    content_hash=chapter_hash,
+                    source_text=content,
                 )
                 self.global_rules.save()
             return self._render_chapter_rules(chapter_number, content)
@@ -1880,7 +1883,10 @@ class Translator:
                 # Merge into global rules (cross-chapter memory)
                 if self.global_rules:
                     self.global_rules.merge_from_analysis(
-                        rules, chapter_number, content_hash=chapter_hash
+                        rules,
+                        chapter_number,
+                        content_hash=chapter_hash,
+                        source_text=content,
                     )
                     self.global_rules.save()
                     log_consistency_event(

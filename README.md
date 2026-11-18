@@ -367,6 +367,34 @@ git-ignored).
    → narration/fallback (always reserved). Scoping + budget keep the prompt
    small even after tens of thousands of characters accumulate.
 
+**A name that is not in the chapter never becomes a character.** The analysis
+prompt shows an example pair to fix the output form, and models happily copy
+prompt examples. Long ago that example was a real-looking pair
+(`白清夏=Bạch Thanh Hạ, 陆远秋=Lục Viễn Thu`), which then seeded the glossary
+of every book translated since — and the glossary is offered back to the model
+as "established characters", so the cast of one book kept reappearing in the
+rules of another. Three guards now prevent that, and heal the old files:
+
+* the prompt's example is the placeholder `王小明=Vương Tiểu Minh` and says
+  plainly that it must not be copied (`translator/engines/base.py`);
+* `merge_from_analysis(..., source_text=<chapter>)` drops any Chinese name the
+  chapter text does not contain, so an analysis can no longer invent a
+  character (`translator/global_rules.py`);
+* `load()` prunes the two legacy names (`LEGACY_PROMPT_EXAMPLE_NAMES`) from an
+  existing file and saves it, so a rules.json written back then heals on the
+  next load.
+
+For any other stray name:
+
+```bat
+python tools/qa/strip_foreign_names.py --names 白清夏,陆远秋 --dry-run *.rules.json
+python tools/qa/strip_foreign_names.py --names 白清夏,陆远秋 book.epub.translated.rules.json
+```
+
+It reports what it removed per section, copies the file to
+`<file>.bak-names-<timestamp>` first, and must be run while no job holds the
+file open (a running translator rewrites it on its next save).
+
 ### File layout
 
 ```jsonc

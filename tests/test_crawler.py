@@ -153,7 +153,7 @@ SHU69_TOC_HTML = """
 <div class="catalog" id="catalog" data-eid="0">
  <h1 class="muluh1"><a href="https://www.69shuba.com/book/84642.htm">最新章节</a></h1>
  <ul>
-  <li data-num="1"><a href="https://www.69shuba.com/txt/84642/39380099">第1章 重生校园时代，拯救校花白清夏【新书</a></li>
+  <li data-num="1"><a href="https://www.69shuba.com/txt/84642/39380099">第1章 重生校园时代，拯救校花陈着【新书</a></li>
   <li data-num="2"><a href="/txt/84642/39380100">第2章 没藏东西？这不还有一层衣服吗！【新</a></li>
  </ul>
 </div>
@@ -163,17 +163,17 @@ SHU69_TOC_HTML = """
 SHU69_META_HTML = """
 <html><head><meta charset="utf-8"></head><body>
 <h1>重生：开局逮到高冷校花超市偷窃</h1>
-作者： 陆远秋
+作者： 黄柏涵
 </body></html>
 """
 
 SHU69_CHAPTER_HTML = """
 <html><head><meta charset="gbk"></head><body>
 <div class="txtnav">
- <h1 class="hide720">第1章 重生校园时代，拯救校花白清夏【新书求收藏】</h1>
- <div class="txtinfo hide720"><span>2024-11-20</span><span>作者： 陆远秋</span></div>
+ <h1 class="hide720">第1章 重生校园时代，拯救校花陈着【新书求收藏】</h1>
+ <div class="txtinfo hide720"><span>2024-11-20</span><span>作者： 黄柏涵</span></div>
  <div id="txtright"><script>loadAdv(2, 0);</script></div>
- 第1章 重生校园时代，拯救校花白清夏【新书求收藏】<br/><br/>
+ 第1章 重生校园时代，拯救校花陈着【新书求收藏】<br/><br/>
  “你说什么？当年投票竞选体育委员？”<br/><br/>
  咖啡厅里，人影绰绰。<br/><br/>
  (本章完)
@@ -199,13 +199,13 @@ class TestShu69Toc(unittest.TestCase):
     def test_parses_meta(self):
         title, author = shu69.parse_meta_html(SHU69_META_HTML)
         self.assertEqual(title, "重生：开局逮到高冷校花超市偷窃")
-        self.assertEqual(author, "陆远秋")
+        self.assertEqual(author, "黄柏涵")
 
 
 class TestShu69Chapter(unittest.TestCase):
     def test_strips_h1_meta_ad_and_dup_title(self):
         title, paras = shu69.parse_chapter_html(SHU69_CHAPTER_HTML)
-        self.assertEqual(title, "第1章 重生校园时代，拯救校花白清夏【新书求收藏】")
+        self.assertEqual(title, "第1章 重生校园时代，拯救校花陈着【新书求收藏】")
         self.assertEqual(
             paras,
             ["“你说什么？当年投票竞选体育委员？”", "咖啡厅里，人影绰绰。"],
@@ -242,12 +242,12 @@ class TestShu69Chapter(unittest.TestCase):
         <div class="txtnav">
           <h1>第50章 来，跟我学，啊【第二更】</h1>
           第50章 来，跟我学，啊——【第二更】<br/><br/>
-          陆远秋清了清嗓子。<br/>
+          黄柏涵清了清嗓子。<br/>
         </div>
         """
         title, paras = shu69.parse_chapter_html(html)
         self.assertEqual(title, "第50章 来，跟我学，啊【第二更】")
-        self.assertEqual(paras, ["陆远秋清了清嗓子。"])
+        self.assertEqual(paras, ["黄柏涵清了清嗓子。"])
 
 
     def test_recovers_from_dead_browser(self):
@@ -259,7 +259,7 @@ class TestShu69Chapter(unittest.TestCase):
             )
         self.assertEqual(session.closed, 2)  # broken session dropped each time
         self.assertEqual(session.ensured, 3)
-        self.assertEqual(title, "第1章 重生校园时代，拯救校花白清夏【新书求收藏】")
+        self.assertEqual(title, "第1章 重生校园时代，拯救校花陈着【新书求收藏】")
         self.assertEqual(paras[0], "“你说什么？当年投票竞选体育委员？”")
 
     def test_parse_errors_are_not_retried(self):

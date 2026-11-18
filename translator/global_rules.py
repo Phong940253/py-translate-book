@@ -98,6 +98,142 @@ def has_cjk(text: str) -> bool:
     return bool(_CJK_RE.search(text or ""))
 
 
+# A Chinese name as it is written in a novel: a run of at least two Han
+# characters.  A single character is never a name here (it is far more often a
+# stray glyph), so it must not trigger the filter below.
+_CJK_NAME_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{2,}")
+
+# The placeholder the analysis/repair prompts show to fix the output *form*
+# (王小明=Vương Tiểu Minh).  A model that copies the example instantly loses it:
+# like runs of a bock, a template is never information about the chapter.
+PROMPT_TEMPLATE_NAMES = frozenset(
+    {"王小明", "Vương Tiểu Minh", "Wang Xiao Ming", "Trương Tam", "张三"}
+)
+
+# What the analysis prompt used to show as its example pair, before it was
+# replaced by the template above.  Models copied it verbatim into the character
+# list, and the merged glossary then handed it back to the model as an
+# established character — which is why a reader of one book met the cast of
+# another in its rules.  Never characters of any book: pruned on load so the
+# files written back then heal by themselves.
+LEGACY_PROMPT_EXAMPLE_NAMES = frozenset(
+    {"白清夏", "Bạch Thanh Hạ", "陆远秋", "Lục Viễn Thu"}
+)
+
+
+# Name-like surfaces in an analysis token: the Chinese side and the Vietnamese
+# side of an ``A=B`` pair (a model may answer with the Vietnamese form only).
+def _token_surfaces(token: str) -> list[str]:
+    surfaces = list(_CJK_NAME_RE.findall(token))
+    if "=" in token:
+        for side in token.split("="):
+            side = side.strip().strip("()[]\"'")
+            if side and side not in surfaces:
+                surfaces.append(side)
+    return surfaces
+
+
+def _token_is_foreign(token: str, is_foreign) -> bool:
+    if any(is_foreign(surface) for surface in _token_surfaces(token)):
+        return True
+    # A bare Vietnamese token ("Vương Tiểu Minh") is a name too — but only the
+    # caller knows whether it is one of his, so ask only when nothing else
+    # could be meant: no pair and no Chinese to judge.
+    stripped = token.strip()
+    if stripped and "=" not in stripped and not has_cjk(stripped):
+        return is_foreign(stripped)
+    return False
+
+
+def _line_is_foreign(line: str, is_foreign) -> bool:
+    if any(is_foreign(name) for name in _CJK_NAME_RE.findall(line)):
+        return True
+    if any(name in line for name in PROMPT_TEMPLATE_NAMES):
+        return True
+    # Address/relationship line: 'A -> B: xung ho' — either side may be written
+    # in Vietnamese only, so ask the caller about the bare names.
+    if "->" in line:
+        for side in line.replace("->", "\n").split("\n"):
+            side = side.split(":", 1)[0].strip()
+            if side and _token_is_foreign(side, is_foreign):
+                return True
+    return False
+
+
+def names_absent_from_source(text: str, source_text: str) -> list[str]:
+    """Chinese names written in *text* that never occur in *source_text*."""
+    seen: list[str] = []
+    for name in _CJK_NAME_RE.findall(text or ""):
+        if name not in (source_text or "") and name not in seen:
+            seen.append(name)
+    return seen
+
+
+def strip_names(llm_output: str, is_foreign) -> str:
+    """Remove the names of an analysis for which ``is_foreign(name)`` is true.
+
+    Section-1 pairs are dropped one by one (an analysis that named two real
+    characters and copied a template name still keeps the two real ones); any
+    other line is dropped whole, because a rule about a character that does
+    not belong to the chapter is noise either way.
+    """
+    if not llm_output:
+        return llm_output
+
+    kept: list[str] = []
+    for line in llm_output.splitlines():
+        stripped = line.strip()
+        low = stripped.lower()
+        is_pair_list = (low.startswith("1)") or low.startswith("characters")) and (
+            "=" in stripped or "," in stripped
+        )
+        if not is_pair_list:
+            if _line_is_foreign(line, is_foreign):
+                logging.info("Dropping analysis line: it names a non-character")
+                continue
+            kept.append(line)
+            continue
+        # The pair list may or may not be introduced by a colon
+        # ("1) 白清夏=Bạch Thanh Hạ, …" vs "1) Characters: 白清夏=…").
+        colon = stripped.find(":")
+        if colon >= 0:
+            prefix, rest = stripped[: colon + 1], stripped[colon + 1 :]
+        else:
+            marker = re.match(r"^\s*(?:\d\s*\)|characters\b[^,;]*)", stripped, re.IGNORECASE)
+            cut = marker.end() if marker else 0
+            prefix, rest = stripped[:cut], stripped[cut:]
+        tokens = rest.split(",")
+        survivors = [tok for tok in tokens if not _token_is_foreign(tok, is_foreign)]
+        if len(survivors) == len(tokens):
+            kept.append(line)
+            continue
+        logging.info("Dropping analysis names: not characters here")
+        rest = ",".join(survivors).strip().strip(",").strip()
+        if rest:
+            kept.append(f"{prefix} {rest}".strip())
+    return "\n".join(kept)
+
+
+def strip_names_absent_from_source(llm_output: str, source_text: str) -> str:
+    """Remove names from an analysis that the chapter never mentions.
+
+    The consistency analysis is asked to list the people of *this* chapter, so
+    a Chinese name it writes that does not occur in the chapter text was not
+    read from the chapter: it is the model echoing the prompt's example pair
+    (or a name it made up).  Leaving it in is not harmless — the pair seeds the
+    glossary, the glossary is offered back to the model as an established
+    character, and every later chapter repeats it.  That is how a name from
+    one book ends up in the rules of every other book.
+    """
+    if not llm_output or not source_text:
+        return llm_output
+    return strip_names(
+        llm_output,
+        lambda name: name in PROMPT_TEMPLATE_NAMES
+        or (has_cjk(name) and name not in source_text),
+    )
+
+
 def fold_name(name: str) -> str:
     """Diacritic-insensitive comparison key: 'Bạch Thanh Hạ' → 'bach thanh ha'."""
     value = unicodedata.normalize("NFD", name or "")
@@ -341,6 +477,115 @@ class CharacterEntry:
     last_seen: int = 0   # chapter that last mentioned this character (recency)
 
 
+def prune_names(data: dict, names: set[str]) -> dict:
+    """Remove *names* (Chinese or Vietnamese) from a rules-file dictionary.
+
+    Works on the JSON shape (``characters`` / ``name_glossary`` /
+    ``_chapter_analyses`` / ``_pending_names`` / ``name_whitelist``) so the same
+    code can heal a file on load and be driven by ``tools/qa/
+    strip_foreign_names.py``.  Returns a report of what was dropped.
+
+    A name is removed from the glossary (which is what feeds the prompt), from
+    every character entry and every pointer at it (``names``, ``calls``,
+    ``relations``), and from the stored analyses, where it also widens the
+    per-chapter scope.
+    """
+    report = {
+        "glossary": 0,
+        "characters": 0,
+        "reference": 0,
+        "analyses": 0,
+        "pending": 0,
+        "whitelist": 0,
+    }
+    if not data:
+        return report
+
+    def mentions(text) -> bool:
+        text = str(text or "")
+        return any(name in text for name in names)
+
+    removed_vn: set[str] = set()
+
+    def is_foreign(surface: str) -> bool:
+        return surface in names or surface in removed_vn
+
+    # 1. Glossary entries that exist to spell one of these names.
+    kept_glossary = []
+    for entry in data.get("name_glossary") or []:
+        if not isinstance(entry, dict):
+            continue
+        if any(mentions(v) for v in entry.get("cn") or []):
+            canonical = str(entry.get("canonical") or "").strip()
+            if canonical:
+                removed_vn.add(canonical)
+            report["glossary"] += 1
+            continue
+        variants = [str(v) for v in entry.get("variants") or []]
+        if any(mentions(v) for v in variants):
+            entry = dict(entry)
+            entry["variants"] = [v for v in variants if not mentions(v)]
+            report["reference"] += 1
+        kept_glossary.append(entry)
+    data["name_glossary"] = kept_glossary
+
+    # 2. Character entries of those names, and every pointer at them.
+    characters = data.get("characters") or {}
+    for vn in removed_vn:
+        if vn in characters:
+            del characters[vn]
+            report["characters"] += 1
+    for entry in characters.values():
+        if not isinstance(entry, dict):
+            continue
+        names_list = [n for n in entry.get("names") or [] if not is_foreign(n)]
+        if len(names_list) != len(entry.get("names") or []):
+            entry["names"] = names_list
+            report["reference"] += 1
+        for key in ("calls", "relations", "pronouns"):
+            bucket = entry.get(key) or {}
+            if not isinstance(bucket, dict):
+                continue
+            for pointer in [p for p in bucket if is_foreign(p) or mentions(p)]:
+                del bucket[pointer]
+                report["reference"] += 1
+    data["characters"] = {
+        owner: entry
+        for owner, entry in characters.items()
+        if not is_foreign(owner) and not mentions(owner)
+    }
+
+    # 3. Stored analyses: drop the pair, or the line naming such a character.
+    analyses = data.get("_chapter_analyses") or {}
+    for chapter, text in list(analyses.items()):
+        cleaned = strip_names(str(text), is_foreign)
+        if cleaned == text:
+            continue
+        report["analyses"] += 1
+        if cleaned.strip():
+            analyses[chapter] = cleaned
+        else:
+            del analyses[chapter]
+    if analyses:
+        data["_chapter_analyses"] = analyses
+
+    # 4. Pending names and the whitelist never need them either.
+    pending = data.get("_pending_names") or {}
+    for key in [k for k in pending if is_foreign(k) or mentions(k)]:
+        del pending[key]
+        report["pending"] += 1
+    data["_pending_names"] = pending
+
+    whitelist = [
+        w
+        for w in data.get("name_whitelist") or []
+        if not is_foreign(str(w)) and not mentions(w)
+    ]
+    report["whitelist"] = len(data.get("name_whitelist") or []) - len(whitelist)
+    data["name_whitelist"] = whitelist
+    return report
+
+
 def _norm_glossary(raw) -> list[dict]:
     """Keep glossary groups well-formed: one canonical + string lists."""
     out: list[dict] = []
@@ -468,6 +713,21 @@ class GlobalRulesManager:
                     len(self._state.characters),
                     len(self._state.name_glossary),
                 )
+                # Heal a file that still carries the old prompt example: the
+                # pair is not a character of any book here, and leaving it in
+                # keeps the model repeating it (see LEGACY_PROMPT_EXAMPLE_NAMES).
+                pruned = prune_names(data, LEGACY_PROMPT_EXAMPLE_NAMES)
+                if any(pruned.values()):
+                    self._state = GlobalRulesState.from_dict(data)
+                    self._chapter_analyses = _norm_chapter_map(
+                        data.get("_chapter_analyses")
+                    )
+                    logging.info(
+                        "Dropped prompt-example names from %s: %s",
+                        self._path,
+                        ", ".join(f"{k}={v}" for k, v in pruned.items() if v),
+                    )
+                    self.save()
         except Exception as exc:
             logging.warning("Failed to load global rules: %s", exc)
             self._state = GlobalRulesState()
@@ -555,22 +815,24 @@ class GlobalRulesManager:
         llm_output: str,
         chapter_number: int | None = None,
         content_hash: str | None = None,
+        source_text: str | None = None,
     ) -> None:
         """Parse LLM consistency output and merge into global state.
 
         ``content_hash`` fingerprints the chapter text the analysis was made
         from, so the next run can reuse the stored analysis instead of paying
-        for another LLM call (see :meth:`has_analysis`).
+        for another LLM call (see :meth:`has_analysis`).  ``source_text`` is
+        that chapter: names it does not contain are dropped before merging.
 
         Expected LLM output format::
 
-            1) Characters: 白清夏=Bạch Thanh Hạ, 陆远秋=Lục Viễn Thu
+            1) Characters: 陈着=Trần Trứ, 黄柏涵=Hoàng Bách Hàm
             2) Address rules:
-               白清夏 -> 陆远秋: xưng "ngươi", gọi "Bạch Thanh Hạ"
-               陆远秋 -> 白清夏: xưng "ta", gọi "Lục Viễn Thu"
-            3) Narration: Bạch Thanh Hạ → "hắn"
-            4) Default fallback: xưng "ta"
-            5) Relationships: 白清夏 -> 陆远秋: bạn thân
+               陈着 -> 黄柏涵: xưng "mày", gọi "tao"
+               黄柏涵 -> 陈着: xưng "tao", gọi "mày"
+            3) Narration: Trần Trứ → "hắn"
+            4) Default fallback: xưng "tao"
+            5) Relationships: 陈着 -> 黄柏涵: bạn thân
 
         Every name goes through :meth:`canonical_name` first: a spelling the
         glossary already knows folds onto the canonical one, Chinese/pinyin
@@ -582,6 +844,13 @@ class GlobalRulesManager:
         """
         if not llm_output or not llm_output.strip():
             return
+
+        # A name the chapter never mentions cannot be one of its characters:
+        # drop it before it reaches the glossary (see the helper's docstring).
+        if source_text:
+            llm_output = strip_names_absent_from_source(llm_output, source_text)
+            if not llm_output.strip():
+                return
 
         with self._lock:
             if chapter_number is not None:

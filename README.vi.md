@@ -352,6 +352,33 @@ ignore), nên bạn có thể commit rules của một bộ sách.
    narration/fallback (luôn được giữ chỗ trong budget). Nhờ `only=` + `budget=`,
    sách dài tích lũy hàng chục nghìn nhân vật vẫn cho prompt gọn.
 
+**Tên không có trong chương thì không bao giờ thành nhân vật.** Prompt phân
+tích chương có một cặp ví dụ để cố định *hình thức* đầu ra, và LLM rất hay
+copy nguyên ví dụ đó. Trước đây ví dụ là một cặp tên thật
+(`白清夏=Bạch Thanh Hạ, 陆远秋=Lục Viễn Thu`), nên nó chui vào glossary của
+**mọi** sách dịch từ đó về sau — mà glossary lại được đưa ngược vào prompt như
+"nhân vật đã có", thành ra nhân vật của sách này cứ xuất hiện trong rules của
+sách khác. Ba lớp chặn, đồng thời tự chữa các file cũ:
+
+* ví dụ trong prompt giờ là placeholder `王小明=Vương Tiểu Minh`, kèm câu cấm
+  copy (`translator/engines/base.py`);
+* `merge_from_analysis(..., source_text=<chương>)` loại mọi tên Hán không có
+  trong chương, nên phân tích không thể bịa nhân vật
+  (`translator/global_rules.py`);
+* `load()` tự xoá hai tên cũ (`LEGACY_PROMPT_EXAMPLE_NAMES`) khỏi file đã có
+  và ghi lại, nên rules.json viết từ trước tự sạch ở lần load sau.
+
+Muốn dọn bất kỳ tên lạ nào khác:
+
+```bat
+python tools/qa/strip_foreign_names.py --names 白清夏,陆远秋 --dry-run *.rules.json
+python tools/qa/strip_foreign_names.py --names 白清夏,陆远秋 book.epub.translated.rules.json
+```
+
+Nó in ra đã xoá gì ở từng mục, backup file thành
+`<file>.bak-names-<timestamp>` trước khi ghi, và phải chạy khi không có job nào
+đang giữ file (job đang chạy sẽ ghi đè ở lần save kế tiếp).
+
 ### Cấu trúc file
 
 ```jsonc
