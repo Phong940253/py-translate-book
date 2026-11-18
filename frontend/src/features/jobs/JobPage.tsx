@@ -402,7 +402,14 @@ export function JobPage() {
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold tracking-tight text-ink">Job dịch</h1>
             <span className="font-mono text-sm text-muted">{job.id}</span>
-            <span className={cn("rounded-full border px-2.5 py-1 text-xs font-medium", statusTone(job.status))}>
+            {/* Keyed by status: queued → running → done re-mounts the badge so
+                the CSS pop plays exactly once per transition, and screen readers
+                get a fresh (changed) node rather than silently updated text. */}
+            <span
+              key={job.status}
+              data-testid="job-status"
+              className={cn("animate-scale-in rounded-full border px-2.5 py-1 text-xs font-medium", statusTone(job.status))}
+            >
               {statusLabel[job.status] || job.status}
             </span>
             <span className="text-[12px] text-faint">
@@ -575,7 +582,7 @@ export function JobPage() {
           <span className="text-xs tabular-nums text-muted">{pct}%</span>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${pct}%` }} />
+          <div className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out" style={{ width: `${pct}%` }} />
         </div>
         <div className="mt-4 grid gap-3 text-xs text-muted sm:grid-cols-3">
           <div><span className="label block">API</span>{progress.api ? `${progress.api.calls || 0} call · ${((progress.api.total_ms || 0) / 1000).toFixed(1)}s` : "—"}</div>

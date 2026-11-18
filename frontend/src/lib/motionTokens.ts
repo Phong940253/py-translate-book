@@ -39,3 +39,11 @@ export const DISTANCE = {
 /** Grid stagger is capped so a 24-card page never takes longer than this. */
 export const STAGGER = 0.012;
 export const STAGGER_MAX_ITEMS = 24;
+
+/**
+ * Slack added to an exit animation before its node is unmounted.
+ *
+ * Two frames is enough for React to commit the new target and the browser to
+ * start the transition, and short enough that nobody sees a frozen panel.
+ */
+export const EXIT_GRACE_MS = 40;

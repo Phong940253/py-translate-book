@@ -7,9 +7,12 @@
  * import is a separate chunk: bundlers inline a bare `import()` target only if it
  * is a literal, hence the default export.
  *
- * Add a feature here (e.g. `domMax` for layout animation) only when a surface
- * needs it, and re-measure the entry chunk — docs/ui-animations.md §6.
+ * `domMax` (not `domAnimation`) because three surfaces need layout animation and
+ * drag: the toast stack shifts up when a toast is dismissed, the library tab pill
+ * slides between tabs via `layoutId`, and the reader sheets can be swiped away.
+ * It is a few kB more in this deferred chunk and nothing in the entry chunk; add
+ * more features only with a new measurement (docs/ui-animations.md §6).
  */
-import { domAnimation } from "motion/react";
+import { domMax } from "motion/react";
 
-export default domAnimation;
+export default domMax;

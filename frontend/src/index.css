@@ -194,7 +194,11 @@ summary:focus-visible,
   }
 
   .btn {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-transparent px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45;
+    /* Press feedback: 2% is enough to feel the click without the button
+       visibly moving its neighbours. `scale` (not `transform`) so the
+       `-translate-x-1/2` utilities keep working; the transition list is
+       explicit because `transition-colors` would not cover it. */
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-transparent px-4 text-sm font-semibold transition-[color,background-color,border-color,opacity,scale] duration-[var(--motion-fast)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
   }
 
   .btn-primary {

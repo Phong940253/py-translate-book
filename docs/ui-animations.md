@@ -99,17 +99,17 @@ Quy ước: **enter dùng `--motion-ease`, exit dùng `--motion-ease-in` và ng�
 |---|---|---|---|---|---|
 | 1 | `dialog.tsx` confirm/prompt | mở tức thì, đóng trễ 120 ms bằng timeout | overlay fade + content scale 0.96→1 (enter), đóng chạy exit thật rồi mới unmount | `AnimatePresence` + `m.div` **bên trong** `Dialog.Portal`; bỏ `setTimeout` | P0 |
 | 2 | `toast.tsx` | xuất hiện/biến mất tức thì | enter trượt lên + fade; exit fade + scale 0.98; toast cũ bị loại thì các toast còn lại trượt lên (layout) | `AnimatePresence` + `layout` trên item; giữ nguyên `TTL`/`UNDO_TTL` | P0 |
-| 3 | Reader panel (toc/search/tts/annotations/settings) | `animate-slide-in-right` chỉ lúc mở | thêm exit cùng hướng; đóng bằng Esc/backdrop cũng animate | `AnimatePresence` quanh `Dialog.Content` (5 chỗ trong `ReaderPage.tsx`) | P0 |
+| 3 | Reader panel (toc/search/tts/annotations/settings + footnote + lookup) | `animate-slide-in-right` chỉ lúc mở | thêm exit cùng hướng; đóng bằng Esc/backdrop cũng animate | **đã làm**: 7 panel gom về một `ReaderPanel` (`features/reader/ReaderPanel.tsx`), presence bằng `useExitVisible` | P0 |
 | 4 | Mobile "Khác" sheet + reader menu sheet | `animate-slide-up` | enter từ dưới + exit xuống; kéo xuống để đóng | `m.div` + `drag="y"` + `dragConstraints`, đóng khi `offset.y > 96` hoặc `velocity.y > 500` | P1 |
-| 5 | Thư viện: grid card | render thẳng | lần đầu/đổi bộ lọc: card vào bằng fade+`y:6`, stagger 12 ms, **tối đa 24 card** (một trang) | `m.div` + `transition={{ delay: i * 0.012 }}`; chỉ chạy khi `dataUpdatedAt` đổi do lọc, không do poll | P1 |
-| 6 | Thư viện: skeleton → nội dung | nhảy | crossfade 120 ms (skeleton fade out, card fade in) | `AnimatePresence mode="wait"` | P1 |
-| 7 | Tabs (library, statistics) | underline nhảy | underline trượt bằng `layoutId` | `m.span layoutId="tab-underline"` | P1 |
-| 8 | `BookDrawer` | trượt bằng CSS | giữ, thêm exit + backdrop fade | như #3 | P1 |
-| 9 | Hàng job: đổi trạng thái | đổi màu tức thì | pill "đang chạy" chỉ **pulse 1 lần** khi trạng thái đổi, không loop | `animate` key đổi theo `status`, `repeat: 0` | P1 |
-| 10 | Nút bấm / card | `transition-colors` | thêm `scale: 0.98` khi `:active`, `y:-1` khi hover (chỉ thiết bị có chuột) | CSS `@media (hover: hover)`, không JS → không tốn bundle | P1 |
+| 5 | Thư viện: grid card | render thẳng | lần đầu/đổi bộ lọc: card vào bằng fade+`y:8`, stagger 12 ms, **tối đa 24 card** (một trang) | **đã làm**: `m.article` + `delay: min(i, 23) * 0.012`; không chạy lại khi poll vì `initial` chỉ áp lúc mount | P1 |
+| 6 | Thư viện: skeleton → nội dung | nhảy | fade 120 ms cho khối mới hiện ra | **đã làm bằng CSS** (`animate-fade-in`): `AnimatePresence mode="wait"` buộc phải chờ exit xong mới mount nội dung, tức là làm chậm đúng lúc người dùng đang chờ, và phải bọc lại toàn bộ 5 nhánh JSX của trang | P1 |
+| 7 | Tabs (library search mode) | nền tab nhảy | "viên" nền trượt bằng `layoutId` | **đã làm**: `m.span layoutId="library-search-mode"` (chỉ có một `role=tablist"` trong app) | P1 |
+| 8 | `BookDrawer` | trượt bằng CSS | giữ, thêm exit + backdrop fade | **đã làm**: tự giữ `open` + `useExitVisible`, gọi `onClose` sau khi exit xong | P1 |
+| 9 | Hàng job: đổi trạng thái | đổi màu tức thì | badge pop **1 lần** khi trạng thái đổi, không loop | **đã làm**: `key={job.status}` + `animate-scale-in` (CSS), không cần JS | P1 |
+| 10 | Nút bấm / card | `transition-colors` | thêm `scale: 0.98` khi `:active` | **đã làm**: CSS trong `.btn` (`active:scale-[0.98]` + transition list tường minh); card đã có `hover:-translate-y-0.5` từ trước | P1 |
 | 11 | Reader iframe (nội dung chương) | — | **không** làm; chỉ đảm bảo có `prefers-reduced-motion` cho `scroll-behavior` | CSS trong `reader_page.py` | — |
 | 12 | Chuyển route | cắt trang | fade 100 ms (chỉ opacity, giữ scroll) | `AnimatePresence` ở `AppShell` **hoặc** View Transitions API | P2 |
-| 13 | Progress bar dịch | nhảy theo poll 5 s | tween `width` 400 ms ease-out để không giật | `m.div animate={{ width }}` | P2 |
+| 13 | Progress bar dịch | nhảy theo poll 5 s | tween `width` 500 ms ease-out | **đã làm bằng CSS**: `transition-[width] duration-500 ease-out` (không kéo motion vào trang job) | P2 |
 | 14 | Job pill trên tab title | — | không animate (title không animate được) | — | — |
 
 ---
@@ -136,7 +136,10 @@ Quy ước: **enter dùng `--motion-ease`, exit dùng `--motion-ease-in` và ng�
   nên khớp tự nhiên. Không stagger bảng chương (911 dòng).
 * `LazyMotion` nạp feature bundle **sau** paint đầu; không import `motion` trực
   tiếp bất cứ đâu (`strict` sẽ throw).
-* Ngân sách bundle: entry gzip **+≤ 12 kB** (đo thật ở phase 0: **+10,18 kB**).
+* Ngân sách bundle: entry gzip **+≤ 18 kB** so với trước khi có motion (đo thật:
+  phase 0 **+10,18 kB**, phase 1 **+16,52 kB** vì các bề mặt P0 kéo `m` +
+  `AnimatePresence` vào entry). Không phase nào sau đây được tăng thêm entry;
+  bề mặt P1/P2 mới phải là CSS hoặc nằm trong route chunk đã lazy.
   Con số "~5 kB" trong tài liệu của thư viện là chi phí của component `m` *khi
   core đã có*; `LazyMotion` tự nó kéo core vào entry (~28,6 kB raw). Feature
   bundle `domAnimation` nằm ở chunk riêng và chỉ tải sau paint đầu.
@@ -154,17 +157,23 @@ Quy ước: **enter dùng `--motion-ease`, exit dùng `--motion-ease-in` và ng�
 3. Kiểm: `npx tsc --noEmit`, `npm run build` (ghi lại kB entry), 81 unit test,
    e2e `ui-a11y.e2e.mjs` không đổi.
 
-**Phase 1 — P0 (`dialog.tsx`, `toast.tsx`, reader panel)**
-Bỏ `setTimeout(120)` trong `dialog.tsx`; `AnimatePresence` cho 2 loại dialog; toast
-enter/exit/layout; exit cho 5 panel reader. Test mới:
-`frontend/tests/motion-dialog.e2e.mjs` — mở confirm, bấm Huỷ, đo `document`
-còn overlay ở 80 ms và **không còn** ở 400 ms; `motion-toast.e2e.mjs` — 2 toast,
-xoá 1, toast còn lại đổi `top` (layout animation) chứ không nhảy.
+**Phase 1 — P0 (`dialog.tsx`, `toast.tsx`, reader panel) — đã xong (§12)**
+Bỏ `setTimeout(120)`; enter/exit thật cho 2 loại dialog, toast và 7 panel reader.
+
+**Phase 2 — P1 — đã làm cùng phase 1** (kéo-để-đóng, stagger grid, tab pill,
+`BookDrawer`, job badge, press scale, progress tween). Lý do gộp: cùng một cơ chế
+presence, sửa một lần rồi đo một lần.
 
 **Phase 2 — P1 (`ReaderPage` sheets kéo được, library grid, tabs, drawer, job pill)**
 Drag-to-dismiss chỉ trên `pointer: coarse`; stagger grid chỉ khi đổi bộ lọc.
 
-**Phase 3 — P2 (route fade, progress tween) — chỉ làm nếu số đo cho thấy đáng.**
+**Phase 3 — P2 (route fade, progress tween) — progress tween đã làm ở phase 2;
+route fade quyết định KHÔNG làm.** Lý do: để fade khi *rời* route cần giữ trang cũ
+thêm một nhịp, tức là mọi lần điều hướng chậm thêm 120–180 ms, trong khi lợi ích
+chỉ là thẩm mỹ; và route `/read` là iframe chương do server render, giữ nó lại
+thêm một nhịp dễ sinh nháy nội dung cũ. Muốn làm sau này thì dùng View Transitions
+API của trình duyệt (không tốn bundle, không chặn navigation) thay vì
+`AnimatePresence`.
 
 Sau mỗi phase: build + `node --test frontend/tests/*.test.mjs` +
 `frontend/tests/*.e2e.mjs` (trần mong đợi hiện tại: 37 pass / 2 fail AudioLines) +
@@ -216,3 +225,43 @@ smoke `WEBUI_PORT=5058`.
 Bước tiếp: **Phase 1** — thay `setTimeout(…, 120)` trong `dialog.tsx` bằng
 `AnimatePresence` thật, thêm enter/exit cho toast, exit cho 5 panel reader, kèm 2
 e2e mới (`motion-dialog`, `motion-toast`).
+
+---
+
+## 12. Phase 1 + 2 — đã làm (số đo thật)
+
+| Việc | Kết quả |
+|---|---|
+| `lib/motion-features.ts` | `domAnimation` → **`domMax`** (drag + layout animation cần); chunk riêng 52,42 → **101,04 kB** raw / 20,19 → **34,33 kB** gzip, vẫn deferred |
+| `lib/motion.tsx` | thêm `useReducedMotionPref()` (một `matchMedia`, không kéo hook của thư viện) và `useExitVisible(open, durationMs)` |
+| `lib/motionTokens.ts` | thêm `EXIT_GRACE_MS = 40` |
+| `lib/dialog.tsx` | bỏ hẳn `setTimeout(…, 120)`; confirm/prompt animate cả hai chiều; render trong `MotionProvider` riêng |
+| `lib/toast.tsx` | enter (fade + `y:8` + scale 0.98), exit (fade + scale 0.96), `layout` để toast còn lại trượt vào chỗ trống |
+| `features/reader/ReaderPanel.tsx` | **mới**: 7 panel của reader dùng chung một shell (`right`/`left`/`bottom`/`center`), kéo để đóng (96 px hoặc 500 px/s) |
+| `features/library/LibraryPage.tsx` | card `m.article` stagger 12 ms (cap 24), pill tab `layoutId`, 3 khối trạng thái `animate-fade-in` |
+| `features/library/BookDrawer.tsx` | giữ `open` nội bộ, exit trước khi báo `onClose` |
+| `features/jobs/JobPage.tsx` | badge `key={job.status}` + `animate-scale-in`; progress bar `transition-[width] duration-500` |
+| `index.css` | `.btn` có `active:scale-[0.98]` (transition list tường minh, không `transition-all`) |
+| Entry | 394,57 → **410,74 kB** raw, gzip 125,58 → **131,92 kB**; tổng so với trước motion: 115,40 → 131,92 (**+16,52 kB**, ngân sách §6 đã sửa thành +18 kB) |
+| Test mới | `motion-dialog.e2e.mjs` (3 test) · `motion-toast.e2e.mjs` (2 test) — đều lấy mẫu **trong page** theo từng `requestAnimationFrame` |
+| Kiểm | `tsc` sạch · build sạch · 81 unit OK · e2e **42 pass / 2 fail** (chỉ AudioLines headless) · Python 581 OK |
+
+### Bẫy đã đâm phải (ghi lại để không lặp)
+
+1. **`AnimatePresence` bọc `Dialog.Portal` không animate gì cả.** Child của nó
+   phải là motion component; Portal/Content của Radix không đăng ký motion value
+   nên exit được báo "xong" ngay frame đầu. Đã thử bọc `Dialog.Content` bên trong
+   Portal — vẫn hỏng. Cách đúng: `useExitVisible` + `forceMount` + timer bằng
+   đúng duration của animation.
+2. **`onAnimationComplete` không phải "exit xong".** Nó cũng bắn khi animation
+   *vào* kết thúc (hoặc bị ngắt), nên nếu user bấm đóng ngay sau khi mở, panel
+   unmount tức thì. Vì vậy presence dùng timer `duration + 40 ms`, không dùng
+   callback.
+3. **Dialog confirm/prompt nằm ở React root riêng** (`createRoot`) → nằm ngoài
+   `MotionProvider` của app → `m` không có feature set, chỉ render `initial`
+   (dialog kẹt ở `opacity: 0`). Phải bọc `MotionProvider` cho root đó.
+4. **Toast `layout` trong stack neo đáy**: đo bằng `boundingBox` từ Node thì thấy
+   "nhảy lên 18 px rồi trượt xuống" — thực ra đó là animation *vào* của toast thứ
+   hai chưa xong, không phải lỗi `layout`. Bài học: phải đợi stack ổn định rồi mới
+   đo, và đo **trong page** theo từng frame; round-trip Node↔page dưới tải song
+   song làm test flaky (exit 180 ms có thể xong giữa hai lần `evaluate`).

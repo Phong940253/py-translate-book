@@ -1,6 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Info, X, XCircle } from "lucide-react";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import { cn } from "./cn";
+import { useReducedMotionPref } from "./motion";
+import { DURATION, EASE, DISTANCE } from "./motionTokens";
 
 export type ToastKind = "success" | "error" | "info";
 
@@ -40,6 +44,7 @@ const TTL: Record<ToastKind, number> = { success: 4000, info: 5000, error: 9000 
  */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
+  const reduce = useReducedMotionPref();
   const nextId = useRef(1);
 
   const dismiss = useCallback((id: number) => {
@@ -72,13 +77,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         aria-atomic="false"
         className="pointer-events-none fixed inset-x-0 bottom-4 z-[60] flex flex-col items-center gap-2 px-4 sm:bottom-6 sm:left-auto sm:right-6 sm:items-end sm:px-0"
       >
+        <AnimatePresence initial={false}>
         {items.map((item) => (
-          <div
+          <m.div
             key={item.id}
+            layout={!reduce}
             data-testid="toast"
             data-kind={item.kind}
+            initial={reduce ? { opacity: 0 } : { opacity: 0, y: DISTANCE.nudge, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
+            transition={{ duration: reduce ? 0 : DURATION.base, ease: EASE }}
             className={cn(
-              "pointer-events-auto flex w-full max-w-md animate-scale-in items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm shadow-xl backdrop-blur",
+              "pointer-events-auto flex w-full max-w-md items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm shadow-xl backdrop-blur",
               item.kind === "success" && "border-ok/40 bg-ok/12 text-ok",
               item.kind === "error" && "border-danger/50 bg-danger/12 text-danger",
               item.kind === "info" && "border-line bg-surface/95 text-ink",
@@ -105,8 +116,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </m.div>
         ))}
+        </AnimatePresence>
       </div>
     </ToastContext.Provider>
   );

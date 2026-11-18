@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import { Link, useSearchParams } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -42,6 +44,8 @@ import {
 } from "../../lib/api";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
+import { useReducedMotionPref } from "../../lib/motion";
+import { DURATION, EASE, DISTANCE, STAGGER, STAGGER_MAX_ITEMS } from "../../lib/motionTokens";
 import {
   cancelOfflineDownload,
   downloadBook,
@@ -93,6 +97,7 @@ function formatFileDate(timestamp: number | null | undefined) {
 type PreviewState = { path: string; name: string; title: string; chapter: number };
 
 export function LibraryPage() {
+  const reduce = useReducedMotionPref();
   const [params, setParams] = useSearchParams();
   // Filters live in the URL: a filtered library can be bookmarked, shared and
   // survives the back button, which is what people expect from a search page.
@@ -380,11 +385,21 @@ export function LibraryPage() {
                 data-testid={`search-mode-${item.id}`}
                 onClick={() => setShowContentSearch(item.id === "content")}
                 className={cn(
-                  "focus-ring min-h-9 flex-1 rounded-lg px-3 text-xs font-medium sm:flex-none",
-                  active ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink",
+                  "focus-ring relative min-h-9 flex-1 rounded-lg px-3 text-xs font-medium sm:flex-none",
+                  active ? "text-ink" : "text-muted hover:text-ink",
                 )}
               >
-                {item.label}
+                {/* The pill slides between the tabs instead of jumping: the two
+                    modes are one control, and the eye should follow the choice. */}
+                {active ? (
+                  <m.span
+                    layoutId="library-search-mode"
+                    aria-hidden
+                    className="absolute inset-0 rounded-lg bg-surface shadow-sm"
+                    transition={{ duration: reduce ? 0 : DURATION.base, ease: EASE }}
+                  />
+                ) : null}
+                <span className="relative">{item.label}</span>
               </button>
             );
           })}
@@ -513,12 +528,12 @@ export function LibraryPage() {
       ) : null}
 
       {library.data?.indexing || (scanStatus.data?.scanning && !cards.length) ? (
-        <div className="card flex items-center gap-3 p-6 text-sm text-muted" data-testid="library-indexing">
+        <div className="card animate-fade-in flex items-center gap-3 p-6 text-sm text-muted" data-testid="library-indexing">
           <Loader2 className="h-4 w-4 animate-spin text-accent" />
           {t("Đang lập chỉ mục thư viện lần đầu… danh sách sẽ tự hiện ra.")}
         </div>
       ) : library.isLoading ? (
-        <div className="card flex items-center gap-3 p-8 text-sm text-muted">
+        <div className="card animate-fade-in flex items-center gap-3 p-8 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin text-accent" /> {copy.library.loading}
         </div>
       ) : library.isError ? (
@@ -526,13 +541,13 @@ export function LibraryPage() {
           {library.error instanceof Error ? library.error.message : t("Không tải được thư viện.")}
         </div>
       ) : !cards.length ? (
-        <div className="card p-10 text-center">
+        <div className="card animate-fade-in p-10 text-center">
           <LibraryBig className="mx-auto h-10 w-10 text-faint" />
           <p className="mt-3 text-sm text-muted">{query || status !== "all" ? t("Không có sách nào khớp bộ lọc.") : copy.library.empty}</p>
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {cards.map((card) => {
+          {cards.map((card, index) => {
             const entry = chosen(card, versions);
             const cardStatus = entry?.status ?? "untranslated";
             const dl = entry ? offlineProgress[entry.path] : undefined;
@@ -544,9 +559,18 @@ export function LibraryPage() {
               : undefined;
             const isSelected = selected.includes(card.book_id);
             return (
-              <article
+              <m.article
                 key={card.book_id}
                 data-testid="library-card"
+                initial={reduce ? { opacity: 0 } : { opacity: 0, y: DISTANCE.nudge }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: reduce ? 0 : DURATION.base,
+                  ease: EASE,
+                  // A 24-card page staggers for 264 ms in total; a longer page
+                  // would make the last card look late, so the delay is capped.
+                  delay: reduce ? 0 : Math.min(index, STAGGER_MAX_ITEMS - 1) * STAGGER,
+                }}
                 className={cn(
                   "group relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-gradient-to-br from-surface via-surface to-surface-2/60 shadow-lg shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/20",
                   isSelected ? "border-accent/70 ring-1 ring-accent/40" : "border-line hover:border-accent/40",
@@ -673,7 +697,7 @@ export function LibraryPage() {
                     </button>
                   </div>
                 ) : null}
-              </article>
+              </m.article>
             );
           })}
         </div>

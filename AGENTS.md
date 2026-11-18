@@ -164,7 +164,7 @@ turn bằng mỗi kế hoạch.
 | Route/API | `webui/api/*.py` | `test_webui_*.py`, **`test_links.py`** |
 | Gọi API từ React | `frontend/src/lib/api.ts` | `test_links.py` (nó bắt được route lệch) |
 | UI/UX | `frontend/src/**`, `src/index.css` | `tsc`, `node --test frontend/tests/*.test.mjs`, `*.e2e.mjs` |
-| Animation | `frontend/src/lib/motion*.ts(x)`, `docs/ui-animations.md` | `motion-dialog.e2e.mjs`, `motion-reduced.e2e.mjs` |
+| Animation | `frontend/src/lib/motion*.ts(x)`, `frontend/src/features/reader/ReaderPanel.tsx`, `docs/ui-animations.md` | `motion-dialog.e2e.mjs`, `motion-toast.e2e.mjs` |
 | Nơi lưu dữ liệu | **chỉ** `src/pytb/paths.py` | `test_paths.py` |
 | Bảo mật (auth, path, SSRF) | `webui/{guards,safepaths,outbound}.py` | `test_security_paths.py` |
 | Crawl nguồn mới | `crawler/<nguồn>.py` + `SOURCES` trong `crawler/crawl.py` | chạy `--limit 2` |
@@ -237,6 +237,16 @@ walk store.
   không được đổi; path phải an toàn trước khi thêm route mới.
 - **Hai thiết bị không được tranh vị trí đọc**: write chỉ gửi `pos`+`settings`,
   chỉ tiến, có guard 30 s.
+- **`AnimatePresence` không animate được dialog của Radix**: child của nó phải là
+  motion component; `Dialog.Portal`/`Dialog.Content` không đăng ký motion value
+  nên exit được báo xong ngay frame đầu. Presence thật nằm ở
+  `useExitVisible(open, durationMs)` (`lib/motion.tsx`) + `forceMount`; cũng đừng
+  dùng `onAnimationComplete` để unmount (nó bắn cả khi animation *vào* kết thúc).
+- **Dialog confirm/prompt render ở React root riêng** → phải tự bọc
+  `MotionProvider`, nếu không `m` không có feature set và dialog kẹt `opacity: 0`.
+- **Test animation phải lấy mẫu trong page** theo từng `requestAnimationFrame`
+  (`page.evaluate` một lần), không round-trip Node↔page giữa các mẫu: dưới tải
+  song song, exit 180 ms có thể xong giữa hai lần `evaluate` và test flaky.
 - **`git commit` thiếu `--no-gpg-sign` sẽ fail** (gpg hỏng trên máy này).
 
 ---
@@ -255,11 +265,15 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: `97fbe74` — refactor GĐ4c (không còn module > 1 200 dòng).
-- Test: **581 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch.
+- HEAD: animation Phase 1+2 (`docs/ui-animations.md` §12) — dialog/toast/reader
+  panel/`BookDrawer` animate cả hai chiều, grid stagger, tab pill, press scale.
+- Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
+  101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
+- Test: **581 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch,
+  e2e **42 pass / 2 fail** (chỉ AudioLines).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 37 pass / 2 fail.
+  Chromium không có tiếng) — trần mong đợi là 42 pass / 2 fail.

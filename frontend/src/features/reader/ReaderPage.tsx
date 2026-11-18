@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
+import { ReaderPanel } from "./ReaderPanel";
 import {
   AlignJustify,
   AlignLeft,
@@ -229,8 +230,8 @@ export function ReaderPage() {
   };
   const toggleMusic = usePlayerStore((state) => state.toggle);
 
-  type ReaderPanel = "toc" | "search" | "tts" | "annotations" | "settings";
-  const openPanel = useCallback((panel: ReaderPanel | null) => {
+  type PanelName = "toc" | "search" | "tts" | "annotations" | "settings";
+  const openPanel = useCallback((panel: PanelName | null) => {
     setTocOpen(panel === "toc");
     setSearchOpen(panel === "search");
     setTtsOpen(panel === "tts");
@@ -1355,10 +1356,15 @@ export function ReaderPage() {
       ) : null}
 
       {/* TOC */}
-      <Dialog.Root modal={false} open={tocOpen} onOpenChange={(open) => { setTocOpen(open); if (open) setTocQuery(""); }}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(92vw,25rem)] sm:border-l sm:border-t-0">
+      <ReaderPanel
+        open={tocOpen}
+        onOpenChange={(open) => { setTocOpen(open); if (open) setTocQuery(""); }}
+        modal={false}
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(92vw,25rem)] sm:border-l sm:border-t-0"
+        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
+        motion="right"
+        drag
+      >
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div>
                 <Dialog.Title className="text-base font-semibold text-ink">Mục lục</Dialog.Title>
@@ -1400,15 +1406,17 @@ export function ReaderPage() {
                 </ol>
               ) : <p className="p-6 text-center text-sm text-muted">{t("Không có chương phù hợp.")}</p>}
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/* Footnote popup (same affordance as the v1 reader) */}
-      <Dialog.Root open={Boolean(footnote)} onOpenChange={(open) => { if (!open) closeFootnote(); }}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[70] bg-black/45 backdrop-blur-sm" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5">
+      <ReaderPanel
+        open={Boolean(footnote)}
+        onOpenChange={(open) => { if (!open) closeFootnote(); }}
+        contentClassName="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5"
+        overlayClassName="fixed inset-0 z-[70] bg-black/45 backdrop-blur-sm"
+        motion="bottom"
+        drag
+      >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink">
@@ -1421,15 +1429,18 @@ export function ReaderPage() {
               </Dialog.Close>
             </div>
             <p className="mt-4 whitespace-pre-line text-sm leading-7 text-ink">{footnote?.text || "Không có nội dung chú thích."}</p>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/* TTS / music panel */}
-      <Dialog.Root modal={false} open={ttsOpen} onOpenChange={setTtsOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
+      <ReaderPanel
+        open={ttsOpen}
+        onOpenChange={setTtsOpen}
+        modal={false}
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
+        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
+        motion="right"
+        drag
+      >
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div>
                 <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Headphones className="h-4 w-4 text-accent" /> {t("Đọc aloud")}</Dialog.Title>
@@ -1648,15 +1659,17 @@ export function ReaderPage() {
                 ) : null}
               </section>
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/* Search */}
-      <Dialog.Root modal={false} open={searchOpen} onOpenChange={setSearchOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
-          <Dialog.Content className="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none animate-scale-in sm:top-[8vh] sm:max-h-[84dvh]">
+      <ReaderPanel
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        modal={false}
+        contentClassName="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none sm:top-[8vh] sm:max-h-[84dvh]"
+        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
+        motion="center"
+      >
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="text-base font-semibold text-ink">{t("Tìm trong sách")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{meta.title}</Dialog.Description></div>
               <Dialog.Close asChild><button className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-4 w-4" /></button></Dialog.Close>
@@ -1703,15 +1716,18 @@ export function ReaderPage() {
               ) : null}
               {!searchResult ? <p className="p-4 text-center text-sm text-muted">{t("Tìm theo từ hoặc câu trong toàn bộ sách hoặc chương hiện tại.")}</p> : null}
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/* Annotations */}
-      <Dialog.Root modal={false} open={annOpen} onOpenChange={setAnnOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0">
+      <ReaderPanel
+        open={annOpen}
+        onOpenChange={setAnnOpen}
+        modal={false}
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0"
+        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
+        motion="right"
+        drag
+      >
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><StickyNote className="h-4 w-4 text-accent" /> {t("Ghi chú & đánh dấu")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{anns.length} mục · bôi đen chữ để thêm mới</Dialog.Description></div>
               <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-5 w-5" /></button></Dialog.Close>
@@ -1755,15 +1771,16 @@ export function ReaderPage() {
                 </div>
               )}
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/* Lookup */}
-      <Dialog.Root open={lookupOpen} onOpenChange={setLookupOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none">
+      <ReaderPanel
+        open={lookupOpen}
+        onOpenChange={setLookupOpen}
+        contentClassName="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none"
+        overlayClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+        motion="center"
+      >
             <div className="flex items-start justify-between gap-3">
               <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Bot className="h-4 w-4 text-accent" /> {t("Giải thích")}</Dialog.Title><Dialog.Description className="mt-1 line-clamp-2 text-xs text-muted">{selection?.quote}</Dialog.Description></div>
               <Dialog.Close asChild><button className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-4 w-4" /></button></Dialog.Close>
@@ -1772,15 +1789,18 @@ export function ReaderPage() {
               {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang hỏi AI…")}</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
               {lookup.data?.engine ? <p className="mt-3 text-[12px] text-faint">Provider: {lookup.data.engine}</p> : null}
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/* Settings */}
-      <Dialog.Root modal={false} open={settingsOpen} onOpenChange={setSettingsOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
-          <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
+      <ReaderPanel
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        modal={false}
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
+        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
+        motion="right"
+        drag
+      >
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div><Dialog.Title className="text-base font-semibold text-ink">{t("Cài đặt đọc")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{t("Chỉ áp dụng cho trình đọc này.")}</Dialog.Description></div>
               <Dialog.Close asChild><button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng cài đặt")}><X className="h-5 w-5" /></button></Dialog.Close>
@@ -1864,9 +1884,7 @@ export function ReaderPage() {
               </div>
               <button className="btn btn-ghost w-full text-xs" onClick={() => setSettings(defaultSettings)}><RotateCcw className="h-3.5 w-3.5" /> {t("Khôi phục mặc định")}</button>
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+                </ReaderPanel>
 
       {/*
         The phone toolbar carried seven 32px icons in a 40px strip. Seven

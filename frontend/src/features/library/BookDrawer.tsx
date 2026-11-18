@@ -1,10 +1,14 @@
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
+import * as m from "motion/react-m";
 import { Link } from "react-router-dom";
 import { BookOpen, Headphones, History, Loader2, Settings2, X } from "lucide-react";
 import { formatBytes, getLibraryBook, type LibraryBookDetail, type LibraryCard } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
+import { useExitVisible, useReducedMotionPref } from "../../lib/motion";
+import { DURATION, EASE, DISTANCE } from "../../lib/motionTokens";
 
 const statusStyle: Record<string, string> = {
   done: "bg-ok/12 text-ok border-ok/25",
@@ -41,6 +45,12 @@ export function BookDrawer({
   card: LibraryCard;
   onClose: () => void;
 }) {
+  // The parent unmounts this drawer as soon as it is told to close, which used
+  // to cut the panel off mid-air. The drawer now owns its own `open` flag: it
+  // plays the exit and calls `onClose` when the animation is done.
+  const [open, setOpen] = useState(true);
+  const reduce = useReducedMotionPref();
+  const exit = useExitVisible(open, reduce ? 0 : DURATION.slow * 1000);
   const detail = useQuery({
     queryKey: ["library-book", card.book_id],
     queryFn: () => getLibraryBook(card.book_id),
@@ -53,13 +63,36 @@ export function BookDrawer({
   const entryPath = readPathOf(card, detail.data);
   const doneChapters = chapters.filter((chapter) => chapter.audio).length;
 
+  // The parent may drop this drawer only after the exit has played; the hook
+  // clears `shown` when the animation is over.
+  useEffect(() => {
+    if (!open && !exit.shown) onClose();
+  }, [open, exit.shown, onClose]);
+
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
-        <Dialog.Content
+    <Dialog.Root open={open} onOpenChange={(next) => { if (!next) setOpen(false); }}>
+      <Dialog.Portal forceMount>
+        {/* Presence is `useExitVisible`: AnimatePresence would report the exit as
+            complete on the first frame because its child (Dialog.Content) is not
+            a motion component. The drawer stays mounted until the panel's own
+            animation ends, then tells the parent it may drop it. */}
+        {exit.shown ? (
+          <>
+            <Dialog.Overlay asChild forceMount>
+              <m.div
+              className={cn("fixed inset-0 z-40 bg-black/70 backdrop-blur-sm", !open && "pointer-events-none")}
+              initial={{ opacity: 0 }}
+              animate={open ? { opacity: 1 } : { opacity: 0 }}
+              transition={{ duration: reduce ? 0 : DURATION.base, ease: EASE }}
+            />
+            </Dialog.Overlay>
+            <Dialog.Content asChild forceMount>
+        <m.div
           className="fixed inset-y-0 right-0 z-50 flex w-[calc(100vw-2rem)] max-w-xl flex-col border-l border-line bg-surface shadow-2xl outline-none"
           data-testid="library-drawer"
+          initial={reduce ? { opacity: 0 } : { opacity: 0, x: DISTANCE.panel }}
+          animate={open ? (reduce ? { opacity: 1 } : { opacity: 1, x: 0 }) : reduce ? { opacity: 0 } : { opacity: 0, x: DISTANCE.panel * 0.5 }}
+          transition={{ duration: reduce ? 0 : DURATION.slow, ease: EASE }}
         >
           <div className="flex items-start gap-3 border-b border-line p-4 pr-12">
             <div className="min-w-0 flex-1">
@@ -187,7 +220,10 @@ export function BookDrawer({
               </>
             )}
           </div>
-        </Dialog.Content>
+        </m.div>
+            </Dialog.Content>
+          </>
+        ) : null}
       </Dialog.Portal>
     </Dialog.Root>
   );
