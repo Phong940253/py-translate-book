@@ -187,6 +187,15 @@ def build_engine(
             custom_prompt=effective_prompt,
         )
     if engine_name == "webai":
+        if not isinstance(engine_key_cfg, dict) or not engine_key_cfg.get("base_url"):
+            # A config saved without the `webai:` block still "works" (the
+            # defaults below), which is why a clobbered config looked like a
+            # dead endpoint: say it out loud in the job log.
+            logging.getLogger(__name__).warning(
+                "webai: no `webai:` section in the config — using "
+                "http://localhost:6969 with chat_mode off. Add the section "
+                "(see config.example.yaml) if this is not what you want."
+            )
         return WebAIEngine(
             base_url=engine_key_cfg.get("base_url", "http://localhost:6969"),
             endpoint=engine_key_cfg.get("endpoint", "/v1/chat/completions"),

@@ -138,7 +138,11 @@ def migrate_jobs() -> int:
     os.makedirs(current, exist_ok=True)
     copied = 0
     for name in os.listdir(legacy):
-        if not name.endswith((".json", ".log", ".stop")):
+        # Never copy `.stop`: a stop request is runtime state, not a record.
+        # Copying one resurrects it with its old mtime (`copy2`), and a job that
+        # was resumed after that Stop then stops again by itself — the marker
+        # reappears under the worker and `stop_requested_now` sees it.
+        if not name.endswith((".json", ".log")):
             continue
         target = os.path.join(current, name)
         if os.path.exists(target):

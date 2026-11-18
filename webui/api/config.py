@@ -74,6 +74,15 @@ from webui.outbound import _guard_endpoints
 from webui.services import RESERVED_CONFIG_SECTIONS, _providers_payload, _settings_payload, yaml_dump
 
 
+def _save_config_dict(cfg: dict, **kwargs):
+    """Save through the runtime seam; a refused save is a 400, not a 500."""
+    try:
+        runtime.get("save_config_dict")(cfg, **kwargs)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return None
+
+
 @bp.get("/api/config/keys")
 def api_keys():
     return jsonify(_providers_payload())
@@ -123,7 +132,9 @@ def api_keys_save():
     problem = _guard_endpoints(cfg, new_cfg)
     if problem:
         return jsonify({"error": problem}), 400
-    runtime.get("save_config_dict")(new_cfg)
+    refused = _save_config_dict(new_cfg)
+    if refused is not None:
+        return refused
     return jsonify(_providers_payload())
 
 @bp.post("/api/config/keys/providers")
@@ -153,7 +164,9 @@ def api_provider_add():
     problem = _guard_endpoints(runtime.get("load_config")(), cfg)
     if problem:
         return jsonify({"error": problem}), 400
-    runtime.get("save_config_dict")(cfg)
+    refused = _save_config_dict(cfg)
+    if refused is not None:
+        return refused
     return jsonify(_providers_payload()), 201
 
 @bp.delete("/api/config/keys/providers/<name>")
@@ -165,7 +178,9 @@ def api_provider_remove(name: str):
     ):
         return jsonify({"error": "cannot remove built-in or unknown provider"}), 400
     cfg.pop(name, None)
-    runtime.get("save_config_dict")(cfg)
+    refused = _save_config_dict(cfg, allow_remove=[name])
+    if refused is not None:
+        return refused
     return jsonify(_providers_payload())
 
 @bp.get("/api/config/models")
@@ -194,7 +209,9 @@ def api_settings_save():
     problem = _guard_endpoints(cfg, new_cfg)
     if problem:
         return jsonify({"error": problem}), 400
-    runtime.get("save_config_dict")(new_cfg)
+    refused = _save_config_dict(new_cfg)
+    if refused is not None:
+        return refused
     return jsonify({"ok": True, **_settings_payload(new_cfg)})
 
 @bp.get("/api/config")

@@ -158,6 +158,36 @@ class TestStopMarker(unittest.TestCase):
         self.registry.clear_stop_request(job.id)
         self.assertFalse(self.registry.stop_requested_now(job.id))
 
+    def test_a_stop_marker_older_than_the_run_is_ignored(self):
+        """Regression: a resurrected marker stopped every resumed job.
+
+        `migrate_jobs` used to copy `.stop` files back into the live folder with
+        `copy2`, keeping the old mtime; the subprocess worker then asked
+        "is a stop requested?" without looking at *when*. Only a request made
+        after the run started may stop it.
+        """
+        job = self._job()
+        launched = time.time()
+        stale = launched - 120
+
+        def fake(_config, progress_cb=None, should_stop=None, engine_obj=None,
+                 **_kwargs):
+            # The marker reappears mid-run, as the migration copy would do.
+            with open(self.registry._stop_path(job.id), "w", encoding="utf-8") as f:
+                f.write(str(stale))
+            assert should_stop() is False, "an old marker stopped a new run"
+            os.remove(self.registry._stop_path(job.id))
+            with open(self.registry._stop_path(job.id), "w", encoding="utf-8") as f:
+                f.write(str(time.time()))
+            assert should_stop() is True, "a Stop pressed during the run was lost"
+            raise core_runner._TranslationStopped()
+
+        self._run(
+            job, fake, launched=launched,
+            should_stop=lambda: self.registry.stop_requested_after(job.id, launched),
+        )
+        self.assertEqual(job.status, "stopped")
+
     def test_deleting_a_job_removes_its_stop_marker(self):
         job = self._job()
         self.registry.request_stop(job)

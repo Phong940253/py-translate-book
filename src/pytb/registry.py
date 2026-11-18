@@ -287,6 +287,31 @@ class JobRegistry:
             return False
         return written < since
 
+    def stop_requested_after(self, jid: str, since: float) -> bool:
+        """True only for a stop requested *after* ``since`` (a run's launch).
+
+        The subprocess worker polls this instead of ``stop_requested_now``: a
+        marker that predates the run is an artefact (an old file copied back
+        into the folder, a clock skew) and must not kill a run that the user
+        deliberately resumed.
+        """
+        try:
+            with open(self._stop_path(jid), encoding="utf-8") as f:
+                sent = float(f.read().strip() or 0)
+        except FileNotFoundError:
+            sent = None
+        except (OSError, ValueError):
+            sent = 0.0
+        if sent is not None:
+            return sent >= since
+        meta = self.load_meta(jid) or {}
+        if not meta.get("stop_requested"):
+            return False
+        try:
+            return os.path.getmtime(self._meta_path(jid)) >= since
+        except OSError:
+            return False
+
     def stop_requested_now(self, jid: str) -> bool:
         """True while a stop has been requested for ``jid``."""
         if os.path.exists(self._stop_path(jid)):

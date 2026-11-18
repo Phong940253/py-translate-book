@@ -367,15 +367,19 @@ def _run_proc(job_dir: str, job_id: str, params: dict, engine=None, launched=Non
     job = registry.get(job_id)
     if job is None:
         return
+    # A run's boundary: stop requests older than this belong to a previous run.
+    since = launched if launched is not None else time.time()
     _run(
         registry,
         job,
         params,
         engine,
-        # stop_requested_now() checks the marker file first: the worker
-        # rewrites the JSON flag with its own copy on every progress event,
-        # which used to lose a Stop pressed while a request was in flight.
-        should_stop=lambda: registry.stop_requested_now(job_id),
+        # The marker file is checked first: the worker rewrites the JSON flag
+        # with its own copy on every progress event, which used to lose a Stop
+        # pressed while a request was in flight. Only a request *after* this
+        # run started counts — a stale marker that reappears in the folder
+        # (see `paths.migrate_jobs`) used to stop every resumed job.
+        should_stop=lambda: registry.stop_requested_after(job_id, since),
         launched=launched,
     )
 

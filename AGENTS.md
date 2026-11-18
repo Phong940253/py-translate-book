@@ -51,7 +51,7 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
 crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
 frontend/                React + Vite (UI duy nhất)
-tests/                   587 test unittest (KHÔNG phải pytest)
+tests/                   594 test unittest (KHÔNG phải pytest)
 var/                     runtime data (git-ignored): jobs/, cache/, books/
 data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.txt
 ```
@@ -99,7 +99,7 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
 PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
 cd /f/learning/py-translate-book
 
-# test toàn bộ (587 OK, 1 skip là mức bình thường)
+# test toàn bộ (594 OK, 1 skip là mức bình thường)
 $PY -m unittest
 
 # một module test
@@ -252,6 +252,13 @@ walk store.
   `registry.py` trên `sys.path`). Lỗi này giết **mọi job resume** bằng
   `ModuleNotFoundError` trong process con, mà test "stop job" vẫn xanh — nên
   test subprocess phải chờ `status == "done"` + file output tồn tại.
+- **`migrate_jobs` không được copy `.stop`**: `copy2` giữ mtime cũ, marker
+  "sống lại" dưới worker và job vừa resume lại tự dừng. Tương tự, worker
+  subprocess chỉ được coi stop request **sau** thời điểm launch
+  (`registry.stop_requested_after`) — marker cũ hơn là rác.
+- **`save_config_dict` từ chối bỏ section** trừ khi caller nói rõ
+  (`allow_remove=[name]`): một config một phần ghi đè đã xoá cả block
+  `webai:`, và job sau đó chạy bằng default mà không báo gì.
 - **Reader search không có trần tổng**: mặc định trả *mọi* lần xuất hiện
   (đo: 11 261 hit cho một tên trong sách 911 chương); chỉ snippet mỗi chương bị
   giới hạn 8 (`per=0` để lấy hết). Trần 200 cũ dừng scan giữa sách nên các
@@ -278,7 +285,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **587 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch,
+- Test: **594 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch,
   e2e **43 pass / 2 fail** (chỉ AudioLines).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.

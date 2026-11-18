@@ -69,16 +69,40 @@ def save_config_text(text: str, path: str | None = None) -> dict:
     return new_cfg
 
 
-def save_config_dict(cfg: dict, path: str | None = None) -> dict:
+def save_config_dict(cfg: dict, path: str | None = None, *,
+                     allow_remove=()) -> dict:
     """Write a config dict directly (used by the API Keys form).
 
     Unlike ``save_config_text`` there is no MASKED placeholder to restore —
     the form keeps blank fields as "keep existing key", and the caller builds
     the final dict in memory. Backup + atomic write behave identically.
+
+    Sections that exist on disk are never dropped silently: a partial config
+    saved over a full one wiped the whole ``webai`` engine block, and the next
+    translation ran with fallback defaults while the user saw nothing wrong.
+    Deleting a provider therefore has to name it in ``allow_remove``.
     """
     path = _path_or_default(path)
     if not isinstance(cfg, dict):
         raise ValueError("Config must be a mapping at the top level")
+
+    dropped: list[str] = []
+    if os.path.exists(path):
+        try:
+            existing = load_config(path)
+        except yaml.YAMLError:
+            existing = None  # unparseable: a save is how the user repairs it
+        if isinstance(existing, dict):
+            dropped = sorted(
+                name for name in existing
+                if name not in cfg and name not in set(allow_remove)
+            )
+
+    if dropped:
+        raise ValueError(
+            "refusing to drop config sections: " + ", ".join(dropped)
+            + " (name them in allow_remove to delete one on purpose)"
+        )
 
     if os.path.exists(path):
         shutil.copy2(path, path + ".bak")

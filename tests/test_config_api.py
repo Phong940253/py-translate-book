@@ -27,7 +27,9 @@ BASE_CFG = {
 }
 
 
-class ConfigApiTests(unittest.TestCase):
+class _ConfigFixtures:
+    """Shared setUp/helpers; no test methods so subclasses do not re-run them."""
+
     def setUp(self):
         self.app = webui_app.app
         self.app.config["TESTING"] = True
@@ -47,13 +49,15 @@ class ConfigApiTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return mocked
 
-    def _save(self, cfg):
+    def _save(self, cfg, **kwargs):
         self.cfg = copy.deepcopy(cfg)
         self.saved.append(cfg)
 
     def _save_text(self, text):
         self.saved.append(text)
 
+
+class ConfigApiTests(_ConfigFixtures, unittest.TestCase):
     # -- keys -------------------------------------------------------------
 
     def test_keys_payload_lists_providers_and_masks_keys(self):
@@ -212,3 +216,69 @@ class ConfigApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigStoreGuardTests(unittest.TestCase):
+    """`save_config_dict` must not wipe sections it was not told to remove."""
+
+    def setUp(self):
+        import tempfile
+        import shutil
+
+        from pytb import config as config_mod
+
+        self.config_mod = config_mod
+        self.tmp = tempfile.mkdtemp(prefix="cfg-guard-")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = os.path.join(self.tmp, "config.yaml")
+        self.full = {
+            "webai": {"base_url": "http://localhost:6969", "chat_mode": True},
+            "openai": {"api_key": "sk-old", "model": "gpt-4o"},
+            "translation": {"segment_translation": {"enabled": True}},
+        }
+        config_mod.save_config_dict(self.full, self.path)
+
+    def test_a_partial_config_cannot_drop_the_engine_section(self):
+        # This is exactly how the `webai:` block disappeared on 2026-11-18:
+        # a config built from nowhere was saved over the real one, and the next
+        # job talked to fallback defaults with no visible error.
+        partial = {"openai": {"api_key": "sk-new", "model": "gpt-4o"}}
+        with self.assertRaises(ValueError) as caught:
+            self.config_mod.save_config_dict(partial, self.path)
+        self.assertIn("webai", str(caught.exception))
+        self.assertIn("translation", str(caught.exception))
+
+        # The file on disk is untouched, so a refused save cannot cost a config.
+        self.assertEqual(self.config_mod.load_config(self.path), self.full)
+
+    def test_removing_a_section_is_allowed_when_named(self):
+        cfg = self.config_mod.load_config(self.path)
+        cfg.pop("openai")
+        self.config_mod.save_config_dict(cfg, self.path, allow_remove=["openai"])
+        self.assertNotIn("openai", self.config_mod.load_config(self.path))
+        self.assertIn("webai", self.config_mod.load_config(self.path))
+
+    def test_an_unparseable_file_can_still_be_replaced(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("this: [is: not: yaml\n")
+        self.config_mod.save_config_dict({"webai": {"base_url": "x"}}, self.path)
+        self.assertEqual(self.config_mod.load_config(self.path), {"webai": {"base_url": "x"}})
+
+
+class ConfigApiSaveGuardTests(_ConfigFixtures, unittest.TestCase):
+    """The HTTP layer reports a refused save as 400 and keeps `webai` on success."""
+
+    def test_settings_save_keeps_other_engine_sections(self):
+        data = self.client.put("/api/config/settings", json={"values": {}})
+        self.assertEqual(data.status_code, 200, data.get_data(as_text=True))
+        self.assertIn("webai", self.cfg)
+        self.assertEqual(self.cfg["webai"], BASE_CFG["webai"])
+
+    def test_a_refused_save_is_a_400_not_a_500(self):
+        def refuse(cfg, **kwargs):
+            raise ValueError("refusing to drop config sections: webai")
+
+        with mock.patch.object(webui_app, "save_config_dict", side_effect=refuse):
+            response = self.client.put("/api/config/settings", json={"values": {}})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("webai", response.get_json()["error"])

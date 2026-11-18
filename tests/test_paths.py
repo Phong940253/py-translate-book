@@ -136,6 +136,26 @@ class PathsAreCentral(unittest.TestCase):
                 self.assertEqual(paths.migrate_jobs(), 0)
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_migrate_jobs_never_copies_a_stop_marker(self):
+        """A copied `.stop` (mtime preserved) makes a resumed job stop by itself.
+
+        The legacy folder kept a marker from an old Stop; `copy2` put it back in
+        the live folder with its original timestamp, and the worker's "is a stop
+        requested?" check saw it and killed the run.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            new = os.path.join(tmp, "jobs")
+            legacy = os.path.join(tmp, "legacy")
+            os.makedirs(legacy)
+            for name in ("abc123.json", "abc123.log", "abc123.stop"):
+                with open(os.path.join(legacy, name), "w", encoding="utf-8") as fh:
+                    fh.write('{"id": "abc123"}' if name.endswith(".json") else "1")
+            with mock.patch.object(paths, "job_dirs", return_value=(new, legacy)):
+                self.assertEqual(paths.migrate_jobs(), 2)
+            copied = sorted(os.listdir(new))
+            self.assertEqual(copied, ["abc123.json", "abc123.log"])
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()
