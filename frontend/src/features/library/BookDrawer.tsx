@@ -25,7 +25,9 @@ const statusLabel: Record<string, string> = {
 };
 
 export function readPathOf(card: LibraryCard, detail?: LibraryBookDetail | null) {
-  // The file the reader actually stopped in, not the file the card prefers.
+  // Fallback only: the file the reader actually stopped in, not the file the
+  // card prefers. When the card page already knows which version is selected
+  // (`selectedPath`), that one wins — see `BookDrawer`.
   if (card.read?.path) return card.read.path;
   const entry = (detail?.entries ?? []).find((item) => item.status === card.preferred?.status) ?? card.preferred;
   return entry?.path ?? card.preferred?.path ?? card.source?.path ?? "";
@@ -40,9 +42,12 @@ export function readPathOf(card: LibraryCard, detail?: LibraryBookDetail | null)
  */
 export function BookDrawer({
   card,
+  selectedPath,
   onClose,
 }: {
   card: LibraryCard;
+  /** Version picked in the card's `<select>`; its own position is resumed. */
+  selectedPath?: string;
   onClose: () => void;
 }) {
   // The parent unmounts this drawer as soon as it is told to close, which used
@@ -59,8 +64,16 @@ export function BookDrawer({
 
   const read = detail.data?.read;
   const chapters = detail.data?.chapters ?? [];
-  const resumeChapter = read?.chapter || 0;
-  const entryPath = readPathOf(card, detail.data);
+  const picked = selectedPath
+    ? (detail.data?.entries ?? card.entries ?? []).find((item) => item.path === selectedPath) ?? null
+    : null;
+  // The chapter always belongs to the file that will be opened: a picked
+  // version resumes at *its* position (0 when it has never been read). The
+  // card-wide summary is only usable when it came from that same file.
+  const pickedRead = picked?.read
+    ?? (picked && card.read?.path === picked.path ? card.read : null);
+  const entryPath = picked?.path ?? readPathOf(card, detail.data);
+  const resumeChapter = picked ? pickedRead?.chapter || 0 : read?.chapter || 0;
   const doneChapters = chapters.filter((chapter) => chapter.audio).length;
 
   // The parent may drop this drawer only after the exit has played; the hook

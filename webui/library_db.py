@@ -532,6 +532,11 @@ class LibraryIndex:
                 )[0]
             audio_chapters = sum(int(row.get("audio_chapters") or 0) for row in rows)
             audio_bytes = sum(int(row.get("audio_bytes") or 0) for row in rows)
+            # Card-level position = the most recently read file *of this card*.
+            # It is only a summary (dashboard shelf, sorting). A card whose
+            # version picker says "bản gốc" must never resume at the chapter the
+            # translation stopped at, so the entry payload carries its own
+            # position (`entry_payload` → "read") and the UI uses that one.
             read_row = max(
                 (row for row in rows if (row.get("pos_chapter") or 0) > 0),
                 key=lambda row: float(row.get("pos_at") or 0),
@@ -569,9 +574,15 @@ class LibraryIndex:
                 "total": int(row.get("total_chapter") or 0),
                 "pct": int(row.get("pct") or 0),
             }
+        pos_chapter = int(row.get("pos_chapter") or 0)
         return {
             "name": row["name"],
             "path": row["path"],
+            # Per-file position: this is what "Đọc tiếp chương N" must follow.
+            "read": ({"chapter": pos_chapter,
+                      "pct": int(row.get("pos_pct") or 0),
+                      "at": float(row.get("pos_at") or 0)}
+                     if pos_chapter > 0 else None),
             "size_mb": round((row.get("size") or 0) / (1024 * 1024), 2),
             "kind": row["kind"],
             "status": row["status"],

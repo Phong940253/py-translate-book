@@ -221,6 +221,58 @@ class LibraryIndexTest(unittest.TestCase):
         # A sidecar stores a chapter, not a percentage: derive it from the count.
         self.assertEqual(read["pct"], 50)
 
+    def test_reading_position_is_per_file_not_per_card(self):
+        """Each file keeps its own position; the card only knows the newest.
+
+        The card page resumes whichever version its <select> shows, so
+        "Đọc tiếp chương N" must come from that file's sidecar. Before this the
+        card exposed a single position (the last-read file of the group), and
+        picking "bản gốc" opened the translation's chapter — or the reverse.
+        """
+        from webui import reader
+
+        output = os.path.join(self.books_dir, "Alpha.translated.epub")
+        make_epub(output, "Alpha", chapters=3)
+        self.index.scan()
+        self.assertEqual(len(self.index.groups()), 1)  # one card, two files
+
+        reader.save_state(output, {"pos": {"ch": 3}})
+        reader.save_state(self.source, {"pos": {"ch": 2}})
+        # Make the source the most recent read of the group (`pos_at` decides).
+        state_path = reader.state_path_for(self.source)
+        later = time.time() + 60
+        os.utime(state_path, (later, later))
+        self.index.scan()
+
+        card = self.index.groups()[0]
+        self.assertEqual(card["read"]["path"], self.source)  # card summary
+
+        rows = {row["path"]: row for row in card["entries"]}
+        self.assertEqual(rows[self.source]["pos_chapter"], 2)
+        self.assertEqual(rows[output]["pos_chapter"], 3)
+
+        payload = {item["path"]: item for item in self.index._card_payload(card)["entries"]}
+        self.assertEqual(payload[self.source]["read"]["chapter"], 2)
+        self.assertEqual(payload[output]["read"]["chapter"], 3)
+        self.assertGreaterEqual(payload[output]["read"]["at"], 0)
+
+        # A file that was never opened reports no position at all, so the UI
+        # says "Đọc sách" instead of borrowing the other file's chapter.
+        never = os.path.join(self.books_dir, "Alpha.epub.bak.epub")
+        make_epub(never, "Alpha two", chapters=3)
+        self.index.scan()
+        other = next(
+            item for card in self.index.query(per_page=50)["items"]
+            for item in card["entries"] if item["path"] == never
+        )
+        self.assertIsNone(other["read"])
+
+        # The drawer reads the same per-file positions.
+        detail = self.index.detail(card["book_id"])
+        detail_rows = {item["path"]: item for item in detail["entries"]}
+        self.assertEqual(detail_rows[self.source]["read"]["chapter"], 2)
+        self.assertEqual(detail_rows[output]["read"]["chapter"], 3)
+
     # -- collections ---------------------------------------------------
     def test_collections_membership(self):
         self.index.scan()

@@ -39,12 +39,22 @@ const card = (id, title, rank) => ({
   duplicate: false,
 });
 
-const readCard = {
-  ...card("c3", "Gamma", "done"),
-  // The reader stopped at chapter 7 of the *source* while the card prefers the
-  // finished translation — "continue reading" must follow the position.
-  read: { chapter: 7, pct: 58, at: 1700000500, path: "F:/books/Gamma.epub" },
-};
+const readCard = (() => {
+  const base = card("c3", "Gamma", "done");
+  // Both files have their own position: the source was read to chapter 7, the
+  // translation to chapter 40. The card-wide `read` is only the newest of the
+  // two, and the version <select> must decide which one "Đọc tiếp" follows.
+  const src = { ...base.source, read: { chapter: 7, pct: 58, at: 1700000500 } };
+  const translated = base.entries.find((item) => item.path.endsWith("-dich.epub"));
+  const trans = { ...translated, read: { chapter: 40, pct: 90, at: 1700000300 } };
+  return {
+    ...base,
+    source: src,
+    translations: [trans],
+    entries: [src, trans],
+    read: { chapter: 7, pct: 58, at: 1700000500, path: "F:/books/Gamma.epub" },
+  };
+})();
 
 const ALL = [card("a1", "Alpha", "untranslated"), card("b2", "Beta", "done"), readCard];
 
@@ -203,4 +213,35 @@ test("continue reading follows the reading position, not the translation", async
   // A card without a position keeps the plain "read" label.
   const alpha = page.getByTestId("library-card").filter({ hasText: "Alpha" }).first();
   assert.equal(await alpha.getByRole("link", { name: /Đọc tiếp/ }).count(), 0);
+});
+
+test("the version picker decides which file and chapter the card resumes", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await mockApi(page, []);
+
+  await page.goto(`${baseUrl}library`);
+  await page.getByTestId("library-card").first().waitFor({ timeout: 20000 });
+  const gamma = page.getByTestId("library-card").filter({ hasText: "Gamma" }).first();
+
+  // Default: the file the reader stopped in last (source, chapter 7).
+  await gamma.getByRole("link", { name: /Đọc tiếp chương 7/ }).waitFor({ timeout: 5000 });
+
+  // Pick the finished translation: label, href and the "đọc tới" line must all
+  // switch to *its* position (chapter 40), not keep the source's chapter 7.
+  await gamma.locator("select").selectOption("F:/books/Gamma-dich.epub");
+  const link = gamma.getByRole("link", { name: /Đọc tiếp chương 40/ });
+  await link.waitFor({ timeout: 5000 });
+  const href = await link.getAttribute("href");
+  assert.match(href, /Gamma-dich\.epub/);
+  assert.match(href, /n=40/);
+  assert.match(await gamma.innerText(), /Đọc tới chương 40/);
+  assert.doesNotMatch(await gamma.innerText(), /Đọc tới chương 7/);
+
+  // Back to the source: chapter 7 again.
+  await gamma.locator("select").selectOption("F:/books/Gamma.epub");
+  await gamma.getByRole("link", { name: /Đọc tiếp chương 7/ }).waitFor({ timeout: 5000 });
 });

@@ -208,11 +208,22 @@ export function LibraryPage() {
     { id: "untranslated", label: t("Bản gốc"), count: facets?.untranslated ?? 0 },
   ];
 
-  const chosen = (card: LibraryCard, versions: Record<string, string>): LibraryEntry | null =>
-    (card.entries ?? []).find((item) => item.path === versions[card.book_id])
-    ?? card.preferred
-    ?? (card.entries ?? [])[0]
-    ?? null;
+  /**
+   * The file a card acts on. An explicit pick in the version <select> always
+   * wins; with no pick we continue in the file the reader actually stopped in
+   * (falling back to the preferred translation). Everything the card shows —
+   * "Đọc tiếp chương N", the link target, "Đọc tới chương N" — comes from this
+   * entry, never from the card-wide `read` summary, which belongs to whichever
+   * variant happened to be read last.
+   */
+  const chosen = (card: LibraryCard, versions: Record<string, string>): LibraryEntry | null => {
+    const picked = (card.entries ?? []).find((item) => item.path === versions[card.book_id]);
+    if (picked) return picked;
+    const started = (card.entries ?? [])
+      .filter((item) => (item.read?.chapter ?? 0) > 1)
+      .sort((a, b) => (b.read?.at || 0) - (a.read?.at || 0))[0];
+    return started ?? card.preferred ?? (card.entries ?? [])[0] ?? null;
+  };
 
   const [versions, setVersions] = useState<Record<string, string>>({});
 
@@ -626,9 +637,9 @@ export function LibraryPage() {
                     </div>
                     <div className="mt-2 space-y-1 text-[12px] text-faint">
                       <p className="flex items-center gap-1.5"><CalendarDays className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.modified_at)}</p>
-                      {card.read ? (
+                      {entry?.read && entry.read.chapter > 1 ? (
                         <p className="flex items-center gap-1.5 text-accent/80">
-                          <BookOpen className="h-3 w-3 shrink-0" /> {t("Đọc tới chương {n}", { n: card.read.chapter })}
+                          <BookOpen className="h-3 w-3 shrink-0" /> {t("Đọc tới chương {n}", { n: entry.read.chapter })}
                         </p>
                       ) : null}
                     </div>
@@ -654,17 +665,16 @@ export function LibraryPage() {
                   <div className="mt-auto flex items-center gap-2 border-t border-line bg-surface-2/40 p-3">
                     <Link
                       className="btn btn-primary min-h-9 min-w-0 flex-1 px-3 text-xs shadow-sm shadow-accent/10"
-                      // The position wins over the preferred entry: opening the
-                      // translation on chapter 1 while the reader stopped at
-                      // chapter 400 is not "continue reading".
-                      to={card.read
-                        ? `/read?path=${encodeURIComponent(card.read.path || entry.path)}${card.read.chapter > 1 ? `&n=${card.read.chapter}` : ""}`
-                        : `/read?path=${encodeURIComponent(entry.path)}`}
+                      // The selected version decides both the file and the
+                      // chapter: its own position, not the card-wide summary.
+                      to={`/read?path=${encodeURIComponent(entry.path)}${
+                        (entry.read?.chapter ?? 0) > 1 ? `&n=${entry.read!.chapter}` : ""
+                      }`}
                     >
                       <BookOpen className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">
-                        {card.read?.chapter && card.read.chapter > 1
-                          ? t("Đọc tiếp chương {n}", { n: card.read.chapter })
+                        {(entry.read?.chapter ?? 0) > 1
+                          ? t("Đọc tiếp chương {n}", { n: entry.read!.chapter })
                           : copy.library.read}
                       </span>
                     </Link>
@@ -727,7 +737,13 @@ export function LibraryPage() {
         </div>
       ) : null}
 
-      {drawerCard ? <BookDrawer card={drawerCard} onClose={() => setDrawerCard(null)} /> : null}
+      {drawerCard ? (
+        <BookDrawer
+          card={drawerCard}
+          selectedPath={chosen(drawerCard, versions)?.path}
+          onClose={() => setDrawerCard(null)}
+        />
+      ) : null}
 
       <Dialog.Root open={Boolean(menuFor)} onOpenChange={(open) => { if (!open) setMenuFor(null); }}>
         <Dialog.Portal>

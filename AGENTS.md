@@ -51,7 +51,7 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
 crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
 frontend/                React + Vite (UI duy nhất)
-tests/                   586 test unittest (KHÔNG phải pytest)
+tests/                   587 test unittest (KHÔNG phải pytest)
 var/                     runtime data (git-ignored): jobs/, cache/, books/
 data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.txt
 ```
@@ -99,7 +99,7 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
 PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
 cd /f/learning/py-translate-book
 
-# test toàn bộ (586 OK, 1 skip là mức bình thường)
+# test toàn bộ (587 OK, 1 skip là mức bình thường)
 $PY -m unittest
 
 # một module test
@@ -278,11 +278,11 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **586 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch,
-  e2e **42 pass / 2 fail** (chỉ AudioLines).
+- Test: **587 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch,
+  e2e **43 pass / 2 fail** (chỉ AudioLines).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 42 pass / 2 fail.
+  Chromium không có tiếng) — trần mong đợi là 43 pass / 2 fail.

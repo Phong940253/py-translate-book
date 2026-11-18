@@ -54,6 +54,13 @@ export type LibraryEntry = {
   chapters?: number | null;
   created_at?: number | null;
   modified_at?: number | null;
+  /**
+   * Reading position *of this file*. The card-level `read` is only the most
+   * recently read file of the group, which is why the version picker has to
+   * look here: resuming the original at the chapter the translation stopped at
+   * is not "continue reading".
+   */
+  read?: { chapter: number; pct: number; at: number } | null;
   meta?: { title?: string; author?: string; cover?: string };
 };
 
