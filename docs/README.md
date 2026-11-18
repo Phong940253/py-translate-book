@@ -2,6 +2,7 @@
 
 | file | what |
 |---|---|
+| [`../AGENTS.md`](../AGENTS.md) | **start here if you are an AI agent**: rules, code map, commands, traps |
 | `ui-ux-proposals.md` | measured UI/UX audit of the WebUI + the 19 improvements and their commits |
 | `security-review.md` | pre-publish security review: findings, evidence, fixes, remaining gaps |
 | `refactor-plan.md` | structural refactor plan (5 stages), target tree and risks |

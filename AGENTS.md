@@ -1,0 +1,263 @@
+# AGENTS.md — hướng dẫn cho AI agent làm việc trong repo này
+
+> Đọc hết file này **trước khi** sửa code. Nó ghi những thứ đã tốn tiền/thời gian
+> để học: chỗ nào là nguồn sự thật, cái gì không được đụng, và cách kiểm chứng.
+>
+> Ngôn ngữ: **code/comment/commit message = tiếng Anh**, trao đổi với user và tài
+> liệu trong `docs/` = tiếng Việt. Comment giải thích *vì sao*, không giải thích
+> *cái gì*.
+
+---
+
+## 1. Đọc gì trước khi làm
+
+| File | Vì sao |
+|---|---|
+| `AGENTS.md` (file này) | luật + bản đồ code |
+| `docs/README.md` | danh mục tài liệu còn lại |
+| `docs/refactor-plan.md` | cấu trúc đích, 5 giai đoạn (đã xong), nợ kỹ thuật còn lại |
+| `docs/security-review.md` | F1–F7: 6 lỗi đã đóng, F7 (rate limit) chưa làm |
+| `docs/ui-ux-proposals.md` | backlog UI/UX đã đo, P0/P1/P2 |
+| `README.md` / `README.vi.md` | cách chạy app |
+
+Nếu kiến trúc trong plan khác code hiện tại: **code là sự thật**, sửa plan trong
+cùng commit.
+
+---
+
+## 2. Bản đồ code (sau refactor)
+
+```
+apps/translate.py        CLI dịch sách (entry point `pytb`)
+src/pytb/                DOMAIN — tuyệt đối không import flask
+  paths.py               nơi duy nhất trả lời "file này ở đâu"
+  config.py registry.py runner.py job.py diff.py checkpoint.py
+  translator.py          class Translator = 4 mixin
+  translate/             segments (mặc định) · chunks (legacy) · repair · names · common
+  rules/                 text (thuần chữ) · store (file+tên) · prompt · analysis
+  global_rules.py        shim tái xuất `rules/`
+  tts/                   split · cache (bundle + SQLite manifest) · engine (Vieneu ONNX)
+  segmenter.py           đánh số segment + parse output
+  calque.py              bắt Hán-Việt "đọc theo âm" (sai nghĩa)
+  engines/               adapter model (openai-compatible, gemini, webai…)
+webui/                   LỚP WEB (Flask) — nơi duy nhất được import flask
+  app.py                 170 dòng: create_app() + guard + register_all()
+  api/                   blueprint: jobs library reader books config misc (+music)
+  guards.py safepaths.py outbound.py runtime.py services.py links.py
+  reader.py              shim: reader_page · reader_book · reader_state · reader_anns
+  books.py library_db.py music.py lookup.py i18n.py config_schema.py
+  static/app/            build của frontend (git-ignored)
+crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
+tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
+frontend/                React + Vite (UI duy nhất)
+tests/                   581 test unittest (KHÔNG phải pytest)
+var/                     runtime data (git-ignored): jobs/, cache/, books/
+data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.txt
+```
+
+**Shim tương thích** (đừng xoá khi chưa grep xong): package `translator/`,
+`webui/{jobs,core_runner,diff_utils,config_store}.py`, `main.py`, `names_tool.py`.
+~90 script trong `tools/` và 40 module test vẫn import đường dẫn cũ.
+
+---
+
+## 3. Luật bất khả xâm phạm (đã có test canh, nhưng đừng thử)
+
+1. **Không kill process đang nghe cổng 5000.** User đang dùng nó. Muốn smoke test:
+   ```bash
+   WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 python -m webui.app
+   ```
+   Process cũ giữ module cũ trong RAM → hành vi khác code mới. Đó là lý do phải
+   test ở port khác, không phải lý do để kill nó.
+2. **Không `mv`/xoá cache TTS** (`cache/tts`, ~19,5 GB / ~2 300 bundle). Muốn đổi
+   vị trí: sửa hằng số trong `paths.py`, giữ fallback đọc folder cũ. Xoá
+   `cache/library.sqlite3` thì **vô hại** (index dùng lại được, file là sự thật).
+3. **`import pytb` không được kéo flask vào.** `webui/` được import `pytb`, không
+   bao giờ ngược lại (trừ lazy import trong `pytb/runner.py`, có chủ đích).
+4. **`PROJECT_ROOT` chỉ được định nghĩa trong `src/pytb/paths.py`** (test AST canh).
+5. **Không đưa HTML vào prompt model.** Chế độ segment (mặc định) gửi text đánh
+   số `**1** …`; model không bao giờ thấy tag. Opt-out: `translation.segment_translation.enabled: false`.
+6. **Validate trước khi ghi**: thiếu/thừa/trùng segment, đoạn bị cắt → retry theo
+   id, handoff sau 2 lần bị từ chối. Không bao giờ ghi file khi validate fail.
+7. **Ngân sách 20% CJK là *per segment*** — không phải per chương, không per chunk.
+8. **Xoá job = quên record**, không xoá book/checkpoint/rules/audio.
+9. **Check path phải `realpath` + `os.path.commonpath`** — không `startswith`.
+10. **Job id là tên file → validate 2 lần**: ở HTTP (`_job_id_gate`) và trong
+    `JobRegistry` (`JOB_ID_RE`).
+11. **`.tmp/` là scratch, git-ignored** — không commit script tạm.
+12. **Commit phải `--no-gpg-sign`** (máy này không ký được):
+    ```bash
+    git commit -q --no-gpg-sign -F .tmp/msg.txt
+    ```
+
+---
+
+## 4. Lệnh chuẩn
+
+```bash
+PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
+cd /f/learning/py-translate-book
+
+# test toàn bộ (581 OK, 1 skip là mức bình thường)
+$PY -m unittest
+
+# một module test
+$PY -m unittest tests.test_translator -v
+
+# ratchet chất lượng: fail nếu một chỉ số TĂNG; giảm thì chạy --write để khoá lại
+$PY tools/qa/hygiene.py
+$PY tools/qa/hygiene.py --write
+
+# QA bản dịch: marker rò + đoạn bị cắt (exit 1 = có lỗi)
+$PY tools/qa/scan_segment_markers.py out.epub [src.epub]
+
+# frontend: build vào webui/static/app/ rồi test
+cd frontend && npx tsc --noEmit && npm run build
+node --test frontend/tests/*.test.mjs        # 81 unit test, phải timeout vì node hay treo
+npx vite preview --port 4173 --strictPort    # cho e2e Playwright
+
+# smoke server mới (KHÔNG đụng cổng 5000)
+cd .. && WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 $PY -m webui.app
+for p in /health /api/bootstrap /api/jobs /api/library/items /api/tts/cache/status; do
+  printf "%s %s\n" "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:5058$p")" "$p"
+done
+
+# crawl truyện (xem §7)
+$PY -m crawler.crawl --bid 546610 --limit 2
+$PY -m crawler.crawl --bid 546610 --from 1 --to 50 --title "Tên gốc"
+$PY -m crawler.crawl --bid 546610 --rebuild-only      # offline: dựng EPUB từ raw
+```
+
+Ghi chú môi trường: **không có pytest**, **không có ruff/mypy** → dùng `unittest`
+và `tools/qa/hygiene.py`. `python -c "import pytb"` cần `sys.path.insert(0, "src")`
+chỉ vì `-c` không bootstrap như `webui`/`tests`/`apps`.
+
+---
+
+## 5. Quy trình làm việc (vòng lặp đã dùng suốt repo này)
+
+1. **Đọc trước khi sửa**: `read` file thật, `grep` call site, đừng suy từ tên.
+2. **Sửa nhỏ, một mục đích**. Refactor thì "move only", không trộn feature.
+3. **Chạy đúng test của vùng đó**, rồi `python -m unittest` toàn bộ.
+4. **Kiểm cái user sẽ thấy**: mở app ở 5058, `curl` route, hoặc chạy script —
+   không chỉ nói "đã sửa".
+5. **Cập nhật tài liệu** nếu đổi hành vi/kiến trúc (`docs/*.md` trong cùng commit).
+6. **Commit** message tiếng Anh, mô tả *vì sao* + số đo (test pass, kB bundle, ms).
+
+Trước khi nói "xong": nêu rõ cái gì đã kiểm, cái gì chưa. Không bao giờ kết thúc
+turn bằng mỗi kế hoạch.
+
+---
+
+## 6. Bản đồ "muốn đổi X thì sửa ở đâu"
+
+| Muốn đổi | Sửa | Test canh |
+|---|---|---|
+| Cách gọi model / prompt dịch | `src/pytb/translate/*`, `engines/` | `tests/test_translator.py`, `test_segments.py` |
+| Luật tên nhân vật / pinyin | `src/pytb/rules/*`, `src/pytb/calque.py` | `test_global_rules.py`, `test_hanviet_calque.py`, `test_rules_cleanup.py` |
+| Chia segment / parse output | `src/pytb/segmenter.py` | `test_segments.py`, `tools/qa/scan_segment_markers.py` |
+| TTS / cache audio | `src/pytb/tts/{split,cache,engine}.py` | `test_tts_cache_manifest.py`, `test_tts_prerender.py`, `test_webui_tts_*.py` |
+| Đọc EPUB, mục lục, chương | `webui/reader_{page,book}.py` | `test_webui_reader.py` |
+| Vị trí đọc / highlight | `webui/reader_{state,anns}.py` | `test_webui_reader.py` |
+| Thư viện (grid, lọc, index) | `webui/{books,library_db}.py` | `test_library_index.py`, `test_webui_library.py` |
+| Route/API | `webui/api/*.py` | `test_webui_*.py`, **`test_links.py`** |
+| Gọi API từ React | `frontend/src/lib/api.ts` | `test_links.py` (nó bắt được route lệch) |
+| UI/UX | `frontend/src/**`, `src/index.css` | `tsc`, `node --test frontend/tests/*.test.mjs`, `*.e2e.mjs` |
+| Nơi lưu dữ liệu | **chỉ** `src/pytb/paths.py` | `test_paths.py` |
+| Bảo mật (auth, path, SSRF) | `webui/{guards,safepaths,outbound}.py` | `test_security_paths.py` |
+| Crawl nguồn mới | `crawler/<nguồn>.py` + `SOURCES` trong `crawler/crawl.py` | chạy `--limit 2` |
+
+**Hợp đồng URL**: `webui/links.py` liệt kê mọi path frontend gọi. Thêm/sửa route
+→ cập nhật bảng, `tests/test_links.py` sẽ fail nếu quên (nó từng bắt được
+`DELETE /api/reader/annotations/<id>` không tồn tại).
+
+---
+
+## 7. Pipeline crawl (tóm tắt để agent dùng)
+
+Đầu vào: id sách trên một mirror. Đầu ra: EPUB tiếng Trung thô cho job dịch.
+
+1. **Nguồn** — `crawler/crawl.py` gọi `new_session/fetch_toc/fetch_chapter` của
+   module nguồn: `ixdzs` (requests thường) · `shu69` (Cloudflare → Chrome
+   undetected-chromedriver + `fetch()` trong page) · `fanqie` (PUA-obfuscated,
+   ưu tiên dump archive.org, fallback `fanqie_pua_map.json`) · `xszj` (decoy
+   Qidian) · `zongheng` (chỉ TOC chính thức).
+2. **TOC** → `data/<bid>/chapters.json` (merge chương thêm tay, `--title` override).
+3. **Tải chương** → `raw/NNNN.txt` (dòng 1 = tiêu đề, thụt `　　`), checkpoint
+   `progress.json`, retry 4 lần backoff, `strip_leading_blob` sửa HTML hỏng của
+   mirror, `--delay` 1,2 s.
+4. **Dựng EPUB** — `crawler/to_epub.py`: mỗi chương 1 XHTML (`h2` + `p`),
+   metadata `zh`, nav do ebooklib sinh.
+5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta}.py`,
+   `tools/purge_decoy.py` (chạy **trước** khi fill), `tools/fanqie/{decode_fq,qa_fanqie}.py`,
+   `tools/epub/*`.
+6. **Vào thư viện** → `webui/books.py` + `library_db` index → card trên UI → job dịch.
+
+Nguyên tắc: **`raw/*.txt` là sự thật**; `chapters.json`/`progress.json` chỉ là chỉ
+mục; EPUB luôn dựng lại được (`--rebuild-only`) nên mọi sửa chữa nhắm vào raw.
+
+---
+
+## 8. Dữ liệu runtime (không commit)
+
+```
+var/jobs/<job_id>.json      record job (atomic write) + .checkpoint.json
+var/cache/library.sqlite3   index thư viện (XOÁ ĐƯỢC, tự index lại)
+var/cache/reading_stats.json
+var/cache/tts/<xx>/<sha1>.mp3 + .json + cache.sqlite3 (manifest)   ← 19 GB, không đụng
+<book>.reader.json          vị trí đọc (sidecar cạnh sách)
+<book>.ann.json             highlight/note
+<book>.rules.json           glossary/tên nhân vật của sách
+data/<bid>/                 workdir crawl
+```
+
+Manifest TTS là **authoritative** cho "bundle có tồn tại không"; JSON index là
+nguồn rebuild; lookup/delete/list đều là truy vấn SQLite (O(log n)) — không được
+walk store.
+
+---
+
+## 9. Cạm bẫy đã gặp (đừng lặp lại)
+
+- **Port 5000 trả code cũ** → mọi smoke test dùng 5058.
+- **Playwright**: `waitUntil: "networkidle"` không bao giờ settle → dùng
+  `domcontentloaded` + `waitForSelector`; `serviceWorkers: "block"`.
+- **`node --test` treo** sau khi in kết quả → luôn `timeout 240 node --test …`.
+- **Test patch module global**: tách module xong, `mock.patch("x.CONST")` phải trỏ
+  module **sở hữu** hằng số, không phải shim. Tương tự `reader.os` (patch
+  `os.walk` để đếm số lần duyệt store) là thứ shim phải re-export.
+- **Biến trạng thái dùng chung** (`_CACHE`, `_ANN_LOCK`) chỉ định nghĩa 1 lần,
+  module khác import — nếu copy, mỗi bản có lock/LRU riêng và số đo sai.
+- **Segment marker rò ra bản dịch** (`**110**`) là lỗi nặng nhất về chất lượng:
+  luôn chạy `tools/qa/scan_segment_markers.py` sau khi sửa `segmenter/translate`.
+- **`t()` chỉ bọc chuỗi hiển thị**; so sánh/`includes(`/`case` thì không.
+- **Không có login**: auth là opt-in (`PYTB_WEBUI_TOKEN`), hành vi LAN mặc định
+  không được đổi; path phải an toàn trước khi thêm route mới.
+- **Hai thiết bị không được tranh vị trí đọc**: write chỉ gửi `pos`+`settings`,
+  chỉ tiến, có guard 30 s.
+- **`git commit` thiếu `--no-gpg-sign` sẽ fail** (gpg hỏng trên máy này).
+
+---
+
+## 10. Khi nào phải hỏi user
+
+- Việc **không thể hoàn tác** ngoài project (xoá config/credential của tool khác,
+  đổi boot/system, đổi quyền hàng loạt).
+- Chọn thư viện/dịch vụ/ngôn ngữ mới mà code hiện tại chưa quyết.
+- Đổi hành vi mặc định của app (vd bật auth, đổi cổng, đổi thư mục dữ liệu) —
+  những thứ user phải biết vì nó ảnh hưởng cách họ đang chạy app.
+
+Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại sao**.
+
+---
+
+## 11. Trạng thái hiện tại (cập nhật khi commit)
+
+- HEAD: `97fbe74` — refactor GĐ4c (không còn module > 1 200 dòng).
+- Test: **581 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch.
+- Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
+  `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
+- Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
+  tương thích chưa xoá; 2 test `AudioLines` trong
+  `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
+  Chromium không có tiếng) — trần mong đợi là 37 pass / 2 fail.
