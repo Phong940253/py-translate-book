@@ -8,6 +8,7 @@ import { ThemeProvider } from "./lib/theme";
 import { LanguageProvider } from "./lib/language";
 import { JobWatchProvider } from "./lib/jobWatch";
 import { ToastProvider } from "./lib/toast";
+import { MotionProvider } from "./lib/motion";
 import { t } from "./lib/i18n";
 
 /**
@@ -63,41 +64,43 @@ function NotFound() {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <LanguageProvider>
-        <ThemeProvider>
-          <ToastProvider>
-            <BrowserRouter>
-              <JobWatchProvider>
-                <OfflinePill />
-                <JobPill />
-                <Suspense fallback={<PageFallback />}>
-                  <Routes>
-                    <Route element={<AppShell />}>
-                      <Route index element={<DashboardPage />} />
-                      <Route path="jobs" element={<JobsPage />} />
-                      <Route path="jobs/new" element={<NewJobPage />} />
-                      <Route path="jobs/:id" element={<JobPage />} />
-                      <Route path="library" element={<LibraryPage />} />
-                      <Route path="illustrations" element={<IllustrationsPage />} />
-                      <Route path="music" element={<MusicPage />} />
-                      <Route path="keys" element={<KeysPage />} />
-                      <Route path="config/settings" element={<ConfigSettingsPage />} />
-                      <Route path="config" element={<AdvancedConfigPage />} />
-                      <Route path="settings" element={<SettingsPage />} />
-                      <Route path="statistics" element={<StatisticsPage />} />
-                      <Route path="*" element={<NotFound />} />
-                    </Route>
-                    <Route path="read" element={<ReaderPage />} />
-                  </Routes>
-                </Suspense>
-                <Suspense fallback={null}>
-                  <MusicPlayer />
-                </Suspense>
-              </JobWatchProvider>
-            </BrowserRouter>
-          </ToastProvider>
-        </ThemeProvider>
-      </LanguageProvider>
+      <MotionProvider>
+        <LanguageProvider>
+          <ThemeProvider>
+            <ToastProvider>
+              <BrowserRouter>
+                <JobWatchProvider>
+                  <OfflinePill />
+                  <JobPill />
+                  <Suspense fallback={<PageFallback />}>
+                    <Routes>
+                      <Route element={<AppShell />}>
+                        <Route index element={<DashboardPage />} />
+                        <Route path="jobs" element={<JobsPage />} />
+                        <Route path="jobs/new" element={<NewJobPage />} />
+                        <Route path="jobs/:id" element={<JobPage />} />
+                        <Route path="library" element={<LibraryPage />} />
+                        <Route path="illustrations" element={<IllustrationsPage />} />
+                        <Route path="music" element={<MusicPage />} />
+                        <Route path="keys" element={<KeysPage />} />
+                        <Route path="config/settings" element={<ConfigSettingsPage />} />
+                        <Route path="config" element={<AdvancedConfigPage />} />
+                        <Route path="settings" element={<SettingsPage />} />
+                        <Route path="statistics" element={<StatisticsPage />} />
+                        <Route path="*" element={<NotFound />} />
+                      </Route>
+                      <Route path="read" element={<ReaderPage />} />
+                    </Routes>
+                  </Suspense>
+                  <Suspense fallback={null}>
+                    <MusicPlayer />
+                  </Suspense>
+                </JobWatchProvider>
+              </BrowserRouter>
+            </ToastProvider>
+          </ThemeProvider>
+        </LanguageProvider>
+      </MotionProvider>
     </QueryClientProvider>
   );
 }

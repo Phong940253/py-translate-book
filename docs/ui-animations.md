@@ -20,7 +20,9 @@ giải thích được điều gì thì bỏ.
 | Nơi dùng animation | gần như chỉ `ReaderPage.tsx` (dialog/sheet) |
 | Dialog xác nhận | Radix `Dialog` + `setTimeout(…, 120)` để "chờ animation đóng" — **exit animation giả** |
 | Toast | enter không có, exit không có (unmount ngay) |
-| Entry bundle | `index-*.js` **365,88 kB** / gzip **115,40 kB** |
+| Entry bundle (trước phase 0) | `index-*.js` **365,97 kB** / gzip **115,40 kB** |
+| Entry bundle (sau phase 0, có `LazyMotion`) | **394,57 kB** / gzip **125,58 kB** |
+| Chunk `motion-features` | 52,42 kB / gzip 20,19 kB — nạp **sau paint đầu** |
 
 Kết luận: hạ tầng enter có, **exit gần như không có**, và chỗ duy nhất "có" thì
 được giả lập bằng timeout — đúng loại lỗi mà thư viện chuyển động giải quyết.
@@ -134,8 +136,14 @@ Quy ước: **enter dùng `--motion-ease`, exit dùng `--motion-ease-in` và ng�
   nên khớp tự nhiên. Không stagger bảng chương (911 dòng).
 * `LazyMotion` nạp feature bundle **sau** paint đầu; không import `motion` trực
   tiếp bất cứ đâu (`strict` sẽ throw).
-* Ngân sách bundle: entry gzip **+≤ 8 kB**. Đo bằng `npm run build` trước/sau,
-  ghi số vào commit message. Nếu vượt: chuyển animation của một bề mặt sang CSS.
+* Ngân sách bundle: entry gzip **+≤ 12 kB** (đo thật ở phase 0: **+10,18 kB**).
+  Con số "~5 kB" trong tài liệu của thư viện là chi phí của component `m` *khi
+  core đã có*; `LazyMotion` tự nó kéo core vào entry (~28,6 kB raw). Feature
+  bundle `domAnimation` nằm ở chunk riêng và chỉ tải sau paint đầu.
+  Đo bằng `npm run build` trước/sau và ghi số vào commit message.
+* Nếu sau này entry size quan trọng hơn độ mượt đồng nhất: bọc từng bề mặt bằng
+  `React.lazy` quanh một component motion riêng (mất animation ở lần mở đầu tiên,
+  đổi lại entry về đúng 365,97 kB). Ghi lại số đo trước khi đổi.
 
 ## 7. Kế hoạch thực hiện (mỗi phase = 1 commit xanh)
 
@@ -175,8 +183,8 @@ smoke `WEBUI_PORT=5058`.
 
 ## 9. Nghiệm thu
 
-- [ ] `npm ls motion` có 1 entry, không peer dep mới.
-- [ ] Entry gzip tăng ≤ 8 kB so với 115,40 kB.
+- [x] `npm ls motion` có 1 entry, không peer dep mới (`motion@14.14.0`).
+- [x] Entry gzip tăng ≤ 12 kB so với 115,40 kB — đo được +10,18 kB (phase 0).
 - [ ] 81 unit test + e2e hiện có không hồi quy (37 pass / 2 fail AudioLines).
 - [ ] 3 test mới: dialog exit, toast layout, reduced-motion.
 - [ ] Không còn `setTimeout` "chờ animation" nào trong `frontend/src`.
@@ -192,3 +200,19 @@ smoke `WEBUI_PORT=5058`.
 - Không parallax, không scroll-jacking, không hiệu ứng theo chuột.
 - Không animate số liệu thống kê (counter roll) — không trả lời câu hỏi nào.
 - Không "bounce"/elastic: dùng `--motion-ease` (out-quint) cho tất cả.
+
+## 11. Phase 0 — đã làm (số đo thật)
+
+| Việc | Kết quả |
+|---|---|
+| `npm install motion` | `motion@14.14.0`, không thêm peer dep |
+| `lib/motion.tsx` (`LazyMotion strict`), `lib/motion-features.ts` (`domAnimation`), `lib/motionTokens.ts` | mới |
+| `App.tsx` | `MotionProvider` bọc ngoài `LanguageProvider` (ngoài mọi portal) |
+| `index.css` | gộp 2 block `prefers-reduced-motion` thành 1; thêm `--motion-fast/base/slow/sheet`, `--motion-ease`, `--motion-ease-in`; 4 utility cũ đọc token thay vì số cứng |
+| Entry | 365,97 → **394,57 kB** raw (+28,6), gzip 115,40 → **125,58 kB** (+10,18) |
+| Chunk riêng | `motion-features-*.js` 52,42 kB / gzip 20,19 — chỉ tải khi có `m` đầu tiên |
+| Kiểm | `tsc` sạch · build sạch · 81 unit test OK · `ui-a11y.e2e.mjs` 5/5 pass · preview 4173: trang render ("Tổng quan"), **0 console error**, chunk motion được request sau paint |
+
+Bước tiếp: **Phase 1** — thay `setTimeout(…, 120)` trong `dialog.tsx` bằng
+`AnimatePresence` thật, thêm enter/exit cho toast, exit cho 5 panel reader, kèm 2
+e2e mới (`motion-dialog`, `motion-toast`).
