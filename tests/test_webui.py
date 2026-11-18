@@ -140,6 +140,22 @@ def _make_epub_with_cover(path, with_cover=True):
 
 
 class TestWebUI(unittest.TestCase):
+    def _post_job(self, values):
+        """Create a job through the JSON API and return its id.
+
+        Kept next to the tests because most of them were written against the
+        old server-rendered form and only need "a running job"."""
+        payload = {"engine": values.get("engine", "openai"), "input": values["input"]}
+        for key in ("output", "from_lang", "to_lang", "config_path", "description"):
+            if values.get(key):
+                payload[key] = values[key]
+        for key in ("from_chapter", "to_chapter"):
+            if values.get(key) not in (None, ""):
+                payload[key] = int(values[key])
+        response = self.client.post("/api/jobs", json=payload)
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+        return response.get_json()["job"]["id"]
+
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -156,7 +172,6 @@ class TestWebUI(unittest.TestCase):
         dn_mod.DiscordNotifier.send_translation_completed = staticmethod(lambda **k: None)
 
         from webui import app as webui_app
-        from webui import app_v2
         from webui.jobs import JobRegistry
 
         # Isolate jobs in a temp registry so test jobs don't persist in the real
@@ -164,9 +179,6 @@ class TestWebUI(unittest.TestCase):
         self._orig_registry = webui_app.registry
         webui_app.registry = JobRegistry(self.tmp)
         self.addCleanup(setattr, webui_app, "registry", self._orig_registry)
-        self._orig_v2_registry = app_v2.registry
-        app_v2.registry = webui_app.registry
-        self.addCleanup(setattr, app_v2, "registry", self._orig_v2_registry)
 
         self.app = webui_app.app
         self.app.config["TESTING"] = True
@@ -189,15 +201,17 @@ class TestWebUI(unittest.TestCase):
         job_mod.build_engine = self._orig_build
         dn_mod.DiscordNotifier.send_translation_completed = self._orig_discord
 
-    def test_pages_load(self):
-        for path in ("/", "/jobs/new", "/config", "/config/settings", "/books", "/illustrations"):
-            r = self.client.get(path)
-            self.assertEqual(r.status_code, 200, path)
 
     def test_html_and_api_pages_are_never_cached(self):
-        """F5 (soft reload) must always re-read data from the server, so every
-        HTML page and JSON API response carries Cache-Control: no-store."""
-        for path in ("/config/settings", "/jobs/new", "/config/keys"):
+        """F5 (soft reload) must always re-read data from the server, so the
+        app shell and every JSON API response carry Cache-Control: no-store."""
+        shell = self.client.get("/")
+        if shell.status_code == 503:
+            self.skipTest("frontend not built (cd frontend && npm run build)")
+        self.assertEqual(shell.status_code, 200)
+        self.assertIn(shell.headers.get("Cache-Control"), ("no-cache", "no-store"))
+
+        for path in ("/api/jobs", "/api/library", "/health"):
             r = self.client.get(path)
             self.assertEqual(r.status_code, 200, path)
             self.assertEqual(
@@ -205,18 +219,11 @@ class TestWebUI(unittest.TestCase):
                 "no-store",
                 f"{path} must be marked no-store",
             )
-        with mock.patch.object(
-            webui_app,
-            "fetch_models",
-            return_value={"engine": "openai", "models": [], "source": "config", "error": "offline test"},
-        ):
-            r = self.client.get("/api/provider-models?engine=openai")
-        self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.headers.get("Cache-Control"), "no-store")
 
     def test_book_cover_route(self):
         # Cover bytes are served for an EPUB under PROJECT_ROOT; a path outside
-        # it is rejected (400) and an EPUB with no cover 404s.
+        # it and an EPUB with no cover both answer the placeholder, so a grid of
+        # 60 cards does not spray console errors.
         cover_path = os.path.join(PROJECT_ROOT, "_test_cover.epub")
         nocov_path = os.path.join(PROJECT_ROOT, "_test_nocover.epub")
         _make_epub_with_cover(cover_path, with_cover=True)
@@ -224,7 +231,7 @@ class TestWebUI(unittest.TestCase):
         self.addCleanup(lambda: os.path.exists(cover_path) and os.remove(cover_path))
         self.addCleanup(lambda: os.path.exists(nocov_path) and os.remove(nocov_path))
 
-        r = self.client.get("/books/cover?path=" + cover_path)
+        r = self.client.get("/api/books/cover?path=" + cover_path)
         self.assertEqual(r.status_code, 200, "cover should be served")
         self.assertTrue(r.content_type.startswith("image/"))
         self.assertEqual(r.data, _PNG)
@@ -232,29 +239,16 @@ class TestWebUI(unittest.TestCase):
         # cache it client-side instead of hitting the server per paragraph
         self.assertIn("max-age", r.headers.get("Cache-Control", ""))
 
-        bad = self.client.get("/books/cover?path=/etc/passwd")
-        self.assertEqual(bad.status_code, 400, "path outside PROJECT_ROOT rejected")
+        bad = self.client.get("/api/books/cover?path=/etc/passwd")
+        self.assertEqual(bad.status_code, 200, "path outside PROJECT_ROOT -> placeholder")
+        self.assertIn("svg", bad.content_type)
 
-        missing = self.client.get("/books/cover?path=" + nocov_path)
-        self.assertEqual(missing.status_code, 404, "no cover -> 404")
+        missing = self.client.get("/api/books/cover?path=" + nocov_path)
+        self.assertEqual(missing.status_code, 200, "no cover -> placeholder")
+        self.assertIn("svg", missing.content_type)
         self.assertIn("max-age", missing.headers.get("Cache-Control", ""),
                       "negative answers must be cacheable too")
 
-    def test_books_page_renders_shell_fast(self):
-        # /books no longer blocks on a full library scan: it renders the toolbar
-        # and an empty #lib container that client JS fills via /api/library.
-        r = self.client.get("/books")
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-        self.assertIn('id="lib"', body)
-        self.assertIn('id="lib-search"', body)
-        self.assertIn('id="lib-refresh"', body)
-        self.assertIn("filter-chip", body)
-        # window.APP config the client needs is embedded.
-        self.assertIn("libUrl", body)
-        self.assertIn("coverUrl", body)
-        # Preview bug regression: paths must never be embedded into JS literals.
-        self.assertNotIn("onclick=\"preview('", body)
 
     @staticmethod
     def _fake_library():
@@ -286,29 +280,6 @@ class TestWebUI(unittest.TestCase):
         return {"groups": [todo_group, done_group], "stats": {"total": 2, "files": 3,
                 "untranslated": 1, "partial": 0, "assumed": 0, "done": 1}}
 
-    def test_books_filter_initializes_client_side(self):
-        # /books?filter=done hands the active filter to the client JS. The
-        # actual rank filtering happens in the browser; the server only renders
-        # the correct initial state.
-        r = self.client.get("/books?filter=done")
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-        self.assertIn('window.APP.initialFilter = "done";', body)
-        self.assertIn('class="btn btn-primary filter-chip" data-filter="done"', body)
-        self.assertIn('class="btn btn-ghost filter-chip" data-filter=""', body)
-
-        r2 = self.client.get("/books?filter=nonsense")
-        self.assertEqual(r2.status_code, 200)
-        self.assertIn('window.APP.initialFilter = "";', r2.get_data(as_text=True))
-
-    def test_dashboard_renders_jobs_and_lib_placeholder(self):
-        r = self.client.get("/")
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-        self.assertIn("Jobs gần đây", body)
-        self.assertIn('id="lib-mini"', body)
-        # Library cards are client-rendered -> not present in the SSR HTML.
-        self.assertNotIn("book-card", body)
 
     def test_delete_job_drops_record_but_keeps_the_book(self):
         job = self.registry.create(
@@ -320,14 +291,13 @@ class TestWebUI(unittest.TestCase):
         with open(book, "w", encoding="utf-8") as fh:
             fh.write("epub")
 
-        # classic webui form
-        r = self.client.post(f"/jobs/{job.id}/delete")
-        self.assertEqual(r.status_code, 302)
+        r = self.client.delete(f"/api/jobs/{job.id}")
+        self.assertEqual(r.status_code, 200)
         self.assertIsNone(self.registry.get(job.id))
-        self.assertTrue(os.path.exists(book))
+        self.assertTrue(os.path.exists(book), "deleting a job must not delete the book")
 
-        # v2 API answers 404 once the record is gone
-        r2 = self.client.delete(f"/api/v2/jobs/{job.id}")
+        # a second delete answers 404: the record is gone
+        r2 = self.client.delete(f"/api/jobs/{job.id}")
         self.assertEqual(r2.status_code, 404)
 
     def test_delete_job_refuses_while_running(self):
@@ -336,8 +306,7 @@ class TestWebUI(unittest.TestCase):
         )
         job.status = "running"
         self.registry.save(job)
-        self.assertEqual(self.client.post(f"/jobs/{job.id}/delete").status_code, 409)
-        self.assertEqual(self.client.delete(f"/api/v2/jobs/{job.id}").status_code, 409)
+        self.assertEqual(self.client.delete(f"/api/jobs/{job.id}").status_code, 409)
         self.assertIsNotNone(self.registry.get(job.id))
 
     def test_v2_delete_job(self):
@@ -346,7 +315,7 @@ class TestWebUI(unittest.TestCase):
         )
         job.status = "error"
         self.registry.save(job)
-        r = self.client.delete(f"/api/v2/jobs/{job.id}")
+        r = self.client.delete(f"/api/jobs/{job.id}")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json()["deleted"], job.id)
         self.assertIsNone(self.registry.get(job.id))
@@ -432,7 +401,7 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(tr["label"], "Done")
 
     def test_preview_rejects_bad_path_with_json(self):
-        r = self.client.get("/books/preview?path=/etc/passwd&chapter=1")
+        r = self.client.get("/api/books/preview?path=/etc/passwd&chapter=1")
         self.assertEqual(r.status_code, 400)
         self.assertTrue(r.is_json)
         self.assertIn("error", r.get_json())
@@ -441,7 +410,7 @@ class TestWebUI(unittest.TestCase):
         path = os.path.join(PROJECT_ROOT, "_test_preview_bad.epub")
         _make_epub(path)
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
-        r = self.client.get("/books/preview?path=" + path + "&chapter=abc")
+        r = self.client.get("/api/books/preview?path=" + path + "&chapter=abc")
         self.assertEqual(r.status_code, 400)
         self.assertTrue(r.is_json)
         self.assertIn("error", r.get_json())
@@ -450,7 +419,7 @@ class TestWebUI(unittest.TestCase):
         path = os.path.join(PROJECT_ROOT, "_test_preview_ok.epub")
         _make_epub(path)
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
-        r = self.client.get("/books/preview?path=" + path + "&chapter=1")
+        r = self.client.get("/api/books/preview?path=" + path + "&chapter=1")
         self.assertEqual(r.status_code, 200)
         self.assertTrue(r.is_json)
         payload = r.get_json()
@@ -465,7 +434,7 @@ class TestWebUI(unittest.TestCase):
         path = os.path.join(PROJECT_ROOT, name)
         _make_epub(path)
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
-        r = self.client.get("/books/preview?path=" + path + "&chapter=1")
+        r = self.client.get("/api/books/preview?path=" + path + "&chapter=1")
         self.assertEqual(r.status_code, 200)
         self.assertIn("Hello world", r.get_json()["text"])
 
@@ -506,82 +475,7 @@ class TestWebUI(unittest.TestCase):
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
         return path
 
-    def test_read_page_renders_with_reader_bootstrap(self):
-        path = self._reader_epub()
-        with self._warm_noop():
-            r = self.client.get("/read?path=" + path)
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-        self.assertIn("window.APP.reader", body)
-        self.assertIn("reader.js", body)
-        self.assertIn("reader.css", body)
-        self.assertIn("rd-panel-tts", body)
-        # P1: iframe document endpoints + sandboxed frame + nested TOC tree
-        self.assertIn("tocUrl", body)
-        self.assertIn("docUrl", body)
-        self.assertIn("stateUrl", body)
-        self.assertIn('id="rd-frame"', body)
-        self.assertIn('sandbox="allow-same-origin"', body)
-        self.assertIn("rd-toc-tree", body)
-        self.assertIn("rd-set-margin", body)   # appearance controls
-        # P2: search + annotations bootstrap
-        self.assertIn("searchUrl", body)
-        self.assertIn("annUrl", body)
-        self.assertIn("rd-panel-search", body)
-        self.assertIn("rd-panel-ann", body)
-        self.assertIn("rd-selpop", body)
 
-    def test_read_page_bootstraps_background_music(self):
-        """The reader gets a music endpoint + its own controls in the TTS panel."""
-        path = self._reader_epub()
-        with self._warm_noop():
-            r = self.client.get("/read?path=" + path)
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-        self.assertIn("musicUrl", body)
-        self.assertIn('id="rd-music-file"', body)
-        self.assertIn('id="rd-music-vol"', body)
-        self.assertIn('id="rd-music-play"', body)
-        self.assertIn('id="rd-music-note"', body)
-
-    def test_music_list_creates_folder_and_filters_extensions(self):
-        music_dir = os.path.join(self.tmp, "music")
-        with mock.patch.object(webui_app, "MUSIC_DIR", music_dir):
-            r = self.client.get("/api/music")
-            self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.get_json(), {"files": []})
-            self.assertTrue(os.path.isdir(music_dir), "empty folder is auto-created")
-
-            with open(os.path.join(music_dir, "BGM One.MP3"), "wb") as fh:
-                fh.write(b"\xff\xfb" + b"m" * 32)
-            with open(os.path.join(music_dir, "readme.txt"), "w", encoding="utf-8") as fh:
-                fh.write("not audio")
-            r = self.client.get("/api/music")
-            files = r.get_json()["files"]
-            self.assertEqual([f["name"] for f in files], ["BGM One.MP3"])
-            self.assertEqual(files[0]["url"], "/api/music/BGM%20One.MP3")
-
-    def test_music_file_serves_audio_and_refuses_traversal(self):
-        music_dir = os.path.join(self.tmp, "music")
-        os.makedirs(music_dir, exist_ok=True)
-        payload = b"\xff\xfb" + b"music-bytes" * 8
-        with open(os.path.join(music_dir, "bgm.mp3"), "wb") as fh:
-            fh.write(payload)
-        with open(os.path.join(music_dir, "notes.txt"), "w", encoding="utf-8") as fh:
-            fh.write("nope")
-        with open(os.path.join(self.tmp, "outside.mp3"), "wb") as fh:
-            fh.write(b"secret")
-
-        with mock.patch.object(webui_app, "MUSIC_DIR", music_dir):
-            r = self.client.get("/api/music/bgm.mp3")
-            self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.data, payload)
-
-            # wrong extension → 404
-            self.assertEqual(self.client.get("/api/music/notes.txt").status_code, 404)
-            # escaping the folder (backslash and slash forms) → 404, never a leak
-            self.assertEqual(self.client.get("/api/music/..%5Coutside.mp3").status_code, 404)
-            self.assertEqual(self.client.get("/api/music/sub/..%2Foutside.mp3").status_code, 404)
 
     def test_reader_search_scans_all_chapters(self):
         path = self._reader_multi_epub("_test_reader_search.epub")
@@ -712,9 +606,6 @@ class TestWebUI(unittest.TestCase):
                     "read.time_hm", "read.landmarks", "read.override_font"):
             self.assertIn(key, vi)
 
-    def test_read_page_rejects_bad_path(self):
-        r = self.client.get("/read?path=/etc/passwd")
-        self.assertEqual(r.status_code, 400)
 
     def test_reader_meta_excludes_nav_document(self):
         # The EPUB nav (table of contents) document is also ITEM_DOCUMENT — it
@@ -867,52 +758,6 @@ class TestWebUI(unittest.TestCase):
         meta = self.client.get("/api/reader/meta?path=" + out).get_json()
         self.assertEqual(meta["language"], "zh", "OPF metadata must stay untouched")
 
-    def test_reader_toolbar_layout_and_font_guard(self):
-        def read(*parts):
-            with open(os.path.join(PROJECT_ROOT, "webui", *parts), encoding="utf-8") as fh:
-                return fh.read()
-
-        css = read("static", "reader.css")
-        # phone: the action row stays ONE line (sideways scroll) so no button
-        # is stranded alone on a second row, and the bottom bar retracts with
-        # the rest on scroll — except while the read-aloud transport shows
-        self.assertIn("flex-wrap: nowrap", css)
-        self.assertIn("body.chrome-away .rd-jump", css)
-        self.assertIn(":has(.rd-tts-jump:not([hidden]))", css)
-        # the paragraph counter moves into the progress row on the phone
-        self.assertIn("#rd-p-pos-m", css)
-
-        js = read("static", "reader.js")
-        # Vietnamese coverage: Noto (full diacritics) in the reading stacks,
-        # and an uploaded font is probed pixel-by-pixel before it can break
-        # the text (fonts.check() only reports loading state, not glyphs)
-        self.assertIn("'Noto Serif'", js)
-        self.assertIn("function probeCustomFont(", js)
-        self.assertIn("function lacksVietnamese(", js)
-        self.assertIn("read.font_no_vi", js)
-
-        html = read("templates", "reader.html")
-        self.assertIn('id="rd-font-warn"', html)
-        self.assertIn('id="rd-p-pos-m"', html)
-        # assets carry their mtime as ?v= — the service worker answers
-        # static requests cache-first, so without a fresh URL an edit would
-        # stay invisible until the SW's own version changed (the cover
-        # refetch fix never reached the browser that way)
-        self.assertIn("asset_v('reader.js')", html)
-
-        page = self.client.get(
-            "/read?path=" + self._reader_rich_epub("_test_reader_v.epub")
-        ).get_data(as_text=True)
-        self.assertIn("/static/reader.js?v=", page,
-                      "the rendered page must carry the asset version")
-
-        from webui import i18n as wui_i18n
-
-        for lang in ("vi", "en"):
-            self.assertIn("read.font_no_vi", wui_i18n.TRANSLATIONS[lang])
-
-        # reader assets changed → bump so installed PWAs refetch them
-        self.assertIn("'pytb-v17'", read("static", "sw.js"))
 
     def test_reader_res_serves_assets_and_refuses_documents(self):
         path = self._reader_rich_epub("_test_reader_res.epub")
@@ -1362,6 +1207,9 @@ class TestWebUI(unittest.TestCase):
         self.assertIn("no provider", r.get_json()["error"])
 
     def test_pwa_manifest_and_service_worker(self):
+        """The manifest and the worker are served from the built app."""
+        if not os.path.isfile(os.path.join(webui_app.DIST, "index.html")):
+            self.skipTest("frontend not built (cd frontend && npm run build)")
         m = self.client.get("/manifest.webmanifest")
         self.assertEqual(m.status_code, 200)
         self.assertIn("manifest+json", m.headers.get("Content-Type", ""))
@@ -1373,14 +1221,14 @@ class TestWebUI(unittest.TestCase):
             self.assertEqual(r.status_code, 200, icon["src"])
         sw = self.client.get("/sw.js")
         self.assertEqual(sw.status_code, 200)
-        self.assertEqual(sw.headers.get("Service-Worker-Allowed"), "/")
         self.assertIn("self.addEventListener", sw.data.decode("utf-8"))
-
-    def test_pages_link_the_pwa_shell(self):
-        r = self.client.get("/")
-        self.assertEqual(r.status_code, 200)
-        self.assertIn(b'rel="manifest"', r.data)
-        self.assertIn(b"/sw.js", r.data)
+        # the worker must not be cached for long: a new build has to reach
+        # installed clients on the next load
+        self.assertIn("no-cache", sw.headers.get("Cache-Control", ""))
+        # the old /v2 URLs still resolve, one redirect away
+        moved = self.client.get("/v2/library")
+        self.assertEqual(moved.status_code, 302)
+        self.assertTrue(moved.headers["Location"].endswith("/library"))
 
     def test_tts_engine_synthesizes_with_a_stub_model(self):
         from webui import reader
@@ -2539,22 +2387,6 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(job.status, "done")
         self.assertEqual(job.result, {"chapters": 1})
 
-    def test_read_page_bootstraps_tts_disk_cache(self):
-        path = self._reader_epub()
-        with self._warm_noop():
-            r = self.client.get("/read?path=" + path)
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-        self.assertIn("cacheStartUrl", body)
-        self.assertIn("cacheInspectUrl", body)
-        self.assertIn("rd-cache-start", body)
-        self.assertIn("rd-cache-engines", body)   # engine count input (0 = auto)
-        self.assertIn("rd-cache-bar", body)
-        self.assertIn("rd-cache-clear", body)
-        # the cache is deliberately uncapped: no budget inputs / endpoint
-        self.assertNotIn("cacheLimitUrl", body)
-        self.assertNotIn("rd-cache-max-mb", body)
-        self.assertNotIn("rd-cache-max-files", body)
 
     def test_a_forward_slash_path_is_accepted(self):
         """Browsers rewrite "\\" in a URL to "/", so the reader APIs must take
@@ -2782,230 +2614,10 @@ class TestWebUI(unittest.TestCase):
         r2 = self.client.get("/set-lang/xx")
         self.assertEqual(r2.status_code, 400)
 
-    def test_pages_localized_by_locale(self):
-        r = self.client.get("/books")
-        body = r.get_data(as_text=True)
-        self.assertIn("Thư viện</a>", body)
-        self.assertIn("Thư viện EPUB", body)
 
-        self.client.set_cookie("lang", "en")
-        r2 = self.client.get("/books")
-        body2 = r2.get_data(as_text=True)
-        self.assertIn("Library</a>", body2)
-        self.assertIn("EPUB Library", body2)
-        self.assertNotIn("Thư viện EPUB", body2)
 
-    def test_theme_toggle_present(self):
-        r = self.client.get("/")
-        body = r.get_data(as_text=True)
-        self.assertIn('id="theme-toggle"', body)
-        self.assertIn("toggleTheme", body)
-        self.assertIn('data-theme="dark"', body)
 
-    def test_global_theme_menu_lists_every_theme(self):
-        # The topbar menu is the single place to pick a theme; the reader's
-        # page theme follows it (see test_theme_is_one_source_of_truth).
-        r = self.client.get("/")
-        body = r.get_data(as_text=True)
-        self.assertIn('id="theme-pop"', body)
-        self.assertIn("toggleThemeMenu", body)
-        for name in ("light", "sepia", "dark", "black", "system", "custom"):
-            self.assertIn(f'data-gtheme="{name}"', body)
-        # custom pair lives with the global theme, not per book
-        self.assertIn('id="theme-custom-row"', body)
-        self.assertIn('id="theme-bg"', body)
-        self.assertIn('id="theme-fg"', body)
-        # labels resolve for both locales
-        self.assertIn("Giấy cổ", body)
-        self.client.set_cookie("lang", "en")
-        body_en = self.client.get("/").get_data(as_text=True)
-        self.assertIn("Sepia", body_en)
 
-    def test_theme_is_one_source_of_truth(self):
-        def read(*parts):
-            with open(os.path.join(PROJECT_ROOT, "webui", *parts), encoding="utf-8") as fh:
-                return fh.read()
-
-        style = read("static", "style.css")
-        # every global theme remaps the app tokens (sepia/black/custom added);
-        # dark is the :root default, the rest are explicit overrides
-        self.assertRegex(style, r":root \{\s*\n\s*color-scheme: dark;")
-        for name in ("light", "sepia", "black", "custom"):
-            self.assertIn(f'html[data-theme="{name}"]', style)
-        self.assertIn("color-scheme", style)
-        self.assertIn("--custom-bg", style)
-
-        # the reading stage paints with those same tokens
-        reader_css = read("static", "reader.css")
-        stage = reader_css.split(".rd-stage {", 1)[1].split("}", 1)[0]
-        self.assertIn("var(--bg", stage)
-        for hexval in ("#ffffff", "#f7ecd7", "#14171c", "#000000"):
-            self.assertNotIn(hexval, reader_css)
-
-        app_js = read("static", "app.js")
-        for needle in ("function setTheme(", "function themePref(",
-                       "function applyTheme(", "themechange"):
-            self.assertIn(needle, app_js)
-
-        reader_js = read("static", "reader.js")
-        # the reader subscribes to the global theme instead of keeping its own
-        self.assertIn("'themechange'", reader_js)
-        self.assertIn("globalThemePref()", reader_js)
-        self.assertNotIn("settings.theme", reader_js)
-
-    def test_media_session_background_audio(self):
-        # Screen-off playback: both sound sources leave through hidden <audio>
-        # elements fed by MediaStream destinations (a playing media element is
-        # what Android keeps alive in the background — a bare AudioContext is
-        # suspended and the prefetch queue dies with it), and a Media Session
-        # drives the lock-screen / headset controls.
-        def read(*parts):
-            with open(os.path.join(PROJECT_ROOT, "webui", *parts), encoding="utf-8") as fh:
-                return fh.read()
-
-        js = read("static", "reader.js")
-        for needle in ("createMediaStreamDestination", "srcObject", "ttsOut(true)",
-                       "bgmOut(true)", "'mediaSession'", "setActionHandler",
-                       "playbackState", "setPositionState", "MediaMetadata",
-                       "queueDepth"):
-            self.assertIn(needle, js)
-        # refused play() falls back to the raw destination: never silent
-        self.assertIn("player.gain.connect(player.ctx.destination)", js)
-        self.assertIn("bgm.gain.connect(bgm.ctx.destination)", js)
-        # metadata is assigned only when it CHANGES and the cover is probed
-        # once — otherwise Chrome refetches the artwork per paragraph and a
-        # book without a cover fills the log with 404s while read-aloud runs
-        self.assertIn("media.metaKey", js)
-        self.assertIn("media.art = false", js)
-
-        html = read("templates", "reader.html")
-        self.assertIn('id="rd-tts-bg-hint"', html)
-
-        from webui import i18n as wui_i18n
-
-        for lang in ("vi", "en"):
-            self.assertIn("read.tts_bg_hint", wui_i18n.TRANSLATIONS[lang])
-
-    def test_read_aloud_speed_keeps_the_voice(self):
-        # Reported: x1.00 read with the right voice, any other speed changed
-        # it. wsola() is the ONLY thing that runs at rate != 1 (stretched()
-        # hands x1.00 the untouched buffer), so drive the real function —
-        # extracted from reader.js and executed under node — through a voiced
-        # 120 Hz signal and pin what "keeps the voice" means:
-        #   - exact duration (len / rate),
-        #   - pitch preserved: a resampler moves f0 by 12*log2(rate) semitones
-        #     (+25% in Hz at x1.25, +50% at x1.5) — the chipmunk bug,
-        #   - envelope tracks the time map (no dropped or echoed chunks).
-        # Plus the wiring needles: stretch before scheduling, and the
-        # test-voice button must not go through <audio>.playbackRate, which
-        # shifts the pitch on every browser without preservesPitch.
-        import re
-        import shutil
-        import subprocess
-        import tempfile
-        import wave
-
-        import numpy as np
-
-        with open(os.path.join(PROJECT_ROOT, "webui", "static", "reader.js"),
-                  encoding="utf-8") as fh:
-            js = fh.read()
-
-        self.assertIn("stretched(p.buf, player.rate)", js)   # stretch -> schedule
-        self.assertIn("Math.abs(rate - 1) < 0.005", js)      # x1.00: zero DSP
-        self.assertNotIn("audio.playbackRate = ttsCfg.rate", js)
-
-        with open(os.path.join(PROJECT_ROOT, "webui", "templates", "reader.html"),
-                  encoding="utf-8") as fh:
-            html = fh.read()
-        # the slider must keep reaching x2 (requested range 0.75..2)
-        self.assertIn('id="rd-tts-rate" type="range" min="0.75" max="2"', html)
-
-        found = re.search(r"function wsola\(x, rate, sr\) \{.*?\n  \}", js, re.S)
-        self.assertIsNotNone(found, "wsola() must stay in reader.js")
-
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node not on PATH")
-
-        harness = found.group(0) + r"""
-const fs = require('fs'), path = require('path');
-const sr = 48000, n = sr * 2, x = new Float32Array(n);
-for (let i = 0; i < n; i++) {
-  const t = i / sr;
-  const saw = 2 * ((t * 120) % 1) - 1;                  // 120 Hz voiced pulse
-  const env = 0.35 + 0.65 * Math.abs(Math.sin(2 * Math.PI * t));  // slow swell
-  x[i] = 0.8 * env * saw;
-}
-function writeWav(p, f32) {
-  const buf = Buffer.alloc(44 + f32.length * 2);
-  buf.write('RIFF', 0); buf.writeUInt32LE(36 + f32.length * 2, 4); buf.write('WAVE', 8);
-  buf.write('fmt ', 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22); buf.writeUInt32LE(sr, 24); buf.writeUInt32LE(sr * 2, 28);
-  buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34);
-  buf.write('data', 36); buf.writeUInt32LE(f32.length * 2, 40);
-  for (let i = 0; i < f32.length; i++) {
-    const v = Math.max(-32768, Math.min(32767, Math.round(f32[i] * 32767)));
-    buf.writeInt16LE(v, 44 + i * 2);
-  }
-  fs.writeFileSync(p, buf);
-}
-const out = process.argv[2];
-writeWav(path.join(out, 'in.wav'), x);
-[0.75, 1.25, 1.5, 1.75, 2.0].forEach(function (r) {
-  writeWav(path.join(out, 'r' + r.toFixed(2) + '.wav'), wsola(x, r, sr));
-});
-"""
-
-        def read16(path):
-            with wave.open(path) as w:
-                return np.frombuffer(w.readframes(w.getnframes()),
-                                     dtype="<i2").astype(np.float64) / 32768.0
-
-        def f0_of(a):
-            # autocorrelation peak over the middle half of the signal
-            seg = a[len(a) // 4: 3 * len(a) // 4]
-            seg = seg - seg.mean()
-            nfft = 1 << (2 * len(seg)).bit_length()
-            spec = np.fft.rfft(seg, nfft)
-            ac = np.fft.irfft(spec * np.conj(spec))[:len(seg)]
-            ac = ac / (ac[0] + 1e-12)
-            lo, hi = int(48000 / 300), int(48000 / 70)   # 70..300 Hz search
-            return 48000 / (lo + int(np.argmax(ac[lo:hi])))
-
-        def env_db(a):
-            h = 480                                     # 10 ms frames
-            m = (len(a) // h) * h
-            return 20 * np.log10(np.sqrt((a[:m].reshape(-1, h) ** 2).mean(1)) + 1e-12)
-
-        with tempfile.TemporaryDirectory() as td:
-            hp = os.path.join(td, "h.js")
-            with open(hp, "w", encoding="utf-8") as fh:
-                fh.write(harness)
-            subprocess.run([node, hp, td], check=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-
-            xin = read16(os.path.join(td, "in.wav"))
-            f0_in = f0_of(xin)
-            e_in = env_db(xin)
-            for rate in (0.75, 1.25, 1.5, 1.75, 2.0):
-                y = read16(os.path.join(td, f"r{rate:.2f}.wav"))
-                self.assertEqual(len(y), round(len(xin) / rate),
-                                 f"x{rate}: stretched length must be len/rate")
-                err = abs(f0_of(y) / f0_in - 1)
-                self.assertLess(
-                    err, 0.02,
-                    f"x{rate}: pitch moved {err * 100:.1f}% — speeding up "
-                    f"must not change the voice (a resampler would read "
-                    f"{rate * 100:.0f}% of the original Hz)")
-                e = env_db(y)
-                idx = np.arange(len(e)) * rate
-                keep = idx < len(e_in) - 1
-                dev = e[keep] - np.interp(idx[keep], np.arange(len(e_in)), e_in)
-                self.assertLess(
-                    float(dev.std()), 2.5,
-                    f"x{rate}: envelope lost track of the time map "
-                    f"({dev.std():.1f} dB) — audio dropped or echoed")
 
     def test_public_clients_are_403_and_tls_probes_stay_quiet(self):
         # The log showed an AWS scanner (18.116.101.220) reaching the port: a
@@ -3046,107 +2658,28 @@ writeWav(path.join(out, 'in.wav'), x);
             h.log("info", '"%s" %s %s', "GET /health HTTP/1.1", 200, "15")
         self.assertIn("GET /health", lm.output[0])
 
-    def test_read_aloud_keeps_idle_hidden_bars_hidden(self):
-        # After 10s idle the bars retract; a read-aloud auto-advance into the
-        # next chapter is NOT a deliberate act and must not reveal them again
-        # (loadChapter only calls setChromeAway(false) for non-quiet loads).
-        with open(os.path.join(PROJECT_ROOT, "webui", "static", "reader.js"),
-                  encoding="utf-8") as fh:
-            js = fh.read()
-        self.assertIn("if (!opts.quiet) setChromeAway(false)", js)
-        self.assertIn("loadChapter(next, { item: 0, push: true, quiet: true })", js)
-
-    def test_job_view_page_renders(self):
-        # The job view HTML must expose every element job_view.js wires up, and
-        # keep the no-inline-handler / no-emoji contract (component of the
-        # WebUI refactor: monitor panes moved into templates, JS reads DOM ids).
-        job = self.registry.create(
-            {
-                "engine": "openai",
-                "input": self.src,
-                "output": self.out,
-                "from_chapter": 1,
-                "to_chapter": None,
-            }
-        )
-        job.status = "interrupted"
-        self.registry.save(job)
-
-        r = self.client.get(f"/jobs/{job.id}")
-        self.assertEqual(r.status_code, 200)
-        body = r.get_data(as_text=True)
-
-        # window.APP config + monitor wiring ids job_view.js depends on.
-        for needle in (
-            "window.APP.jobData",
-            "streamUrl",
-            'id="btnStruct"',
-            'id="btnDiff"',
-            'id="btnSide"',
-            'id="structView"',
-            'id="diffView"',
-            'id="diffWrap"',
-            'id="diffSource"',
-            'id="diffTrans"',
-            'id="rulesChapter"',
-            'id="rulesFilter"',
-            'id="rulesAll"',
-            'id="rulesMeta"',
-            'id="log"',
-            'id="progress"',
-            'id="conn"',
-            'id="jobStatusBadge"',
-            'id="bar"',
-        ):
-            self.assertIn(needle, body)
-
-        self.assertIn("/static/job_view.js?v=", body)
-
-        # No model paths baked into JS string literals; no emoji labels.
-        self.assertNotIn("onclick=\"preview('", body)
-        for emoji in ("✅", "⏳", "📖", "❓", "▶"):
-            self.assertNotIn(emoji, body)
-
-        # An interrupted job offers resume, not stop.
-        self.assertIn(f'action="/jobs/{job.id}/resume"', body)
-        self.assertNotIn(f'action="/jobs/{job.id}/stop"', body)
 
     def test_job_detail_offers_the_translation_once_the_file_exists(self):
-        """Reported: the detail page linked the source book, not the output.
+        """The detail payload points at the output, not the source book.
 
         A stopped or errored job already holds the chapters it finished; that
-        file is what the user wants to read.
-        """
+        file is what the UI offers to read."""
         out = os.path.join(self.tmp, "out.epub")
         with open(out, "wb") as f:
-            f.write(b"PK")          # the file only has to exist
+            f.write(b"PK")            # the file only has to exist
         job = self.registry.create(
             {"engine": "openai", "input": self.src, "output": out}
         )
         job.status = "error"
         self.registry.save(job)
 
-        body = self.client.get(f"/jobs/{job.id}").get_data(as_text=True)
-        self.assertIn("Đọc bản dịch", body)
-        self.assertIn(f"/read?path={out}", body)
-        self.assertNotIn(f"/read?path={self.src}", body)
-
-        payload = self.client.get(f"/api/v2/jobs/{job.id}").get_json()["job"]
+        payload = self.client.get(f"/api/jobs/{job.id}").get_json()["job"]
         self.assertTrue(payload["output_exists"])
         self.assertEqual(payload["params"]["output"], out)
 
-    def test_job_detail_reads_the_source_when_there_is_no_output_yet(self):
-        job = self.registry.create(
-            {"engine": "openai", "input": self.src, "output": os.path.join(self.tmp, "nope.epub")}
-        )
-        job.status = "running"
-        self.registry.save(job)
-
-        body = self.client.get(f"/jobs/{job.id}").get_data(as_text=True)
-        self.assertIn("Đọc bản gốc", body)
-        self.assertIn(f"/read?path={self.src}", body)
-        payload = self.client.get(f"/api/v2/jobs/{job.id}").get_json()["job"]
-        self.assertFalse(payload["output_exists"])
+        os.remove(out)
+        payload = self.client.get(f"/api/jobs/{job.id}").get_json()["job"]
+        self.assertFalse(payload["output_exists"], "a missing output must not be offered")
 
     def test_a_dead_running_job_can_be_resumed(self):
         """Reported: "cannot resume a running job c803063f".
@@ -3166,7 +2699,7 @@ writeWav(path.join(out, 'in.wav'), x);
         job.error = None
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+            r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertEqual(started.call_count, 1)
@@ -3192,7 +2725,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertTrue(self.registry.get(job.id).stop_requested)
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+            r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertEqual(started.call_count, 1)
@@ -3203,21 +2736,6 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertFalse(meta["stop_requested"])
         self.assertEqual(meta["status"], "running")
 
-    def test_the_v1_resume_page_also_clears_the_stop_request(self):
-        job = self.registry.create(
-            {"engine": "openai", "input": self.src, "output": self.out}
-        )
-        self.registry.request_stop(job)
-        job.status = "stopped"
-        self.registry.save(job)
-
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job"):
-            r = self.client.post(f"/jobs/{job.id}/resume", follow_redirects=False)
-
-        self.assertEqual(r.status_code, 302)
-        self.assertFalse(os.path.exists(
-            os.path.join(self.registry.job_dir, f"{job.id}.stop")))
-        self.assertFalse(self.registry.get(job.id).stop_requested)
 
     def test_a_live_job_cannot_be_resumed(self):
         """A worker of this process that is still alive must still be refused."""
@@ -3228,7 +2746,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.registry.save(job)
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=True),              mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+            r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 409)
         self.assertEqual(started.call_count, 0)
@@ -3258,7 +2776,7 @@ writeWav(path.join(out, 'in.wav'), x);
             os.utime(path, (stale, stale))
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+            r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertEqual(started.call_count, 1)
@@ -3275,7 +2793,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.registry.save(job)
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.app.JOB_STALE_SECS", 0),                 mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+            r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 409)
         self.assertEqual(started.call_count, 0)
@@ -3294,23 +2812,11 @@ writeWav(path.join(out, 'in.wav'), x);
         self.registry.save(job)                # fresh mtime right now
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/api/v2/jobs/{job.id}/resume")
+            r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 409)
         self.assertEqual(started.call_count, 0)
 
-    def test_the_v1_page_also_takes_over_a_dead_running_record(self):
-        job = self.registry.create(
-            {"engine": "openai", "input": self.src, "output": self.out}
-        )
-        job.status = "running"
-        self.registry.save(job)
-
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.app.JOB_STALE_SECS", 0),                 mock.patch("webui.core_runner.start_job") as started:
-            r = self.client.post(f"/jobs/{job.id}/resume", follow_redirects=False)
-
-        self.assertEqual(r.status_code, 302)
-        self.assertEqual(started.call_count, 1)
 
     def test_a_dead_running_job_can_be_deleted(self):
         job = self.registry.create(
@@ -3321,7 +2827,7 @@ writeWav(path.join(out, 'in.wav'), x);
         job.status = "running"          # stale in-memory copy
 
         with mock.patch("webui.core_runner.job_is_alive", return_value=False):
-            r = self.client.delete(f"/api/v2/jobs/{job.id}")
+            r = self.client.delete(f"/api/jobs/{job.id}")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         self.assertIsNone(self.registry.get(job.id))
@@ -3363,20 +2869,6 @@ writeWav(path.join(out, 'in.wav'), x);
             t.join(timeout=5)
         self.assertFalse(cr_mod.job_is_alive("t1"))
 
-    def test_job_view_uses_persisted_progress_over_stale_memory(self):
-        job = self.registry.create(
-            {"engine": "openai", "input": self.src, "output": self.out}
-        )
-        job.status = "running"
-        job.progress = {"total_chapters": 10, "current_chapter": 4}
-        self.registry.save(job)
-        # Subprocess workers write the JSON, not this process's Job object.
-        job.status = "queued"
-        job.progress = {}
-
-        body = self.client.get(f"/jobs/{job.id}").get_data(as_text=True)
-        self.assertIn('status: "running"', body)
-        self.assertIn('"current_chapter": 4', body)
 
     def test_job_update_returns_persisted_payload_for_stopped_job(self):
         job = self.registry.create(
@@ -3386,7 +2878,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.registry.save(job)
 
         response = self.client.patch(
-            f"/api/v2/jobs/{job.id}",
+            f"/api/jobs/{job.id}",
             json={"description": "resume later", "tts_disk_cache": True},
         )
 
@@ -3400,7 +2892,7 @@ writeWav(path.join(out, 'in.wav'), x);
     def test_a_job_carries_its_pre_cache_window(self):
         """New/edit job input: the chapters the TTS pre-render may cache."""
         with mock.patch("webui.core_runner.start_job"):
-            r = self.client.post("/api/v2/jobs", json={
+            r = self.client.post("/api/jobs", json={
                 "engine": "openai",
                 "input": self.src,
                 "output": self.out,
@@ -3419,7 +2911,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.registry.save(job)
 
         # The editor can move the window, and blanks mean "the whole book".
-        r = self.client.patch(f"/api/v2/jobs/{job_id}",
+        r = self.client.patch(f"/api/jobs/{job_id}",
                               json={"tts_precache_from": 7, "tts_precache_to": ""})
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
         params = r.get_json()["job"]["params"]
@@ -3427,13 +2919,13 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertIsNone(params["tts_precache_to"])
 
         # An inverted window is refused instead of rendered as nothing.
-        r = self.client.patch(f"/api/v2/jobs/{job_id}",
+        r = self.client.patch(f"/api/jobs/{job_id}",
                               json={"tts_precache_from": 9, "tts_precache_to": 3})
         self.assertEqual(r.status_code, 400)
         self.assertIn("tts_precache_to", r.get_json()["error"])
 
         with mock.patch("webui.core_runner.start_job"):
-            r = self.client.post("/api/v2/jobs", json={
+            r = self.client.post("/api/jobs", json={
                 "engine": "openai", "input": self.src, "output": self.out,
                 "tts_precache_from": 4, "tts_precache_to": 2,
             })
@@ -3455,7 +2947,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.registry.save(job)
 
         r = self.client.patch(
-            f"/api/v2/jobs/{job.id}",
+            f"/api/jobs/{job.id}",
             json={"description": "edited", "segment_max_chars": 800,
                   "segment_max_segments": "2"},
         )
@@ -3467,7 +2959,7 @@ writeWav(path.join(out, 'in.wav'), x);
 
         # blank / 0 / junk falls back to the config default, as at creation
         r = self.client.patch(
-            f"/api/v2/jobs/{job.id}",
+            f"/api/jobs/{job.id}",
             json={"segment_max_chars": "", "segment_max_segments": 0},
         )
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
@@ -3481,7 +2973,7 @@ writeWav(path.join(out, 'in.wav'), x);
         )
         job.status = "stopped"
         self.registry.save(job)
-        r = self.client.patch(f"/api/v2/jobs/{job.id}",
+        r = self.client.patch(f"/api/jobs/{job.id}",
                               json={"not_a_job_property": 1})
         self.assertEqual(r.status_code, 400)
         self.assertIn("unsupported job properties", r.get_json()["error"])
@@ -3516,7 +3008,7 @@ writeWav(path.join(out, 'in.wav'), x);
         job.progress = {"total_chapters": 2, "last_completed": 2}
         self.registry.save(job)
 
-        r = self.client.get(f"/jobs/{job.id}/stream")
+        r = self.client.get(f"/api/jobs/{job.id}/stream")
         self.assertEqual(r.status_code, 200)
         self.assertIn("text/event-stream", r.headers["Content-Type"])
         self.assertEqual(r.headers.get("Cache-Control"), "no-cache")
@@ -3624,88 +3116,10 @@ writeWav(path.join(out, 'in.wav'), x);
         # Unknown job stays a 404.
         self.assertEqual(self.client.get("/api/jobs/nope/rules").status_code, 404)
 
-    def test_job_view_page_localized(self):
-        job = self.registry.create(
-            {"engine": "openai", "input": self.src, "output": self.out}
-        )
-        job.status = "interrupted"
-        self.registry.save(job)
 
-        r = self.client.get(f"/jobs/{job.id}")
-        body = r.get_data(as_text=True)
-        self.assertIn("Thông số", body)
-        self.assertIn("Tiến trình", body)
-        self.assertIn("Giám sát", body)
-        self.assertIn("Bị gián đoạn", body)
-        self.assertIn("Tiếp tục (resume từ checkpoint)", body)
-
-        self.client.set_cookie("lang", "en")
-        r2 = self.client.get(f"/jobs/{job.id}")
-        body2 = r2.get_data(as_text=True)
-        self.assertIn("Parameters", body2)
-        self.assertIn("Progress", body2)
-        self.assertIn("Monitor", body2)
-        self.assertIn("Interrupted", body2)
-        self.assertIn("Continue (resume from checkpoint)", body2)
-        self.assertNotIn("Tiến trình", body2)
-
-    def test_additional_pages_localized_by_locale(self):
-        r = self.client.get("/jobs/new")
-        body = r.get_data(as_text=True)
-        self.assertIn("Tạo job dịch mới", body)
-        self.assertIn("Bắt đầu dịch", body)
-        self.assertIn("Tắt resume", body)
-        self.assertIn("(mặc định: input.translated.epub)", body)
-
-        r = self.client.get("/config")
-        body = r.get_data(as_text=True)
-        self.assertIn("Cấu hình (config.yaml)", body)
-        self.assertIn("Lưu cấu hình", body)
-
-        r = self.client.get("/illustrations")
-        body = r.get_data(as_text=True)
-        self.assertIn("Ảnh minh họa", body)
-
-        self.client.set_cookie("lang", "en")
-        r = self.client.get("/jobs/new")
-        body = r.get_data(as_text=True)
-        self.assertIn("Create a new translation job", body)
-        self.assertIn("Start translation", body)
-        self.assertIn("Disable resume", body)
-
-        r = self.client.get("/config")
-        body = r.get_data(as_text=True)
-        self.assertIn("Configuration (config.yaml)", body)
-        self.assertIn("Save configuration", body)
-
-        r = self.client.get("/illustrations")
-        body = r.get_data(as_text=True)
-        self.assertIn("Illustrations", body)
-        self.assertNotIn("Ảnh minh họa", body)
-        self.assertNotIn("Cấu hình", body)
-
-    def test_job_status_localized_on_dashboard(self):
-        # Status tokens are rendered localized (vi default) on the dashboard.
-        job = self.registry.create(
-            {"engine": "openai", "input": self.src, "output": self.out}
-        )
-        job.status = "error"
-        self.registry.save(job)
-
-        r = self.client.get("/")
-        body = r.get_data(as_text=True)
-        self.assertIn('badge error', body)
-        self.assertIn("Lỗi</span>", body)
-
-        self.client.set_cookie("lang", "en")
-        r2 = self.client.get("/")
-        body2 = r2.get_data(as_text=True)
-        self.assertIn("Error</span>", body2)
 
     def test_create_and_run_job(self):
-        r = self.client.post(
-            "/jobs/new",
-            data={
+        job_id = self._post_job({
                 "engine": "openai",
                 "input": self.src,
                 "output": self.out,
@@ -3713,11 +3127,7 @@ writeWav(path.join(out, 'in.wav'), x);
                 "to_chapter": "1",
                 "from_lang": "EN",
                 "to_lang": "VI",
-            },
-            follow_redirects=False,
-        )
-        self.assertEqual(r.status_code, 302)
-        job_id = r.headers["Location"].rstrip("/").split("/")[-1]
+        })
 
         # Wait for the background runner to finish.
         job = None
@@ -3742,7 +3152,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self.assertTrue(found)
 
         # Job view page renders.
-        rv = self.client.get(f"/jobs/{job_id}")
+        rv = self.client.get(f"/api/jobs/{job_id}")
         self.assertEqual(rv.status_code, 200)
 
     def test_stop_aborts_job_early(self):
@@ -3794,9 +3204,7 @@ writeWav(path.join(out, 'in.wav'), x);
         job_mod.build_engine = make_engine
 
         try:
-            r = self.client.post(
-                "/jobs/new",
-                data={
+            job_id = self._post_job({
                     "engine": "openai",
                     "input": epub_path,
                     "output": out_path,
@@ -3804,14 +3212,10 @@ writeWav(path.join(out, 'in.wav'), x);
                     "to_chapter": "1",
                     "from_lang": "EN",
                     "to_lang": "VI",
-                },
-                follow_redirects=False,
-            )
-            self.assertEqual(r.status_code, 302)
-            job_id = r.headers["Location"].rstrip("/").split("/")[-1]
+            })
 
             # Click Stop almost immediately, while the first chunk is translating.
-            self.client.post(f"/jobs/{job_id}/stop")
+            self.client.post(f"/api/jobs/{job_id}/stop")
 
             job = None
             for _ in range(100):
@@ -3830,9 +3234,7 @@ writeWav(path.join(out, 'in.wav'), x);
     def test_job_monitoring_events(self):
         # A finished job must have emitted chunk_progress events and recorded
         # live monitoring data (API timing + current chunk diff) into progress.
-        r = self.client.post(
-            "/jobs/new",
-            data={
+        job_id = self._post_job({
                 "engine": "openai",
                 "input": self.src,
                 "output": self.out,
@@ -3840,11 +3242,7 @@ writeWav(path.join(out, 'in.wav'), x);
                 "to_chapter": "1",
                 "from_lang": "EN",
                 "to_lang": "VI",
-            },
-            follow_redirects=False,
-        )
-        self.assertEqual(r.status_code, 302)
-        job_id = r.headers["Location"].rstrip("/").split("/")[-1]
+        })
 
         job = None
         for _ in range(100):
@@ -3912,9 +3310,7 @@ writeWav(path.join(out, 'in.wav'), x);
         with open(legacy_config, "w", encoding="utf-8") as fh:
             fh.write("translation:\n  segment_translation:\n    enabled: false\n")
 
-        r = self.client.post(
-            "/jobs/new",
-            data={
+        job_id = self._post_job({
                 "engine": "openai",
                 "input": self.src,
                 "output": self.out,
@@ -3923,11 +3319,7 @@ writeWav(path.join(out, 'in.wav'), x);
                 "from_lang": "EN",
                 "to_lang": "VI",
                 "config_path": legacy_config,
-            },
-            follow_redirects=False,
-        )
-        self.assertEqual(r.status_code, 302)
-        job_id = r.headers["Location"].rstrip("/").split("/")[-1]
+        })
 
         job = None
         for _ in range(100):
@@ -3969,7 +3361,7 @@ writeWav(path.join(out, 'in.wav'), x);
         job.status = "done"
         self.registry.save(job)
 
-        r = self.client.get(f"/jobs/{job.id}/stream")
+        r = self.client.get(f"/api/jobs/{job.id}/stream")
         self.assertEqual(r.status_code, 200)
         received = []
         for raw in r.get_data(as_text=True).splitlines():
@@ -4074,9 +3466,7 @@ writeWav(path.join(out, 'in.wav'), x);
         self._orig_build = job_mod.build_engine
         try:
             job_mod.build_engine = make_engine
-            r = self.client.post(
-                "/jobs/new",
-                data={
+            job_id = self._post_job({
                     "engine": "openai",
                     "input": epub_path,
                     "output": out_path,
@@ -4084,14 +3474,10 @@ writeWav(path.join(out, 'in.wav'), x);
                     "to_chapter": "2",
                     "from_lang": "EN",
                     "to_lang": "VI",
-                },
-                follow_redirects=False,
-            )
-            self.assertEqual(r.status_code, 302)
-            job_id = r.headers["Location"].rstrip("/").split("/")[-1]
+            })
 
             # Click Stop immediately (before the first chunk is translated).
-            self.client.post(f"/jobs/{job_id}/stop")
+            self.client.post(f"/api/jobs/{job_id}/stop")
             for _ in range(100):
                 job = self.registry.get(job_id)
                 if job and job.status in ("done", "error", "stopped"):
@@ -4101,8 +3487,8 @@ writeWav(path.join(out, 'in.wav'), x);
             self.assertEqual(captured["eng"].calls, 0)  # aborted before translating
 
             # Resume: the same job must continue and finish the translation.
-            r = self.client.post(f"/jobs/{job_id}/resume", follow_redirects=False)
-            self.assertEqual(r.status_code, 302)
+            r = self.client.post(f"/api/jobs/{job_id}/resume")
+            self.assertEqual(r.status_code, 200)
             for _ in range(100):
                 job = self.registry.get(job_id)
                 if job and job.status in ("done", "error", "stopped"):
@@ -4174,8 +3560,8 @@ writeWav(path.join(out, 'in.wav'), x);
 
             # Keep a reference: job_stop pops it from _PROCS after terminating.
             proc = cr_mod._PROCS.get(job.id)
-            rv = self.client.post(f"/jobs/{job.id}/stop")
-            self.assertEqual(rv.status_code, 302)
+            rv = self.client.post(f"/api/jobs/{job.id}/stop")
+            self.assertEqual(rv.status_code, 200)
 
             if proc is not None:
                 proc.join(timeout=5)
@@ -4192,406 +3578,8 @@ writeWav(path.join(out, 'in.wav'), x);
             cr_mod._USE_PROCESS = saved
 
 
-    def test_keys_page_renders_providers(self):
-        """GET /config/keys shows every configured provider with key status and
-        never leaks a raw key value into the HTML."""
-        r = self.client.get("/config/keys")
-        self.assertEqual(r.status_code, 200)
-        for name in ("openai", "gemini", "webai", "groq", "deepseek", "openrouter", "ollama"):
-            self.assertIn(name, r.get_data(as_text=True), f"provider {name} missing")
-        # Raw real keys must not appear (only masked status labels).
-        page = r.get_data(as_text=True)
-        self.assertNotIn("sk-proj", page)
-        self.assertNotIn("gsk_", page)
-        # Compatible/openai providers expose a base_url field.
-        self.assertIn("base_openrouter", page)
 
-    def test_keys_page_save_keeps_existing_and_sets_new(self):
-        """POST /config/keys on a temp config: a filled key is saved, a blank
-        field keeps the existing key, and MASKED is never written."""
-        import yaml
 
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {
-                    "openai": {"api_key": "sk-old", "model": "gpt-5.4-mini"},
-                    "gemini": {"api_key": "ai-old"},
-                    "webai": {"base_url": "http://localhost:6969", "api_key": ""},
-                    "groq": {
-                        "type": "openai_compatible",
-                        "base_url": "https://api.groq.com/openai/v1",
-                        "model": "openai/gpt-oss-120b",
-                        "api_key": "gsk-old",
-                    },
-                    "openrouter": {
-                        "type": "openai_compatible",
-                        "base_url": "https://openrouter.ai/api/v1",
-                        "api_key": "",
-                    },
-                    "ollama": {
-                        "type": "openai_compatible",
-                        "base_url": "http://localhost:11434/v1",
-                        "model": "qwen3:14b",
-                        "api_key": "",
-                    },
-                },
-                f,
-                allow_unicode=True,
-            )
-
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        rv = self.client.post(
-            "/config/keys",
-            data={
-                "key_openrouter": "sk-or-new",
-                "key_groq": "",  # blank -> keep gsk-old
-                "key_gemini": "",  # blank -> keep ai-old
-                "model_groq": "openai/gpt-oss-20b",
-            },
-        )
-        self.assertEqual(rv.status_code, 302)
-
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["openrouter"]["api_key"], "sk-or-new")
-        self.assertEqual(cfg["groq"]["api_key"], "gsk-old", "blank must keep key")
-        self.assertEqual(cfg["gemini"]["api_key"], "ai-old", "blank must keep key")
-        self.assertEqual(cfg["groq"]["model"], "openai/gpt-oss-20b")
-        self.assertNotIn("********", open(tmp_cfg, encoding="utf-8").read())
-
-    def test_keys_page_supports_new_compatible_provider(self):
-        """A brand-new provider section (type: openai_compatible) appears on the
-        keys page and is saved through the form."""
-        import yaml
-
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {
-                    "openai": {"api_key": "sk-old"},
-                    "gemini": {"api_key": "ai-old"},
-                    "webai": {"base_url": "http://localhost:6969"},
-                    "groq": {
-                        "type": "openai_compatible",
-                        "base_url": "https://api.groq.com/openai/v1",
-                        "model": "openai/gpt-oss-120b",
-                        "api_key": "gsk-old",
-                    },
-                    "mistral": {
-                        "type": "openai_compatible",
-                        "base_url": "https://api.mistral.ai/v1",
-                        "model": "mistral-large",
-                        "api_key": "",
-                    },
-                },
-                f,
-                allow_unicode=True,
-            )
-
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        r = self.client.get("/config/keys")
-        page = r.get_data(as_text=True)
-        self.assertIn("mistral", page)
-        self.assertIn("base_mistral", page)
-
-        rv = self.client.post("/config/keys", data={"key_mistral": "mi-new-key"})
-        self.assertEqual(rv.status_code, 302)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["mistral"]["api_key"], "mi-new-key")
-
-    def test_job_new_shows_model_dropdown_and_missing_key_hint(self):
-        """job_new page renders a live model <select> (with config fallback
-        embedded for the JS), a custom-model input and flags engines that are
-        missing a required key."""
-        r = self.client.get("/jobs/new")
-        self.assertEqual(r.status_code, 200)
-        page = r.get_data(as_text=True)
-        # Real dropdown + custom model input + refresh button + fetch endpoint.
-        self.assertIn('<select id="inp-model"', page)
-        self.assertIn('name="model"', page)
-        self.assertIn("data-engine-url", page)
-        self.assertIn("/api/provider-models", page)
-        self.assertIn('id="inp-model-custom"', page)
-        self.assertIn('id="btn-model-refresh"', page)
-        # Static fallback per engine is embedded for the JS.
-        self.assertIn("MODEL_SUGGESTIONS", page)
-        # Missing-key engines are listed (deepseek/openrouter have no key in the
-        # real config; groq/openai do).
-        self.assertIn("deepseek", page)
-
-    def test_provider_models_api(self):
-        """GET /api/provider-models?engine=... proxies fetch_models; unknown
-        engines get a 400."""
-        with mock.patch.object(
-            webui_app,
-            "fetch_models",
-            return_value={"engine": "groq", "models": ["a", "b"], "source": "live", "error": None},
-        ) as fake:
-            r = self.client.get("/api/provider-models?engine=groq")
-            self.assertEqual(fake.call_count, 1)
-        self.assertEqual(r.status_code, 200)
-        payload = r.get_json()
-        self.assertEqual(payload["models"], ["a", "b"])
-        self.assertEqual(payload["source"], "live")
-
-        r2 = self.client.get("/api/provider-models?engine=nope")
-        self.assertEqual(r2.status_code, 400)
-        self.assertIn("error", r2.get_json())
-
-    def test_keys_models_textarea_flow(self):
-        """API Keys: the models textarea saves into config `models:`, a blank
-        textarea keeps the existing list, and the clear checkbox wipes it."""
-        import yaml
-
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {
-                    "openai": {"api_key": "sk-old", "models": ["gpt-5.4-mini"]},
-                    "gemini": {"api_key": "ai-old"},
-                    "webai": {"base_url": "http://localhost:6969"},
-                },
-                f,
-                allow_unicode=True,
-            )
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        # The page renders a textarea per provider with the current models.
-        page = self.client.get("/config/keys").get_data(as_text=True)
-        self.assertIn("name=\"models_openai\"", page)
-        self.assertIn("gpt-5.4-mini", page)
-        self.assertIn("data-fetch-models=\"openai\"", page)
-
-        # Non-blank textarea -> replaces the list.
-        rv = self.client.post(
-            "/config/keys", data={"models_openai": "gpt-5.5\ngpt-5.4-mini"}
-        )
-        self.assertEqual(rv.status_code, 302)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["openai"]["models"], ["gpt-5.5", "gpt-5.4-mini"])
-
-        # Blank + no clear -> keeps existing.
-        self.client.post("/config/keys", data={"models_openai": ""})
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["openai"]["models"], ["gpt-5.5", "gpt-5.4-mini"])
-
-        # Clear checkbox -> wipes the list.
-        self.client.post("/config/keys", data={"models_openai": "", "clear_models_openai": "1"})
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["openai"]["models"], [])
-
-    def test_add_provider_route(self):
-        """POST /config/keys/add-provider creates an openai_compatible section
-        and rejects reserved / duplicate / malformed names."""
-        import yaml
-
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {
-                    "openai": {"api_key": "sk-old"},
-                    "gemini": {"api_key": "ai-old"},
-                    "webai": {"base_url": "http://localhost:6969"},
-                },
-                f,
-                allow_unicode=True,
-            )
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        rv = self.client.post(
-            "/config/keys/add-provider",
-            data={
-                "name": "mistral",
-                "base_url": "https://api.mistral.ai/v1",
-                "api_key": "mi-1",
-                "model": "mistral-large",
-            },
-        )
-        self.assertEqual(rv.status_code, 302)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["mistral"]["type"], "openai_compatible")
-        self.assertEqual(cfg["mistral"]["base_url"], "https://api.mistral.ai/v1")
-        self.assertEqual(cfg["mistral"]["api_key"], "mi-1")
-        self.assertEqual(cfg["mistral"]["model"], "mistral-large")
-
-        # Reserved section name rejected (openai stays untouched).
-        rv = self.client.post(
-            "/config/keys/add-provider", data={"name": "openai", "base_url": "http://x"}
-        )
-        self.assertEqual(rv.status_code, 302)
-        self.assertIn("add_error", rv.headers["Location"])
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["openai"]["api_key"], "sk-old")
-
-        # Duplicate name rejected (config unchanged).
-        rv = self.client.post(
-            "/config/keys/add-provider",
-            data={"name": "mistral", "base_url": "http://other.example/v1"},
-        )
-        self.assertEqual(rv.status_code, 302)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["mistral"]["base_url"], "https://api.mistral.ai/v1")
-
-        # Invalid name and missing base_url rejected.
-        rv = self.client.post(
-            "/config/keys/add-provider", data={"name": "bad name!", "base_url": "http://x"}
-        )
-        self.assertEqual(rv.status_code, 302)
-        rv = self.client.post(
-            "/config/keys/add-provider", data={"name": "nourl", "base_url": ""}
-        )
-        self.assertEqual(rv.status_code, 302)
-        self.assertNotIn("nourl", cs.load_config(tmp_cfg))
-
-    def test_remove_provider_route(self):
-        """POST /config/keys/remove-provider removes only user-created
-        openai_compatible sections."""
-        import yaml
-
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {
-                    "openai": {"api_key": "sk-old"},
-                    "gemini": {"api_key": "ai-old"},
-                    "webai": {"base_url": "http://localhost:6969"},
-                    "mistral": {
-                        "type": "openai_compatible",
-                        "base_url": "https://api.mistral.ai/v1",
-                        "api_key": "",
-                    },
-                },
-                f,
-                allow_unicode=True,
-            )
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        rv = self.client.post("/config/keys/remove-provider", data={"name": "mistral"})
-        self.assertEqual(rv.status_code, 302)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertNotIn("mistral", cfg)
-        self.assertIn("openai", cfg)
-
-        # Built-ins and unknown names are protected.
-        rv = self.client.post("/config/keys/remove-provider", data={"name": "openai"})
-        self.assertEqual(rv.status_code, 400)
-        rv = self.client.post("/config/keys/remove-provider", data={"name": "ghost"})
-        self.assertEqual(rv.status_code, 400)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertIn("openai", cfg)
-
-    def test_settings_page_get(self):
-        """GET /config/settings renders the GUI form grouped by section and
-        never exposes api_key inputs."""
-        r = self.client.get("/config/settings")
-        self.assertEqual(r.status_code, 200)
-        page = r.get_data(as_text=True)
-        self.assertIn('name="translation.fallback_max_chunk_size"', page)
-        self.assertIn('name="discord.enabled"', page)
-        self.assertIn('name="translation.illustration.style_prompt"', page)
-        # API keys are deliberately not editable from this page.
-        self.assertNotIn('name="openai.api_key"', page)
-        self.assertNotIn('name="gemini.api_key"', page)
-
-    def test_settings_page_post(self):
-        """POST /config/settings writes typed values, applies checkbox
-        semantics, and preserves unrelated sections as-is."""
-        import yaml
-
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {
-                    "openai": {"api_key": "sk-old"},
-                    "translation": {"fallback_max_chunk_size": 6000},
-                },
-                f,
-                allow_unicode=True,
-            )
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        rv = self.client.post(
-            "/config/settings",
-            data={
-                "translation.fallback_max_chunk_size": "8000",
-                "translation.custom_prompt": "Dịch chuẩn",
-                "translation.illustration.enabled": "1",
-                "translation.illustration.width": "1024",
-                "translation.consistency.enabled": "",  # unchecked -> False
-                "discord.enabled": "1",
-                "discord.webhook_url": "https://discord.com/api/webhooks/1/x",
-                "discord.mention_user_id": "123",
-            },
-        )
-        self.assertEqual(rv.status_code, 302)
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["translation"]["fallback_max_chunk_size"], 8000)
-        self.assertEqual(cfg["translation"]["custom_prompt"], "Dịch chuẩn")
-        self.assertIs(cfg["translation"]["illustration"]["enabled"], True)
-        self.assertEqual(cfg["translation"]["illustration"]["width"], 1024)
-        self.assertIs(cfg["translation"]["consistency"]["enabled"], False)
-        self.assertIs(cfg["discord"]["enabled"], True)
-        self.assertEqual(cfg["discord"]["webhook_url"], "https://discord.com/api/webhooks/1/x")
-        self.assertEqual(cfg["discord"]["mention_user_id"], "123")
-        # Untouched sections/keys are preserved.
-        self.assertEqual(cfg["openai"]["api_key"], "sk-old")
-
-    def test_settings_page_post_invalid_number(self):
-        """A non-numeric value re-renders the page with an error and does not
-        save anything."""
-        import yaml
-
-        from webui import config_store as cs
-
-        tmp_cfg = os.path.join(self.tmp, "config.yaml")
-        with open(tmp_cfg, "w", encoding="utf-8") as f:
-            yaml.safe_dump(
-                {"translation": {"max_tries": 1}},
-                f,
-                allow_unicode=True,
-            )
-        orig_path = cs.DEFAULT_CONFIG_PATH
-        cs.DEFAULT_CONFIG_PATH = tmp_cfg
-        self.addCleanup(setattr, cs, "DEFAULT_CONFIG_PATH", orig_path)
-
-        rv = self.client.post(
-            "/config/settings",
-            data={"translation.fallback_max_chunk_size": "abc"},
-        )
-        self.assertEqual(rv.status_code, 200)
-        page = rv.get_data(as_text=True)
-        self.assertIn("settings.invalid_body", page)  # localized body rendered
-        self.assertIn("fallback_max_chunk_size", page)
-        # Nothing was written (max_tries untouched, no new key).
-        cfg = cs.load_config(tmp_cfg)
-        self.assertEqual(cfg["translation"]["max_tries"], 1)
-        self.assertNotIn("fallback_max_chunk_size", cfg["translation"])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,11 @@
-"""Flask app for managing py-translate-book translations (local-only).
+"""Flask server for py-translate-book: one JSON API plus the React WebUI.
 
 Run:  python -m webui.app   (or: python webui/app.py)
 Open: http://127.0.0.1:5000
+
+The browser app is a Vite/React build in ``webui/static/app``; Flask only
+answers JSON, serves book assets and hands out the SPA shell. Rebuild it with
+``cd frontend && npm run build`` after touching the frontend.
 """
 
 import copy
@@ -23,30 +27,26 @@ from flask import (
     Flask,
     abort,
     jsonify,
-    render_template,
     request,
     redirect,
-    url_for,
     Response,
     send_file,
+    send_from_directory,
     stream_with_context,
 )
 from werkzeug.serving import WSGIRequestHandler
 
 import webui.core_runner as core_runner
 import webui.config_schema as config_schema
-from translator.segmenter import (
-    DEFAULT_SEGMENT_MAX_CHARS,
-    DEFAULT_SEGMENT_MAX_SEGMENTS,
-)
 from webui.jobs import JobRegistry, LOG_TAIL_LINES
 from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
+from webui import books as book_store
 from webui.books import (
     build_library,
-    list_epubs,
     preview_chapter,
     get_cover,
 )
+from webui.music import music_bp
 import webui.reader as reader
 import webui.lookup as lookup
 import webui.i18n as i18n
@@ -59,6 +59,10 @@ from translator.model_lister import fetch_models
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIG_PATH = os.path.join(PROJECT_ROOT, "config.yaml")
+# Built single-page app (cd frontend && npm run build).
+DIST = os.path.join(PROJECT_ROOT, "webui", "static", "app")
+ILLUSTRATION_DIR = os.path.join(PROJECT_ROOT, "images", "generated")
+ILLUSTRATION_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".svg")
 
 # Rendered read-aloud audio lives on disk (cache/tts/, git-ignored) so
 # chapters can be pre-generated from the read-aloud panel and playback
@@ -97,6 +101,8 @@ def _lan_only():
     if not _is_lan(request.remote_addr or ""):
         abort(403)
 registry = JobRegistry()
+
+app.register_blueprint(music_bp)
 
 
 def _live_job(job_id: str):
@@ -192,75 +198,6 @@ def _no_cache(resp):
     return resp
 
 
-@app.context_processor
-def _inject_i18n():
-    """Make ``t()``, the resolved ``locale`` and the locale translation table
-    available to every template."""
-    loc = i18n.resolve_locale(request)
-
-    def t(key, **fmt):
-        s = i18n.t(loc, key)
-        for k, v in fmt.items():
-            s = s.replace("{" + k + "}", str(v))
-        return s
-
-    return {"locale": loc, "t": t, "js_i18n": i18n.table(loc)}
-
-
-@app.context_processor
-def _inject_asset_version():
-    """Expose ``asset_v(name)`` — a static file's mtime as a cache token.
-
-    Templates append it to ``url_for('static', ...)`` so editing a file yields
-    a new URL. The service worker answers static requests cache-first from
-    whatever it cached when it installed, so without a fresh URL readers keep
-    running stale code (the cover-refetch fix was invisible until the SW's
-    version changed — this makes every edit land on the next load)."""
-    def asset_v(name):
-        try:
-            return int(os.path.getmtime(
-                os.path.join(PROJECT_ROOT, "webui", "static", name)))
-        except OSError:
-            return 0
-
-    return {"asset_v": asset_v}
-
-
-# --------------------------------------------------------------------------
-# Engine / key-status helpers (shared by job_new + API Keys pages)
-# --------------------------------------------------------------------------
-
-
-def _as_optional_int(raw) -> int | None:
-    """Parse an optional positive integer form value (blank -> None)."""
-    if raw is None:
-        return None
-    text = str(raw).strip()
-    if not text:
-        return None
-    try:
-        value = int(text)
-    except (TypeError, ValueError):
-        return None
-    return value if value > 0 else None
-
-
-def _segment_defaults(config: dict) -> dict:
-    """Effective segment-mode request caps, for job-form placeholders."""
-    section = {}
-    if isinstance(config, dict):
-        section = (config.get("translation") or {}).get("segment_translation") or {}
-    if not isinstance(section, dict):
-        section = {}
-    return {
-        "enabled": bool(section.get("enabled", True)),
-        "max_chars": int(section.get("max_chars") or DEFAULT_SEGMENT_MAX_CHARS),
-        "max_segments": int(
-            section.get("max_segments") or DEFAULT_SEGMENT_MAX_SEGMENTS
-        ),
-    }
-
-
 def _local_host(url: str) -> bool:
     """True when a base_url points at the local machine (webai proxy, Ollama)."""
     if not url:
@@ -305,113 +242,6 @@ def _model_suggestions(config: dict) -> dict:
 # --------------------------------------------------------------------------
 # Pages
 # --------------------------------------------------------------------------
-
-
-@app.route("/")
-def index():
-    jobs = registry.all()
-    return render_template("dashboard.html", jobs=jobs)
-
-
-@app.route("/jobs/new", methods=["GET", "POST"])
-def job_new():
-    if request.method == "POST":
-        p = request.form
-        params = {
-            "engine": p.get("engine"),
-            "input": p.get("input"),
-            "output": p.get("output")
-            or ((p.get("input") or "") + ".translated.epub"),
-            "config_path": p.get("config_path") or DEFAULT_CONFIG_PATH,
-            "from_chapter": int(p["from_chapter"]) if p.get("from_chapter") else None,
-            "to_chapter": int(p["to_chapter"]) if p.get("to_chapter") else None,
-            "from_lang": p.get("from_lang", "EN"),
-            "to_lang": p.get("to_lang", "VI"),
-            "description": p.get("description") or None,
-            "model": (p.get("model") or "").strip() or None,
-            "openai_batch": bool(p.get("openai_batch")),
-            "reset_checkpoint": bool(p.get("reset_checkpoint")),
-            "disable_resume": bool(p.get("disable_resume")),
-            "global_rules_path": p.get("global_rules_path") or None,
-            "segment_max_chars": _as_optional_int(p.get("segment_max_chars")),
-            "segment_max_segments": _as_optional_int(p.get("segment_max_segments")),
-        }
-        if not params["engine"] or not params["input"]:
-            return "engine and input are required", 400
-        job = registry.create(params)
-        core_runner.start_job(registry, job)
-        return redirect(url_for("job_view", job_id=job.id))
-
-    books = list_epubs()
-    config = load_config()
-    engines = list_supported_engines(config)
-    model_suggestions = _model_suggestions(config)
-    engine_status = {e: _engine_info(config, e)["ready"] for e in engines}
-    missing = [e for e in engines if not engine_status[e]]
-    return render_template(
-        "job_new.html",
-        engines=engines,
-        books=books,
-        config=config,
-        default_config=DEFAULT_CONFIG_PATH,
-        model_suggestions=model_suggestions,
-        engine_status=engine_status,
-        engine_missing=missing,
-        segment_defaults=_segment_defaults(config),
-    )
-
-
-@app.route("/jobs/<job_id>")
-def job_view(job_id):
-    job = registry.get(job_id)
-    if not job:
-        abort(404)
-    # Subprocess workers update the JSON on disk, while this process's Job
-    # object can still say "queued"/empty. Render the persisted snapshot so a
-    # reload shows the real progress even before the SSE stream connects.
-    view = copy.copy(job)
-    meta = registry.load_meta(job_id) or {}
-    if meta:
-        view.status = meta.get("status", view.status)
-        view.progress = meta.get("progress") or {}
-    # A stopped/failed job still has a partially translated EPUB: offer that to
-    # read instead of the source book (the output file is the deliverable).
-    output = str((view.params or {}).get("output") or "")
-    translated_exists = bool(output) and os.path.isfile(output)
-    read_path = output if translated_exists else str((view.params or {}).get("input") or "")
-    return render_template(
-        "job_view.html",
-        job=view,
-        read_path=read_path,
-        translated_exists=translated_exists,
-    )
-
-
-@app.route("/api/jobs/<job_id>/state")
-def api_job_state(job_id):
-    """Lightweight progress snapshot used when the SSE stream is unavailable.
-
-    The job view keeps its last rendered progress on a dropped stream and polls
-    this endpoint until SSE reconnects (or the job reaches a terminal state).
-    Reads from disk so it also reflects subprocess workers.
-    """
-    job = registry.get(job_id)
-    if not job:
-        abort(404)
-    meta = registry.load_meta(job_id) or {}
-    if not meta:
-        return jsonify({
-            "progress": job.progress or {},
-            "status": job.status,
-            "result": job.result,
-            "error": job.error,
-        })
-    return jsonify({
-        "progress": meta.get("progress") or {},
-        "status": meta.get("status"),
-        "result": meta.get("result"),
-        "error": meta.get("error"),
-    })
 
 
 @app.route("/api/jobs/<job_id>/rules")
@@ -496,186 +326,6 @@ def api_job_rules(job_id):
         return jsonify({"error": str(exc)}), 500
 
 
-@app.route("/jobs/<job_id>/stop", methods=["POST"])
-def job_stop(job_id):
-    job = _live_job(job_id)
-    if not job:
-        abort(404)
-    # Cooperative: persist the stop flag (the worker finishes the current
-    # chapter cleanly). Then hard-kill a subprocess worker for an instant stop.
-    registry.request_stop(job)
-    proc = core_runner.request_hard_stop(job_id)
-    if proc is not None:
-        # A real subprocess worker was terminated; its finally block never
-        # runs, so finalize the status from the persisted JSON (authoritative
-        # for process workers). Thread workers set their own status
-        # cooperatively, so we must NOT override theirs.
-        proc.join(timeout=2)
-        core_runner._PROCS.pop(job_id, None)
-        meta = registry.load_meta(job_id) or {}
-        if meta.get("status") in ("running", "queued"):
-            job = registry.get(job_id)
-            if job is not None:
-                job.status = "stopped"
-                registry.save(job)
-    return redirect(url_for("job_view", job_id=job_id))
-
-
-@app.route("/jobs/<job_id>/resume", methods=["POST"])
-def job_resume(job_id):
-    job = _live_job(job_id)
-    if not job:
-        abort(404)
-    # Only continue jobs that are not actively running and not freshly done.
-    _takeover_stale_run(job)
-    if job.status not in ("stopped", "interrupted", "error"):
-        return redirect(url_for("job_view", job_id=job_id))
-    # Reset per-run state so this run starts clean, but keep the same job id
-    # (the user wants to "continue this job", not spawn a new one).
-    job.stop_requested = False
-    registry.clear_stop_request(job_id)
-    job.error = None
-    job.result = None
-    job.progress = {}
-    job.events = []
-    # Continue from the existing checkpoint instead of wiping it.
-    params = dict(job.params)
-    params["reset_checkpoint"] = False
-    params["disable_resume"] = False
-    job.params = params
-    job.status = "running"
-    registry.save(job)
-    core_runner.start_job(registry, job)
-    return redirect(url_for("job_view", job_id=job_id))
-
-
-@app.route("/jobs/<job_id>/delete", methods=["POST"])
-def job_delete(job_id):
-    """Forget a job: removes its record + log, never the translated book."""
-    job = _live_job(job_id)
-    if not job:
-        abort(404)
-    if job.status in ("running", "queued"):
-        return "Stop the job before deleting it", 409
-    registry.delete(job_id)
-    return redirect(url_for("index"))
-
-
-@app.route("/jobs/<job_id>/stream")
-def job_stream(job_id):
-    job = registry.get(job_id)
-    if not job:
-        abort(404)
-
-    log_path = registry._log_path(job_id)
-
-    LOG_BATCH_SIZE = 100  # send log lines in batches to avoid O(n²) DOM updates
-    HEARTBEAT_SECONDS = 10
-
-    def gen():
-        # Let EventSource retry quickly after a server restart/background freeze.
-        yield "retry: 2000\n\n"
-        # Send only the tail on connect: the on-disk log is never truncated,
-        # so resending it whole would flood the client on every page load.
-        # Afterwards follow the file by byte position (O(new bytes) per tick
-        # instead of re-reading the whole file).
-        pos = 0
-        if os.path.exists(log_path):
-            try:
-                with open(log_path, encoding="utf-8") as f:
-                    tail = f.read().splitlines()[-LOG_TAIL_LINES:]
-                # Send log tail in batches to avoid overwhelming the client
-                for i in range(0, len(tail), LOG_BATCH_SIZE):
-                    batch = tail[i : i + LOG_BATCH_SIZE]
-                    yield "data: " + json.dumps(
-                        {"type": "log_batch", "lines": batch}, ensure_ascii=False
-                    ) + "\n\n"
-                pos = os.path.getsize(log_path)
-            except Exception:  # noqa: BLE001
-                pos = 0
-        last_payload = None
-        last_emit = time.time()
-        while True:
-            # Read state from disk so it works for both the thread worker (which
-            # shares memory but also persists) and a subprocess worker (which
-            # only shares the JSON / .log files).
-            meta = registry.load_meta(job_id) or {}
-            status = meta.get("status")
-            prog = meta.get("progress") or {}
-            result = meta.get("result")
-            error = meta.get("error")
-
-            lines = []
-            if os.path.exists(log_path):
-                try:
-                    size = os.path.getsize(log_path)
-                    if size < pos:
-                        pos = 0  # file shrank; start over
-                    if size > pos:
-                        with open(log_path, encoding="utf-8") as f:
-                            f.seek(pos)
-                            lines = f.read().splitlines()
-                        pos = size
-                except Exception:  # noqa: BLE001
-                    lines = []
-
-            emitted = False
-            if lines:
-                # Send incremental log lines in batches
-                for i in range(0, len(lines), LOG_BATCH_SIZE):
-                    batch = lines[i : i + LOG_BATCH_SIZE]
-                    yield "data: " + json.dumps(
-                        {"type": "log_batch", "lines": batch}, ensure_ascii=False
-                    ) + "\n\n"
-                emitted = True
-
-            # Progress carries the full current chunk (source + translation),
-            # which can be large. Only send it when it actually changed; an
-            # unchanged 0.7s tick costs a tiny heartbeat instead of a repeated
-            # chapter-sized payload.
-            payload = {
-                "type": "progress",
-                "progress": prog,
-                "status": status,
-                "result": result,
-                "error": error,
-            }
-            payload_json = json.dumps(payload, ensure_ascii=False)
-            if payload_json != last_payload:
-                yield "data: " + payload_json + "\n\n"
-                last_payload = payload_json
-                emitted = True
-
-            if emitted:
-                last_emit = time.time()
-            elif time.time() - last_emit >= HEARTBEAT_SECONDS:
-                # A real event (not just an SSE comment) so the client's
-                # watchdog can distinguish "quiet" from "silently dead".
-                yield 'data: {"type": "ping"}\n\n'
-                last_emit = time.time()
-
-            if status in ("done", "error", "stopped", "interrupted"):
-                yield "data: " + json.dumps(
-                    {"type": "end", "status": status}, ensure_ascii=False
-                ) + "\n\n"
-                break
-            time.sleep(0.7)
-
-    return Response(
-        gen(),
-        mimetype="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-        },
-    )
-
-
-# --------------------------------------------------------------------------
-# Books library
-# --------------------------------------------------------------------------
-
 _STATUS_T = {
     "done": "status.done",
     "partial": "status.partial",
@@ -743,64 +393,9 @@ def api_library():
 def set_lang(code):
     if code not in i18n.SUPPORTED:
         abort(400)
-    resp = redirect(request.args.get("next") or url_for("index"))
+    resp = redirect(request.args.get("next") or "/")
     resp.set_cookie("lang", code, max_age=60 * 60 * 24 * 365)
     return resp
-
-
-@app.route("/books")
-def books():
-    valid = {"untranslated", "partial", "done", "assumed"}
-    active = request.args.get("filter")
-    if active not in valid:
-        active = None
-    return render_template("books.html", active_filter=active)
-
-
-@app.route("/books/preview")
-def book_preview():
-    path = request.args.get("path", "")
-    try:
-        chapter = int(request.args.get("chapter", "1"))
-        max_chars = int(request.args.get("max_chars", "4000"))
-    except (TypeError, ValueError):
-        return jsonify({"error": "chapter/max_chars must be integers"}), 400
-    if not path or not os.path.isfile(path) or not path.startswith(PROJECT_ROOT):
-        return jsonify({"error": "invalid path"}), 400
-    try:
-        text, total = preview_chapter(path, chapter, max_chars)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    return jsonify(
-        {
-            "path": path,
-            "chapter": chapter,
-            "total": total,
-            "shown": len(text),
-            "text": text,
-        }
-    )
-
-
-@app.route("/books/cover")
-def book_cover():
-    path = request.args.get("path", "")
-    if not path.startswith(PROJECT_ROOT) or not os.path.isfile(path):
-        abort(400)
-    cover = get_cover(path)
-    if not cover:
-        # Negatively cached: the reader probes the cover once and Chrome
-        # fetches the lock-screen artwork on every MediaMetadata set — books
-        # without a cover must stop coming back as 404 log lines.
-        return Response(b"", status=404,
-                        headers={"Cache-Control": "private, max-age=3600"})
-    data, mime = cover
-    return send_file(io.BytesIO(data), mimetype=mime, max_age=3600)
-
-
-# --------------------------------------------------------------------------
-# EPUB reader (/read) + local TTS
-# --------------------------------------------------------------------------
 
 
 def _validate_epub_path(path: str) -> str:
@@ -843,38 +438,12 @@ def _reader_doc_for(path: str):
         return None, (jsonify({"error": f"{type(e).__name__}: {e}"}), 422)
 
 
-@app.route("/read")
-def reader_view():
-    path = _reader_path()
-    reader.ENGINE.ensure_warm()
-    return render_template("reader.html", path=path, book_title=os.path.basename(path))
-
-
 @app.route("/api/reader/meta")
 def api_reader_meta():
     doc, err = _reader_doc()
     if err:
         return err
     return jsonify(doc.meta())
-
-
-@app.route("/api/reader/chapter")
-def api_reader_chapter():
-    doc, err = _reader_doc()
-    if err:
-        return err
-    try:
-        n = int(request.args.get("n", "1"))
-    except (TypeError, ValueError):
-        return jsonify({"error": "n must be an integer"}), 400
-    try:
-        chapter = doc.chapter(n)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    # Read-aloud write-through: paragraphs rendered while this chapter is the
-    # one on screen are bundled into its disk-cache files (see TTSChapterCache).
-    reader.ENGINE.note_chapter(doc.path, n)
-    return jsonify(chapter)
 
 
 @app.route("/api/reader/image")
@@ -1060,20 +629,6 @@ def api_reader_annotations():
 # --------------------------------------------------------------------------
 # PWA: manifest + service worker (scope must be the site root)
 # --------------------------------------------------------------------------
-
-
-@app.route("/manifest.webmanifest")
-def pwa_manifest():
-    path = os.path.join(PROJECT_ROOT, "webui", "static", "manifest.webmanifest")
-    return send_file(path, mimetype="application/manifest+json", max_age=3600)
-
-
-@app.route("/sw.js")
-def pwa_service_worker():
-    path = os.path.join(PROJECT_ROOT, "webui", "static", "sw.js")
-    resp = send_file(path, mimetype="application/javascript", max_age=0)
-    resp.headers["Service-Worker-Allowed"] = "/"
-    return resp
 
 
 @app.route("/api/reader/lookup", methods=["POST"])
@@ -1313,239 +868,10 @@ MUSIC_DIR = os.path.join(PROJECT_ROOT, "music")
 MUSIC_EXTS = (".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac")
 
 
-@app.route("/api/music")
-def api_music_list():
-    """Audio files the reader can loop as background music while reading."""
-    try:
-        os.makedirs(MUSIC_DIR, exist_ok=True)   # give the user a folder to fill
-    except OSError:
-        pass
-    files = []
-    if os.path.isdir(MUSIC_DIR):
-        for fn in sorted(os.listdir(MUSIC_DIR)):
-            if fn.lower().endswith(MUSIC_EXTS) and os.path.isfile(os.path.join(MUSIC_DIR, fn)):
-                files.append({"name": fn, "url": url_for("api_music_file", name=fn)})
-    return jsonify({"files": files})
-
-
-@app.route("/api/music/<path:name>")
-def api_music_file(name):
-    base = os.path.realpath(MUSIC_DIR)
-    path = os.path.realpath(os.path.join(base, name))
-    if not path.startswith(base + os.sep) or not os.path.isfile(path):
-        abort(404)
-    if not path.lower().endswith(MUSIC_EXTS):
-        abort(404)
-    return send_file(path, conditional=True)   # Range support for streaming
-
-
-# --------------------------------------------------------------------------
-# Config editor
-# --------------------------------------------------------------------------
-
-
-@app.route("/config", methods=["GET", "POST"])
-def config_view():
-    if request.method == "POST":
-        text = request.form.get("config_text", "")
-        try:
-            save_config_text(text)
-        except Exception as e:  # noqa: BLE001
-            return render_template(
-                "config.html", config_text=text, error=str(e)
-            )
-        return redirect(url_for("config_view"))
-    cfg = load_config()
-    return render_template(
-        "config.html", config_text=yaml_dump(mask_config(cfg)), error=None
-    )
-
-
-@app.route("/config/keys", methods=["GET", "POST"])
-def keys_view():
-    cfg = load_config()
-    engines = list_supported_engines(cfg)
-
-    if request.method == "POST":
-        p = request.form
-        new_cfg = copy.deepcopy(cfg)
-        for name in engines:
-            sec = new_cfg.setdefault(name, {})
-            if not isinstance(sec, dict):
-                sec = {}
-            key_val = (p.get(f"key_{name}") or "").strip()
-            if key_val:
-                sec["api_key"] = key_val
-            base_val = (p.get(f"base_{name}") or "").strip()
-            if base_val:
-                sec["base_url"] = base_val
-            model_val = (p.get(f"model_{name}") or "").strip()
-            if model_val:
-                sec["model"] = model_val
-            # Model suggestions list (1 line / model). A blank textarea keeps
-            # the existing list; ticking "clear" wipes it explicitly.
-            models_raw = p.get(f"models_{name}")
-            if p.get(f"clear_models_{name}"):
-                sec["models"] = []
-            elif models_raw is not None and models_raw.strip():
-                sec["models"] = [
-                    ln.strip() for ln in models_raw.splitlines() if ln.strip()
-                ]
-            new_cfg[name] = sec
-        save_config_dict(new_cfg)
-        return redirect(url_for("keys_view", saved=1))
-
-    providers = []
-    for e in engines:
-        info = _engine_info(cfg, e)
-        sec = cfg.get(e) if isinstance(cfg, dict) else None
-        sec = sec if isinstance(sec, dict) else {}
-        raw_models = sec.get("models")
-        info["models_text"] = (
-            "\n".join(str(m) for m in raw_models)
-            if isinstance(raw_models, list)
-            else ""
-        )
-        info["has_models"] = isinstance(raw_models, list) and bool(raw_models)
-        info["removable"] = info["type"] == "openai_compatible"
-        providers.append(info)
-    return render_template(
-        "keys.html",
-        providers=providers,
-        model_suggestions=_model_suggestions(cfg),
-        saved=bool(request.args.get("saved")),
-        add_error=request.args.get("add_error"),
-    )
-
-
-@app.route("/config/keys/add-provider", methods=["POST"])
-def add_provider():
-    """Create a new ``type: openai_compatible`` provider section."""
-    loc = i18n.resolve_locale(request)
-    name = (request.form.get("name") or "").strip()
-    base_url = (request.form.get("base_url") or "").strip()
-    api_key = (request.form.get("api_key") or "").strip()
-    model = (request.form.get("model") or "").strip()
-    cfg = load_config()
-
-    def local(key: str, **fmt) -> str:
-        msg = i18n.t(loc, key)
-        for k, v in fmt.items():
-            msg = msg.replace("{" + k + "}", str(v))
-        return msg
-
-    error = None
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-        error = local("keys.add_error_name")
-    elif name in RESERVED_CONFIG_SECTIONS:
-        error = local("keys.add_error_reserved", name=name)
-    elif name in cfg:
-        error = local("keys.add_error_exists", name=name)
-    elif not base_url:
-        error = local("keys.add_error_url")
-    if error:
-        return redirect(url_for("keys_view", add_error=error))
-
-    new_sec = {
-        "type": "openai_compatible",
-        "base_url": base_url,
-        "timeout_seconds": 240,
-    }
-    if api_key:
-        new_sec["api_key"] = api_key
-    if model:
-        new_sec["model"] = model
-    cfg[name] = new_sec
-    save_config_dict(cfg)
-    return redirect(url_for("keys_view", saved=1))
-
-
-@app.route("/config/keys/remove-provider", methods=["POST"])
-def remove_provider():
-    """Remove a user-created OpenAI-compatible provider (never built-ins)."""
-    name = (request.form.get("name") or "").strip()
-    cfg = load_config()
-    sec = cfg.get(name)
-    if name in RESERVED_CONFIG_SECTIONS or not (
-        isinstance(sec, dict) and sec.get("type") == "openai_compatible"
-    ):
-        return "cannot remove built-in or unknown provider", 400
-    cfg.pop(name, None)
-    save_config_dict(cfg)
-    return redirect(url_for("keys_view", saved=1))
-
-
-@app.route("/api/provider-models")
-def api_provider_models():
-    """Live model list for one provider (used by the job form dropdown and
-    the API Keys page fetch button). Never raises: unknown engine -> 400."""
-    engine = request.args.get("engine", "")
-    config = load_config()
-    if engine not in list_supported_engines(config):
-        return jsonify({"error": "unknown engine"}), 400
-    return jsonify(fetch_models(config, engine))
-
-
-@app.route("/config/settings", methods=["GET", "POST"])
-def settings_view():
-    """Form-based (GUI) config editor for the non-secret settings. API keys
-    stay on the API Keys page — the schema has no api_key fields."""
-    loc = i18n.resolve_locale(request)
-    if request.method == "POST":
-        cfg = load_config()
-        new_cfg, errors = config_schema.apply_form(
-            copy.deepcopy(cfg), request.form, loc
-        )
-        if errors:
-            return render_template(
-                "settings.html",
-                groups=config_schema.collect_groups(new_cfg),
-                errors=errors,
-                saved=False,
-            )
-        save_config_dict(new_cfg)
-        return redirect(url_for("settings_view", saved=1))
-    cfg = load_config()
-    return render_template(
-        "settings.html",
-        groups=config_schema.collect_groups(cfg),
-        errors=None,
-        saved=bool(request.args.get("saved")),
-    )
-
-
 def yaml_dump(d):
     import yaml
 
     return yaml.safe_dump(d, allow_unicode=True, sort_keys=False)
-
-
-@app.route("/config/test-discord", methods=["POST"])
-def config_test_discord():
-    from translator.discord_notifier import DiscordNotifier
-
-    cfg = load_config()
-    discord_cfg = cfg.get("discord", {}) if isinstance(cfg, dict) else {}
-    url = discord_cfg.get("webhook_url", "")
-    mention = str(discord_cfg.get("mention_user_id", "")).strip() or None
-    ok = DiscordNotifier.send_test_message(webhook_url=url, mention_user_id=mention)
-    return {"success": bool(ok)}
-
-
-# --------------------------------------------------------------------------
-# Illustrations gallery
-# --------------------------------------------------------------------------
-
-
-@app.route("/illustrations")
-def illustrations():
-    img_dir = os.path.join(PROJECT_ROOT, "images", "generated")
-    images = []
-    if os.path.isdir(img_dir):
-        for fn in sorted(os.listdir(img_dir)):
-            if fn.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".svg")):
-                images.append(fn)
-    return render_template("illustrations.html", images=images, img_dir=img_dir)
 
 
 @app.route("/images/<path:filename>")
@@ -1573,6 +899,792 @@ def download():
 @app.route("/health")
 def health():
     return {"status": "ok", "jobs": len(registry.jobs)}
+
+
+@app.get("/api/bootstrap")
+def api_bootstrap():
+    locale = i18n.resolve_locale(request)
+    return jsonify({
+        "version": "v2",
+        "locale": locale,
+        "i18n": i18n.table(locale),
+        "config_path": DEFAULT_CONFIG_PATH,
+        "legacy": {
+            "library": "/books",
+            "reader": "/read",
+            "jobs": "/",
+            "keys": "/config/keys",
+            "settings": "/config/settings",
+            "config": "/config",
+            "illustrations": "/illustrations",
+        },
+    })
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def _as_int(value, field: str):
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be an integer") from None
+
+
+def _precache_range_error(params: dict) -> str | None:
+    """The pre-cache window is optional, but it must not be inverted."""
+    start = params.get("tts_precache_from")
+    end = params.get("tts_precache_to")
+    if start and end and int(end) < int(start):
+        return ("tts_precache_to must be greater than or equal to "
+                "tts_precache_from")
+    return None
+
+
+def _as_optional_positive_int(value):
+    """Optional per-job cap (blank / 0 / bad -> None = use config default)."""
+    if value in (None, ""):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _job_meta(job_id: str):
+    meta = registry.load_meta(job_id)
+    if meta:
+        return meta
+    job = registry.get(job_id)
+    return job.meta() if job is not None else None
+
+
+def _job_payload(meta: dict, *, full: bool = True) -> dict:
+    """Safe JSON view of a persisted job record.
+
+    ``params`` never contains API keys, but config_path/input/output are useful
+    in the job detail page.  The list view drops the potentially large current
+    chunk (source + translation) to keep the dashboard light.
+    """
+    progress = meta.get("progress") or {}
+    if not full and isinstance(progress, dict):
+        progress = {
+            key: value
+            for key, value in progress.items()
+            if key not in ("current_chunk", "current_chunk_source")
+        }
+    params = meta.get("params") or {}
+    output = str(params.get("output") or "")
+    # A job that is stopped/errored still has a partially translated EPUB on
+    # disk; the detail page must offer that file to read, not the source book.
+    try:
+        output_exists = bool(output) and os.path.isfile(output)
+    except OSError:
+        output_exists = False
+    return {
+        "id": meta.get("id"),
+        "created_at": meta.get("created_at"),
+        "status": meta.get("status"),
+        "output_exists": output_exists,
+        "params": params,
+        "progress": progress,
+        "result": meta.get("result") if full else None,
+        "error": meta.get("error"),
+        "stop_requested": bool(meta.get("stop_requested")),
+    }
+
+
+def _providers_payload() -> dict:
+    cfg = load_config()
+    engines = list_supported_engines(cfg)
+    providers = []
+    for engine in engines:
+        info = _engine_info(cfg, engine)
+        sec = cfg.get(engine) if isinstance(cfg, dict) else None
+        sec = sec if isinstance(sec, dict) else {}
+        raw_models = sec.get("models")
+        info["models_text"] = (
+            "\n".join(str(model) for model in raw_models)
+            if isinstance(raw_models, list)
+            else ""
+        )
+        info["has_models"] = isinstance(raw_models, list) and bool(raw_models)
+        info["removable"] = info["type"] == "openai_compatible"
+        providers.append(info)
+    return {
+        "providers": providers,
+        "model_suggestions": _model_suggestions(cfg),
+        "engine_missing": [p["name"] for p in providers if not p["ready"]],
+        "config_path": DEFAULT_CONFIG_PATH,
+    }
+
+
+def _settings_payload(cfg: dict) -> dict:
+    loc = i18n.resolve_locale(request)
+    groups = config_schema.collect_groups(cfg)
+    for group in groups:
+        group["label_text"] = i18n.t(loc, group["label"])
+        for field in group.get("fields", []):
+            field["label_text"] = i18n.t(loc, field["label"])
+    return {"groups": groups, "locale": loc}
+
+
+def _validate_epub(path: str) -> str:
+    # Browsers rewrite "\\" in a URL, so a path can arrive with forward
+    # slashes: normalise before the prefix check.
+    path = os.path.normpath(path) if path else ""
+    if not path or not os.path.isfile(path) or not path.startswith(PROJECT_ROOT):
+        raise ValueError("invalid path")
+    if not path.lower().endswith(".epub"):
+        raise ValueError("not an epub")
+    return path
+
+
+# ---------------------------------------------------------------------------
+# Jobs
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/jobs")
+def api_jobs():
+    jobs = []
+    for job in registry.all():
+        meta = _job_meta(job.id) or job.meta()
+        jobs.append(_job_payload(meta, full=False))
+    return jsonify({"jobs": jobs})
+
+
+@app.post("/api/jobs")
+def api_job_create():
+    payload = request.get_json(silent=True) or {}
+    engine = str(payload.get("engine") or "").strip()
+    input_path = str(payload.get("input") or "").strip()
+    if not engine or not input_path:
+        return jsonify({"error": "engine and input are required"}), 400
+
+    cfg = load_config()
+    if engine not in list_supported_engines(cfg):
+        return jsonify({"error": f"unknown engine: {engine}"}), 400
+
+    try:
+        from_chapter = _as_int(payload.get("from_chapter"), "from_chapter")
+        to_chapter = _as_int(payload.get("to_chapter"), "to_chapter")
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    output = str(payload.get("output") or "").strip() or (input_path + ".translated.epub")
+    params = {
+        "engine": engine,
+        "input": input_path,
+        "output": output,
+        "config_path": str(payload.get("config_path") or "").strip() or DEFAULT_CONFIG_PATH,
+        "from_chapter": from_chapter,
+        "to_chapter": to_chapter,
+        "from_lang": str(payload.get("from_lang") or "EN"),
+        "to_lang": str(payload.get("to_lang") or "VI"),
+        "description": str(payload.get("description") or "").strip() or None,
+        "model": str(payload.get("model") or "").strip() or None,
+        "openai_batch": _as_bool(payload.get("openai_batch")),
+        "reset_checkpoint": _as_bool(payload.get("reset_checkpoint")),
+        "disable_resume": _as_bool(payload.get("disable_resume")),
+        "tts_disk_cache": _as_bool(payload.get("tts_disk_cache")),
+        "tts_voice": str(payload.get("tts_voice") or "").strip() or None,
+        # Allowed pre-cache window for the TTS pre-render that follows the job.
+        "tts_precache_from": _as_optional_positive_int(payload.get("tts_precache_from")),
+        "tts_precache_to": _as_optional_positive_int(payload.get("tts_precache_to")),
+        "global_rules_path": str(payload.get("global_rules_path") or "").strip() or None,
+        "segment_max_chars": _as_optional_positive_int(payload.get("segment_max_chars")),
+        "segment_max_segments": _as_optional_positive_int(payload.get("segment_max_segments")),
+    }
+    error = _precache_range_error(params)
+    if error:
+        return jsonify({"error": error}), 400
+    job = registry.create(params)
+    core_runner.start_job(registry, job)
+    meta = _job_meta(job.id) or job.meta()
+    return jsonify({"job": _job_payload(meta)}), 201
+
+
+@app.get("/api/jobs/<job_id>")
+def api_job(job_id: str):
+    meta = _job_meta(job_id)
+    if not meta:
+        return jsonify({"error": "job not found"}), 404
+    return jsonify({"job": _job_payload(meta)})
+
+
+@app.get("/api/jobs/<job_id>/state")
+def api_job_state(job_id: str):
+    meta = _job_meta(job_id)
+    if not meta:
+        return jsonify({"error": "job not found"}), 404
+    return jsonify({
+        "progress": meta.get("progress") or {},
+        "status": meta.get("status"),
+        "result": meta.get("result"),
+        "error": meta.get("error"),
+    })
+
+
+@app.patch("/api/jobs/<job_id>")
+def api_job_update(job_id: str):
+    job = _live_job(job_id)
+    if not job:
+        return jsonify({"error": "job not found"}), 404
+    if job.status not in ("stopped", "interrupted", "error"):
+        return jsonify({"error": f"cannot edit a {job.status} job"}), 409
+
+    payload = request.get_json(silent=True) or {}
+    allowed = {
+        "engine", "model", "input", "output", "from_chapter", "to_chapter",
+        "from_lang", "to_lang", "description", "openai_batch",
+        "reset_checkpoint", "disable_resume", "tts_disk_cache",
+        "tts_voice",
+        "global_rules_path", "config_path",
+        # Set when the job was created; without them a job that carries them
+        # could never be saved (the editor sends the params it was given).
+        "segment_max_chars", "segment_max_segments",
+        "tts_precache_from", "tts_precache_to",
+    }
+    unknown = sorted(set(payload) - allowed)
+    if unknown:
+        return jsonify({"error": f"unsupported job properties: {', '.join(unknown)}"}), 400
+
+    params = dict(job.params)
+    if "engine" in payload:
+        engine = str(payload.get("engine") or "").strip()
+        if engine not in list_supported_engines(load_config()):
+            return jsonify({"error": f"unknown engine: {engine}"}), 400
+        params["engine"] = engine
+    for key in allowed - {"engine"}:
+        if key not in payload:
+            continue
+        value = payload[key]
+        if key in {"from_chapter", "to_chapter"}:
+            try:
+                value = _as_int(value, key)
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+        elif key in {"segment_max_chars", "segment_max_segments",
+                     "tts_precache_from", "tts_precache_to"}:
+            # Same coercion as job creation: blank / 0 / junk = unset.
+            value = _as_optional_positive_int(value)
+        elif key in {
+            "openai_batch", "reset_checkpoint", "disable_resume", "tts_disk_cache",
+        }:
+            value = _as_bool(value)
+        elif key in {
+            "model", "description", "global_rules_path", "config_path", "tts_voice",
+        }:
+            value = str(value or "").strip() or None
+        elif key in {"input", "output", "from_lang", "to_lang"}:
+            value = str(value or "").strip()
+        params[key] = value
+
+    if not params.get("input"):
+        return jsonify({"error": "input is required"}), 400
+    error = _precache_range_error(params)
+    if error:
+        return jsonify({"error": error}), 400
+    if not params.get("output"):
+        return jsonify({"error": "output is required"}), 400
+    job.params = params
+    job.stop_requested = False
+    registry.save(job)
+    meta = _job_meta(job_id) or job.meta()
+    return jsonify({"job": _job_payload(meta)})
+
+
+@app.post("/api/jobs/<job_id>/stop")
+def api_job_stop(job_id: str):
+    job = _live_job(job_id)
+    if not job:
+        return jsonify({"error": "job not found"}), 404
+    registry.request_stop(job)
+    proc = core_runner.request_hard_stop(job_id)
+    if proc is not None:
+        proc.join(timeout=2)
+        core_runner._PROCS.pop(job_id, None)
+        meta = registry.load_meta(job_id) or {}
+        if meta.get("status") in ("running", "queued"):
+            job.status = "stopped"
+            registry.save(job)
+    meta = _job_meta(job_id) or job.meta()
+    return jsonify({"job": _job_payload(meta)})
+
+
+@app.delete("/api/jobs/<job_id>")
+def api_job_delete(job_id: str):
+    """Forget one job (record + log). Output EPUB/checkpoint are kept."""
+    job = _live_job(job_id)
+    meta = _job_meta(job_id)
+    if job is None and not meta:
+        return jsonify({"error": "job not found"}), 404
+    status = job.status if job is not None else (meta or {}).get("status")
+    if status in ("running", "queued"):
+        return jsonify({"error": f"cannot delete a {status} job, stop it first"}), 409
+    if not registry.delete(job_id):
+        return jsonify({"error": "job not found"}), 404
+    return jsonify({"deleted": job_id})
+
+
+@app.post("/api/jobs/<job_id>/resume")
+def api_job_resume(job_id: str):
+    job = _live_job(job_id)
+    if not job:
+        return jsonify({"error": "job not found"}), 404
+    # A record left at "running" by a worker that no longer exists is a dead
+    # run, not a live one: take it over instead of refusing to resume.
+    _takeover_stale_run(job)
+    if job.status not in ("stopped", "interrupted", "error"):
+        # Return the live state with the refusal so a page holding a stale
+        # "stopped" snapshot can refresh itself instead of retrying forever.
+        meta = _job_meta(job_id) or job.meta()
+        return jsonify({
+            "error": f"cannot resume a {job.status} job",
+            "job": _job_payload(meta),
+        }), 409
+    job.stop_requested = False
+    registry.clear_stop_request(job_id)
+    job.error = None
+    job.result = None
+    job.progress = {}
+    job.events = []
+    params = dict(job.params)
+    params["reset_checkpoint"] = False
+    params["disable_resume"] = False
+    job.params = params
+    job.status = "running"
+    registry.save(job)
+    core_runner.start_job(registry, job)
+    meta = _job_meta(job_id) or job.meta()
+    return jsonify({"job": _job_payload(meta)})
+
+
+# ---------------------------------------------------------------------------
+# API keys / providers
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/config/keys")
+def api_keys():
+    return jsonify(_providers_payload())
+
+
+@app.put("/api/config/keys")
+def api_keys_save():
+    payload = request.get_json(silent=True) or {}
+    providers = payload.get("providers") or []
+    if isinstance(providers, dict):
+        providers = [
+            {"name": name, **(value if isinstance(value, dict) else {})}
+            for name, value in providers.items()
+        ]
+    if not isinstance(providers, list):
+        return jsonify({"error": "providers must be a list"}), 400
+
+    cfg = load_config()
+    supported = set(list_supported_engines(cfg))
+    new_cfg = copy.deepcopy(cfg)
+    for provider in providers:
+        if not isinstance(provider, dict):
+            continue
+        name = str(provider.get("name") or "").strip()
+        if name not in supported:
+            return jsonify({"error": f"unknown provider: {name}"}), 400
+        sec = new_cfg.get(name)
+        if not isinstance(sec, dict):
+            sec = {}
+        key_value = str(provider.get("api_key") or "").strip()
+        if key_value and key_value != "********":
+            sec["api_key"] = key_value
+        if "base_url" in provider and provider.get("base_url") is not None:
+            sec["base_url"] = str(provider.get("base_url") or "").strip()
+        if "model" in provider and provider.get("model") is not None:
+            sec["model"] = str(provider.get("model") or "").strip()
+        if provider.get("clear_models"):
+            sec["models"] = []
+        elif "models" in provider and provider.get("models") is not None:
+            raw_models = provider.get("models")
+            if isinstance(raw_models, str):
+                raw_models = [
+                    line.strip() for line in raw_models.splitlines() if line.strip()
+                ]
+            if isinstance(raw_models, list):
+                sec["models"] = [str(item).strip() for item in raw_models if str(item).strip()]
+        new_cfg[name] = sec
+    save_config_dict(new_cfg)
+    return jsonify(_providers_payload())
+
+
+@app.post("/api/config/keys/providers")
+def api_provider_add():
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get("name") or "").strip()
+    base_url = str(payload.get("base_url") or "").strip()
+    api_key = str(payload.get("api_key") or "").strip()
+    model = str(payload.get("model") or "").strip()
+    cfg = load_config()
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return jsonify({"error": "provider name may only contain A-Z, a-z, 0-9, _ and -"}), 400
+    if name in RESERVED_CONFIG_SECTIONS:
+        return jsonify({"error": f"provider name is reserved: {name}"}), 400
+    if name in cfg:
+        return jsonify({"error": f"provider already exists: {name}"}), 409
+    if not base_url:
+        return jsonify({"error": "base_url is required"}), 400
+
+    sec = {"type": "openai_compatible", "base_url": base_url, "timeout_seconds": 240}
+    if api_key:
+        sec["api_key"] = api_key
+    if model:
+        sec["model"] = model
+    cfg[name] = sec
+    save_config_dict(cfg)
+    return jsonify(_providers_payload()), 201
+
+
+@app.delete("/api/config/keys/providers/<name>")
+def api_provider_remove(name: str):
+    cfg = load_config()
+    sec = cfg.get(name)
+    if name in RESERVED_CONFIG_SECTIONS or not (
+        isinstance(sec, dict) and sec.get("type") == "openai_compatible"
+    ):
+        return jsonify({"error": "cannot remove built-in or unknown provider"}), 400
+    cfg.pop(name, None)
+    save_config_dict(cfg)
+    return jsonify(_providers_payload())
+
+
+@app.get("/api/config/models")
+def api_models():
+    engine = request.args.get("engine", "")
+    cfg = load_config()
+    if engine not in list_supported_engines(cfg):
+        return jsonify({"error": "unknown engine"}), 400
+    return jsonify(fetch_models(cfg, engine))
+
+
+# ---------------------------------------------------------------------------
+# GUI settings / advanced YAML / Discord
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/config/settings")
+def api_settings():
+    return jsonify(_settings_payload(load_config()))
+
+
+@app.put("/api/config/settings")
+def api_settings_save():
+    payload = request.get_json(silent=True) or {}
+    values = payload.get("values", payload)
+    if not isinstance(values, dict):
+        return jsonify({"error": "values must be an object"}), 400
+    cfg = load_config()
+    loc = i18n.resolve_locale(request)
+    new_cfg, errors = config_schema.apply_form(copy.deepcopy(cfg), values, loc)
+    if errors:
+        return jsonify({"error": "invalid settings", "errors": errors, "groups": _settings_payload(new_cfg)["groups"]}), 400
+    save_config_dict(new_cfg)
+    return jsonify({"ok": True, **_settings_payload(new_cfg)})
+
+
+@app.get("/api/config")
+def api_config():
+    return jsonify({
+        "text": yaml_dump(mask_config(load_config())),
+        "config_path": DEFAULT_CONFIG_PATH,
+    })
+
+
+@app.put("/api/config")
+def api_config_save():
+    payload = request.get_json(silent=True) or {}
+    text = payload.get("text")
+    if not isinstance(text, str):
+        return jsonify({"error": "text is required"}), 400
+    try:
+        save_config_text(text)
+    except Exception as exc:  # noqa: BLE001 - YAML errors are user-facing
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"ok": True, "text": yaml_dump(mask_config(load_config()))})
+
+
+@app.post("/api/config/test-discord")
+def api_test_discord():
+    from translator.discord_notifier import DiscordNotifier
+
+    cfg = load_config()
+    discord_cfg = cfg.get("discord", {}) if isinstance(cfg, dict) else {}
+    url = discord_cfg.get("webhook_url", "")
+    mention = str(discord_cfg.get("mention_user_id", "")).strip() or None
+    ok = DiscordNotifier.send_test_message(webhook_url=url, mention_user_id=mention)
+    return jsonify({"success": bool(ok)})
+
+
+# ---------------------------------------------------------------------------
+# Illustrations / preview / misc
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/illustrations")
+def api_illustrations():
+    images = []
+    if os.path.isdir(ILLUSTRATION_DIR):
+        for name in sorted(os.listdir(ILLUSTRATION_DIR)):
+            if name.lower().endswith(ILLUSTRATION_EXTS):
+                images.append({"name": name, "url": f"/images/{name}"})
+    return jsonify({"images": images, "dir": ILLUSTRATION_DIR})
+
+
+@app.get("/api/books/cover")
+def api_book_cover():
+    """Cover art with a real placeholder for books without a cover.
+
+    The v1 endpoint answers 404 for covers that do not exist, which is fine
+    for the server-rendered library but produces a burst of browser console
+    errors when a grid of 60 cards mounts.  Returning the placeholder with a
+    200 keeps the v2 library quiet while preserving the same caching policy.
+    """
+    path = request.args.get("path", "")
+    try:
+        _validate_epub(path)
+    except ValueError:
+        return send_from_directory(DIST, "cover-placeholder.svg", max_age=3600)
+    cover = get_cover(path)
+    if not cover:
+        return send_from_directory(DIST, "cover-placeholder.svg", max_age=3600)
+    data, mime = cover
+    return send_file(io.BytesIO(data), mimetype=mime, max_age=3600)
+
+
+@app.get("/api/books/preview")
+def api_book_preview():
+    path = request.args.get("path", "")
+    try:
+        _validate_epub(path)
+        chapter = int(request.args.get("chapter", "1"))
+        max_chars = int(request.args.get("max_chars", "4000"))
+    except (TypeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        text, total = book_store.preview_chapter(path, chapter, max_chars)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({
+        "path": path,
+        "chapter": chapter,
+        "total": total,
+        "shown": len(text),
+        "text": text,
+    })
+
+
+@app.get("/api/reader/chapter")
+def api_reader_chapter():
+    """Chapter items for v2 TTS/search clients (same backend as v1)."""
+    path = request.args.get("path", "")
+    try:
+        _validate_epub(path)
+        n = int(request.args.get("n", "1"))
+        doc = reader.load_book(path)
+        chapter = doc.chapter(n)
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"error": f"{type(exc).__name__}: {exc}"}), 422
+    reader.ENGINE.note_chapter(doc.path, n)
+    return jsonify(chapter)
+
+
+@app.route("/api/jobs/<job_id>/stream")
+def api_job_stream(job_id):
+    job = registry.get(job_id)
+    if not job:
+        abort(404)
+
+    log_path = registry._log_path(job_id)
+
+    LOG_BATCH_SIZE = 100  # send log lines in batches to avoid O(n²) DOM updates
+    HEARTBEAT_SECONDS = 10
+
+    def gen():
+        # Let EventSource retry quickly after a server restart/background freeze.
+        yield "retry: 2000\n\n"
+        # Send only the tail on connect: the on-disk log is never truncated,
+        # so resending it whole would flood the client on every page load.
+        # Afterwards follow the file by byte position (O(new bytes) per tick
+        # instead of re-reading the whole file).
+        pos = 0
+        if os.path.exists(log_path):
+            try:
+                with open(log_path, encoding="utf-8") as f:
+                    tail = f.read().splitlines()[-LOG_TAIL_LINES:]
+                # Send log tail in batches to avoid overwhelming the client
+                for i in range(0, len(tail), LOG_BATCH_SIZE):
+                    batch = tail[i : i + LOG_BATCH_SIZE]
+                    yield "data: " + json.dumps(
+                        {"type": "log_batch", "lines": batch}, ensure_ascii=False
+                    ) + "\n\n"
+                pos = os.path.getsize(log_path)
+            except Exception:  # noqa: BLE001
+                pos = 0
+        last_payload = None
+        last_emit = time.time()
+        while True:
+            # Read state from disk so it works for both the thread worker (which
+            # shares memory but also persists) and a subprocess worker (which
+            # only shares the JSON / .log files).
+            meta = registry.load_meta(job_id) or {}
+            status = meta.get("status")
+            prog = meta.get("progress") or {}
+            result = meta.get("result")
+            error = meta.get("error")
+
+            lines = []
+            if os.path.exists(log_path):
+                try:
+                    size = os.path.getsize(log_path)
+                    if size < pos:
+                        pos = 0  # file shrank; start over
+                    if size > pos:
+                        with open(log_path, encoding="utf-8") as f:
+                            f.seek(pos)
+                            lines = f.read().splitlines()
+                        pos = size
+                except Exception:  # noqa: BLE001
+                    lines = []
+
+            emitted = False
+            if lines:
+                # Send incremental log lines in batches
+                for i in range(0, len(lines), LOG_BATCH_SIZE):
+                    batch = lines[i : i + LOG_BATCH_SIZE]
+                    yield "data: " + json.dumps(
+                        {"type": "log_batch", "lines": batch}, ensure_ascii=False
+                    ) + "\n\n"
+                emitted = True
+
+            # Progress carries the full current chunk (source + translation),
+            # which can be large. Only send it when it actually changed; an
+            # unchanged 0.7s tick costs a tiny heartbeat instead of a repeated
+            # chapter-sized payload.
+            payload = {
+                "type": "progress",
+                "progress": prog,
+                "status": status,
+                "result": result,
+                "error": error,
+            }
+            payload_json = json.dumps(payload, ensure_ascii=False)
+            if payload_json != last_payload:
+                yield "data: " + payload_json + "\n\n"
+                last_payload = payload_json
+                emitted = True
+
+            if emitted:
+                last_emit = time.time()
+            elif time.time() - last_emit >= HEARTBEAT_SECONDS:
+                # A real event (not just an SSE comment) so the client's
+                # watchdog can distinguish "quiet" from "silently dead".
+                yield 'data: {"type": "ping"}\n\n'
+                last_emit = time.time()
+
+            if status in ("done", "error", "stopped", "interrupted"):
+                yield "data: " + json.dumps(
+                    {"type": "end", "status": status}, ensure_ascii=False
+                ) + "\n\n"
+                break
+            time.sleep(0.7)
+
+    return Response(
+        gen(),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+# --------------------------------------------------------------------------
+# Single-page app
+# --------------------------------------------------------------------------
+
+
+def _spa_index():
+    """The app shell. Every client route renders it and React Router decides."""
+    path = os.path.join(DIST, "index.html")
+    if not os.path.isfile(path):
+        return jsonify({
+            "error": "WebUI chưa build.",
+            "hint": "cd frontend && npm run build",
+        }), 503
+    response = send_from_directory(DIST, "index.html")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+# Old v1 pages that moved to a different client route. Everything else
+# (/read, /jobs/<id>, /config, /illustrations, …) is already a client route.
+_LEGACY_PAGES = {
+    "/books": "/library",
+    "/config/keys": "/keys",
+}
+
+
+@app.get("/")
+def spa_root():
+    return _spa_index()
+
+
+@app.get("/v2")
+@app.get("/v2/")
+@app.get("/v2/<path:path>")
+def legacy_v2(path: str = ""):
+    """The app used to live under /v2. Keep old links and the PWA scope alive."""
+    query = request.query_string.decode("utf-8")
+    target = "/" + path.lstrip("/")
+    if target == "/":
+        target = "/"
+    return redirect(f"{target}{'?' + query if query else ''}", code=302)
+
+
+@app.route("/api/<path:path>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+def api_not_found(path: str):
+    """Unknown API path: JSON 404 for every method, never the app shell."""
+    return jsonify({"error": f"unknown endpoint: /api/{path}"}), 404
+
+
+@app.get("/<path:path>")
+def spa_or_asset(path: str):
+    """Built assets are files; every other path is a client route.
+
+    Flask matches more specific rules first, so /api/… and /static/… never
+    reach this handler."""
+    target = os.path.realpath(os.path.join(DIST, path))
+    if target.startswith(os.path.realpath(DIST) + os.sep) and os.path.isfile(target):
+        # The worker and the manifest live next to index.html, not in assets/.
+        max_age = 0 if path in ("sw.js",) else None
+        return send_from_directory(DIST, path, max_age=max_age)
+    return _spa_index()
 
 
 class _ProbeQuietHandler(WSGIRequestHandler):

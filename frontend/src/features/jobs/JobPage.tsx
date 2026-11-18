@@ -226,7 +226,7 @@ export function JobPage() {
     setLogs([]);
     setConnection("connecting");
     let alive = true;
-    const source = new EventSource(`/jobs/${encodeURIComponent(id)}/stream`);
+    const source = new EventSource(`/api/jobs/${encodeURIComponent(id)}/stream`);
 
     source.onopen = () => {
       if (alive) setConnection("live");

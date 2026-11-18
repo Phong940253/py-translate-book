@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
-const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/v2/";
+const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/";
 
 async function openReader(browser, t) {
   const context = await browser.newContext({
@@ -18,7 +18,7 @@ async function openReader(browser, t) {
   t.after(() => context.close());
   const page = await context.newPage();
 
-  await page.route("**/v2/doc**", (route) =>
+  await page.route("**/api/reader/doc**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "text/html",
@@ -32,7 +32,7 @@ async function openReader(browser, t) {
       body: JSON.stringify({ title: "Sách thử", author: "ai đó", total: 3, chapters: [], path: "test.epub" }),
     }),
   );
-  await page.route("**/api/v2/reader/chapter**", (route) =>
+  await page.route("**/api/reader/chapter**", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -47,7 +47,7 @@ async function openReader(browser, t) {
   for (const pattern of [
     "**/api/reader/state**", "**/api/reader/annotations**", "**/api/reader/toc**",
     "**/api/tts/cache/inspect**", "**/api/tts/cache/status**", "**/api/reader/search**",
-    "**/api/v2/music**",
+    "**/api/music**",
   ]) {
     await page.route(pattern, (route) =>
       route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),

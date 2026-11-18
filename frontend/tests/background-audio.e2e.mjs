@@ -53,7 +53,7 @@ async function runAudioLinesScenario(t, viewport, label) {
     };
   });
 
-  await page.goto(`${baseUrl}/v2/music`);
+  await page.goto(`${baseUrl}/music`);
   const modeButton = page.getByRole("button", { name: "Phát nền tương thích" });
   await modeButton.waitFor();
   const modeButtonBox = await modeButton.boundingBox();
@@ -147,7 +147,7 @@ test("mobile starts with AudioLines already enabled and still emits audio", asyn
       version: 2,
     }));
   });
-  await page.goto(`${baseUrl}/v2/music`);
+  await page.goto(`${baseUrl}/music`);
   const player = page.locator('[role="progressbar"]').locator("xpath=..");
   await player.getByRole("button", { name: "Phát", exact: true }).click();
   try {

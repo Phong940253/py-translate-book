@@ -55,7 +55,7 @@ import {
   type TtsChapterCacheStatus,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
-import { rememberBook } from "../../lib/legacy";
+import { rememberBook } from "../../lib/lastBook";
 import { markChapterRead, markChapterVisit, recordReading, startReadingSession } from "../../lib/readingStats";
 import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
@@ -576,9 +576,9 @@ export function ReaderPage() {
   const docUrl = useMemo(() => {
     if (!path || !chapter) return "";
     const params = new URLSearchParams({ path, n: String(chapter) });
-    // Inside the /v2 scope on purpose: the PWA service worker must control this
-    // navigation (and the res? subresources it loads) for offline reading.
-    return `/v2/doc?${params.toString()}`;
+    // The PWA service worker owns the whole origin, so this navigation — and
+    // the res? subresources the document loads — are cached for offline reading.
+    return `/api/reader/doc?${params.toString()}`;
   }, [path, chapter]);
 
   const clearSelection = useCallback(() => {
@@ -1605,7 +1605,7 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
           <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <div><Dialog.Title className="text-base font-semibold text-ink">Cài đặt đọc</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">Chỉ áp dụng cho reader v2.</Dialog.Description></div>
+              <div><Dialog.Title className="text-base font-semibold text-ink">Cài đặt đọc</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">Chỉ áp dụng cho trình đọc này.</Dialog.Description></div>
               <Dialog.Close asChild><button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng cài đặt"><X className="h-5 w-5" /></button></Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">

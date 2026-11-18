@@ -1,7 +1,7 @@
 """Deleting a job only forgets the job — never the translated book.
 
 Covers the registry primitive (metadata + log removed, output EPUB /
-checkpoint / rules untouched) so `DELETE /api/v2/jobs/<id>` and the classic
+checkpoint / rules untouched) so `DELETE /api/jobs/<id>` and the classic
 `/jobs/<id>/delete` form can never delete a user's book by accident.
 """
 
@@ -86,9 +86,9 @@ class TestDeleteApiShape(unittest.TestCase):
         import pathlib
 
         here = pathlib.Path(__file__).resolve().parent.parent
-        source = (here / "webui" / "app_v2.py").read_text(encoding="utf-8")
-        start = source.index('@app.delete("/api/v2/jobs/<job_id>")')
-        end = source.index('@app.post("/api/v2/jobs/<job_id>/resume")')
+        source = (here / "webui" / "app.py").read_text(encoding="utf-8")
+        start = source.index('@app.delete("/api/jobs/<job_id>")')
+        end = source.index('@app.post("/api/jobs/<job_id>/resume")')
         handler = source[start:end]
         self.assertIn("registry.delete(job_id)", handler)
         self.assertIn('("running", "queued")', handler)

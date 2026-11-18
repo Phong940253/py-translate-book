@@ -1,6 +1,6 @@
 export const copyVi = {
   appName: "Translate Book",
-  appSub: "WebUI v2",
+  appSub: "Translate Book Manager",
   nav: {
     dashboard: "Tổng quan",
     library: "Thư viện",
@@ -99,9 +99,9 @@ export const copyVi = {
     title: "Cài đặt",
     subtitle: "Các tùy chỉnh giao diện và kết nối sẽ được chuyển sang đây.",
     theme: "Giao diện",
-    themeHint: "Chọn tông màu cho toàn bộ WebUI v2.",
+    themeHint: "Chọn tông màu cho toàn bộ giao diện.",
     language: "Ngôn ngữ",
-    languageHint: "WebUI v2 hiện dùng tiếng Việt; chọn tiếng Anh để thay đổi nhãn giao diện.",
+    languageHint: "Giao diện hiện dùng tiếng Việt; chọn tiếng Anh để đổi nhãn.",
     reader: "Reader v2",
     readerHint: "Đọc chương, mục lục, cỡ chữ, giao diện, TTS, tìm kiếm, ghi chú và nhạc nền.",
   },
@@ -109,7 +109,7 @@ export const copyVi = {
 
 export const copyEn = {
   appName: "Translate Book",
-  appSub: "WebUI v2",
+  appSub: "Translate Book Manager",
   nav: {
     dashboard: "Overview",
     library: "Library",
@@ -208,9 +208,9 @@ export const copyEn = {
     title: "Settings",
     subtitle: "Interface and connection preferences will be moved here.",
     theme: "Theme",
-    themeHint: "Choose the color tone for WebUI v2.",
+    themeHint: "Choose the color tone for the whole app.",
     language: "Language",
-    languageHint: "WebUI v2 is currently Vietnamese; choose English to switch v2 labels.",
+    languageHint: "The UI is currently Vietnamese; choose English to switch labels.",
     reader: "Reader v2",
     readerHint: "Read chapters, table of contents, font size, theme, TTS, search, annotations, and background music.",
   },
@@ -515,8 +515,8 @@ const EXTRA: [string, string][] = [
   ["Lưu config", "Save config"],
   ["Đang tải config…", "Loading config…"],
   ["Cấu hình dịch & dữ liệu", "Translation & data configuration"],
-  ["Mở reader v2 (TTS)", "Open reader v2 (TTS)"],
-  ["Các trang cấu hình đầy đủ của v1 đã có bản v2.", "All full configuration pages from v1 now have a v2 version."],
+  ["Mở reader (TTS)", "Open reader (TTS)"],
+  ["Khoá API, cài đặt và YAML nâng cao đều nằm trong ứng dụng này.", "API keys, settings and the advanced YAML all live in this app."],
   ["Tùy chọn", "Preferences"],
   ["Đổi ngôn ngữ trong WebUI cũ nếu cần giao diện tiếng Anh; v2 sẽ đồng bộ ở bước chuyển chính thức.", "Switch the language in the old WebUI if you need English; v2 will sync when the official switch happens."],
   ["Chọn ngôn ngữ cho toàn bộ giao diện v2; tiêu đề sách và nội dung chương giữ nguyên theo nguồn.", "Choose the language for the whole v2 interface; book titles and chapter content stay in their source language."],

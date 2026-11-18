@@ -4,7 +4,7 @@ import { Activity, ArrowRight, BarChart3, BookOpen, Clock3, LibraryBig, Loader2,
 import { getJobs, getLibrary, type JobStatus, type LibraryGroup } from "../../lib/api";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
-import { recentBooks } from "../../lib/legacy";
+import { recentBooks } from "../../lib/lastBook";
 
 function statusCount(groups: LibraryGroup[], status: string) {
   return groups.filter((group) => (group.translations[0] ?? group.source)?.status === status).length;
@@ -77,7 +77,7 @@ export function DashboardPage() {
         <div className="pointer-events-none absolute right-0 -top-20 h-56 w-56 rounded-full bg-accent/10 blur-3xl" />
         <div className="relative max-w-2xl">
           <div className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent-soft px-3 py-1 text-xs font-medium text-accent">
-            <Sparkles className="h-3.5 w-3.5" /> WebUI v2
+            <Sparkles className="h-3.5 w-3.5" /> WebUI
           </div>
           <h1 className="mt-4 text-3xl font-bold tracking-tight text-ink sm:text-5xl">{copy.dashboard.title}</h1>
           <p className="mt-3 text-sm leading-6 text-muted sm:text-base">{copy.dashboard.subtitle}</p>

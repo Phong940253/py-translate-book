@@ -1,3 +1,6 @@
+/* Where the reader remembers the last book. Kept in localStorage so the
+   dashboard can offer "continue reading" without another server round-trip. */
+
 const LAST_BOOK_KEY = "v2.lastBook";
 const RECENT_BOOKS_KEY = "v2.recentBooks";
 const RECENT_BOOK_LIMIT = 30;
@@ -42,7 +45,7 @@ export function lastBookPath() {
   }
 }
 
-export function legacyReaderHref() {
+export function readerHref() {
   const path = lastBookPath();
   return path ? `/read?path=${encodeURIComponent(path)}` : "/library";
 }

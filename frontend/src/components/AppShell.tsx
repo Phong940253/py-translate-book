@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "../lib/cn";
 import { copy } from "../lib/copy";
-import { legacyReaderHref } from "../lib/legacy";
+import { readerHref } from "../lib/lastBook";
 import { useTheme } from "../lib/theme";
 
 type NavItemDef = {
@@ -101,7 +101,7 @@ export function AppShell() {
 
         <div className="mt-auto space-y-3 pt-8">
           <Link
-            to={legacyReaderHref()}
+            to={readerHref()}
             className="focus-ring flex items-center gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2.5 text-sm text-muted transition hover:border-line-strong hover:text-ink"
           >
             <BookMarked className="h-[18px] w-[18px] text-accent" />
@@ -118,7 +118,7 @@ export function AppShell() {
             <span className="flex items-center gap-3"><SunMoon className="h-[18px] w-[18px]" /> {copy.sidebar.theme}</span>
             <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] uppercase text-faint">{theme}</span>
           </button>
-          <p className="px-3 text-[11px] leading-5 text-faint">WebUI v2 · port 5000</p>
+          <p className="px-3 text-[11px] leading-5 text-faint">Translate Book Manager · port 5000</p>
         </div>
       </aside>
 

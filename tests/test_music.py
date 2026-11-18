@@ -1,4 +1,4 @@
-"""Offline tests for the WebUI v2 background-music library/import API."""
+"""Offline tests for the WebUI background-music library/import API."""
 
 from __future__ import annotations
 
@@ -130,16 +130,16 @@ class MusicImportTests(unittest.TestCase):
         app.register_blueprint(music.music_bp)
         client = app.test_client()
 
-        listing = client.get("/api/v2/music")
+        listing = client.get("/api/music")
         self.assertEqual(listing.status_code, 200)
         self.assertEqual(listing.json["tracks"][0]["id"], track["id"])
 
-        stream = client.get(f"/api/v2/music/file/{track['id']}")
+        stream = client.get(f"/api/music/file/{track['id']}")
         self.assertEqual(stream.status_code, 200)
         self.assertTrue(stream.data.startswith(b"ID3"))
         stream.close()
 
-        deleted = client.delete(f"/api/v2/music/{track['id']}")
+        deleted = client.delete(f"/api/music/{track['id']}")
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(music.list_tracks(), [])
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, track["id"] + ".mp3")))
@@ -148,7 +148,7 @@ class MusicImportTests(unittest.TestCase):
         app = Flask(__name__)
         app.register_blueprint(music.music_bp)
         client = app.test_client()
-        response = client.post("/api/v2/music/import", json={"url": "not a url"})
+        response = client.post("/api/music/import", json={"url": "not a url"})
         self.assertEqual(response.status_code, 400)
         self.assertIn("URL", response.json["error"])
 

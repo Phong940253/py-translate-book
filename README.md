@@ -295,11 +295,11 @@ another tab shows up.
 
 ---
 
-## WebUI v2 (React, port 5000)
+## WebUI (React, port 5000)
 
-A React/Vite/Tailwind rewrite lives in `frontend/`. It is served by the same
-Flask app on the official **port 5000**: the classic v1 UI stays at `/` and the
-v2 SPA is mounted at `/v2`.
+The browser UI is a React/Vite/Tailwind app in `frontend/`, served by Flask on
+the official **port 5000**. Flask itself only answers JSON (`/api/…`), book
+assets and the app shell — there are no server-rendered pages left.
 
 ```bat
 cd frontend
@@ -307,10 +307,10 @@ npm install
 npm run build
 cd ..
 
-python -m webui.app_v2
+python -m webui.app
 ```
 
-Open **http://127.0.0.1:5000/v2/**.
+Open **http://127.0.0.1:5000/**.
 
 - Dashboard, library, BGM/music library, settings, and reader.
 - The reader reuses the iframe chapter renderer, with TTS read-aloud (the
@@ -318,8 +318,11 @@ Open **http://127.0.0.1:5000/v2/**.
   annotations, and reading settings driven from React.
 - BGM supports local playback, volume/loop persistence, long titles, and
   YouTube import via `yt-dlp` + `ffmpeg` (`bestaudio`, MP3 192 kbps).
-- The build output `webui/static/v2/` is git-ignored; rebuild after frontend
-  changes. See `frontend/README.md` for development details.
+- The build output `webui/static/app/` is git-ignored; rebuild after frontend
+  changes. Without a build the server answers 503 with the build command. See
+  `frontend/README.md` for development details.
+- Old links keep working: `/v2/*` redirects to the same path without the
+  prefix, `/books` goes to `/library` and `/config/keys` to `/keys`.
 
 ---
 
@@ -454,17 +457,16 @@ translator/
   discord_notifier.py    send Discord webhook
   engines/                TranslationEngine: openai / gemini / webai / compatible (+ base)
 webui/
-  app.py                 Flask app (routes + SSE)
-  app_v2.py              Flask server for WebUI v2 on port 5000 (/v2)
-  music.py               BGM library, streaming, YouTube import jobs
-  reader.py              EPUB reader (/read) + local TTS engine + TTS chapter disk cache
+  app.py                 Flask server: JSON API, SPA shell, SSE log stream
+  music.py               BGM library, streaming, YouTube import jobs (/api/music)
+  reader.py              EPUB reader endpoints + local TTS engine + TTS chapter disk cache
   jobs.py                JobRegistry + Job (state, log, progress; persisted in webui/jobs/)
   core_runner.py         runs run_translation in a thread, forwards log/events -> SSE
   config_store.py        safe read/write of config.yaml (mask keys + backup)
-  config_schema.py       metadata for the /config/settings GUI form (non-secret fields)
+  config_schema.py       metadata for the settings form (non-secret fields)
   books.py               list EPUBs, preview chapters
-  templates/  static/    UI (incl. keys.html — API Keys form, settings.html — GUI editor)
-frontend/                React/Vite/Tailwind source for WebUI v2
+  static/app/            built frontend (git-ignored)
+frontend/                React/Vite/Tailwind source for the WebUI
 tests/                   offline unittest (no AI calls)
 requirements.txt         dependencies
 config.example.yaml      config template

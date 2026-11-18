@@ -9,15 +9,26 @@ createRoot(document.getElementById("root")!).render(
   </StrictMode>,
 );
 
-// PWA: the service worker controls /v2/ only.  Register on loopback or HTTPS;
-// plain-HTTP LAN origins cannot install a service worker, but the manifest
-// still allows adding the app to a home screen.
+// PWA: one service worker owns the whole origin.  Register on loopback or
+// HTTPS; plain-HTTP LAN origins cannot install a service worker, but the
+// manifest still allows adding the app to a home screen.
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   const host = window.location.hostname;
   const secure = window.location.protocol === "https:" || host === "localhost" || host === "127.0.0.1" || host === "[::1]";
   if (secure) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("/v2/sw.js", { scope: "/v2/" }).catch(() => undefined);
+      // The app used to live under /v2 with its own worker there; that scope
+      // would keep serving the old shell to the /v2 redirects.
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(
+          regs
+            .filter((reg) => reg.scope.endsWith("/v2/") || reg.active?.scriptURL.endsWith("/v2/sw.js"))
+            .map((reg) => reg.unregister()),
+        ))
+        .catch(() => undefined)
+        .then(() => navigator.serviceWorker.register("/sw.js", { scope: "/" }))
+        .catch(() => undefined);
     });
   }
 }

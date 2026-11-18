@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
-const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/v2/";
+const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/";
 
 const seed = () => {
   const days = {};

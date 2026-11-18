@@ -252,14 +252,16 @@ thái lẫn log đều im lặng quá `PYTB_JOB_STALE` giây (mặc định 180,
 API chậm không bị hiểu nhầm là crash); khi đó Tiếp tục sẽ tiếp quản job. Job đang
 chạy thật vẫn bị từ chối, và phản hồi từ chối kèm trạng thái hiện tại để trang nào
 đang giữ snapshot cũ tự cập nhật thay vì bấm lại. Trang job cũng tiếp tục poll sau
-khi job kết thúc (15 s ở v1, 4 s ở v2) nên job được resume từ tab khác sẽ hiện ra.
+khi job kết thúc (4 s, và 15 s khi tab đang rảnh) nên job được resume từ tab khác
+sẽ hiện ra.
 
 ---
 
-## WebUI v2 (React, cổng 5000)
+## WebUI (React, cổng 5000)
 
-Bản giao diện mới React/Vite/Tailwind nằm trong `frontend/`, chạy trên **cổng
-chính thức 5000** cùng Flask app: giao diện v1 cũ vẫn ở `/`, v2 gắn tại `/v2`.
+Giao diện là app React/Vite/Tailwind trong `frontend/`, do Flask phục vụ trên
+**cổng chính thức 5000**. Flask chỉ trả JSON (`/api/…`), file của sách và app
+shell — không còn trang nào render bằng template.
 
 ```bat
 cd frontend
@@ -267,13 +269,13 @@ npm install
 npm run build
 cd ..
 
-python -m webui.app_v2
+python -m webui.app
 ```
 
-Mở **http://127.0.0.1:5000/v2/**.
+Mở **http://127.0.0.1:5000/**.
 
 - Có dashboard, thư viện sách, thư viện BGM, cài đặt và reader.
-- Reader v2 dùng iframe renderer hiện có, TTS/đọc aloud chạy trong React
+- Reader dùng iframe renderer hiện có, TTS/đọc aloud chạy trong React
   (preload audio `/api/tts/stream` sẵn vài đoạn phía trước), kèm tìm kiếm,
   ghi chú và cài đặt đọc.
 - **Tốc độ TTS** (đo trên i5-12400, ONNX fp32): một engine đạt ~39 ký tự/giây dù
@@ -305,7 +307,7 @@ Mở **http://127.0.0.1:5000/v2/**.
   refresh index 20 s hay TTL 30 s của listing.
 - BGM hỗ trợ phát local, lưu âm lượng/loop, tên dài và import YouTube bằng
   `yt-dlp` + `ffmpeg` (`bestaudio`, MP3 192 kbps).
-- Build output `webui/static/v2/` bị git-ignore; chạy lại `npm run build` sau khi
+- Build output `webui/static/app/` bị git-ignore; chạy lại `npm run build` sau khi
   sửa frontend. Chi tiết dev ở `frontend/README.md`.
 
 ---
@@ -404,7 +406,7 @@ mới kèm `relations` bằng tay cũng sống sót qua lần save kế tiếp.
 
 - `GET /api/jobs/<id>/rules` → toàn bộ; `?chapter=5` → chỉ nhân vật (kèm
   `calls`/`relations`) + analysis của chương 5 — giữ payload nhỏ cho sách dài.
-- Tab **Rules** ở trang job (WebUI v1 `/jobs/<id>`, WebUI v2 `/v2`) hiện thẻ
+- Tab **Rules** ở trang job (`/jobs/<id>`) hiện thẻ
   từng nhân vật kèm **xưng hô** và **quan hệ**.
 
 ### Công cụ bảo trì (`names_tool.py`)
@@ -440,17 +442,16 @@ translator/
   discord_notifier.py    gửi Discord webhook
   engines/                TranslationEngine: openai / gemini / webai / compatible (+ base)
 webui/
-  app.py                 Flask app (routes + SSE)
-  app_v2.py              Flask server WebUI v2 cổng 5000 (/v2)
+  app.py                 Flask server: JSON API, app shell, SSE log stream
   music.py               thư viện BGM, streaming, job import YouTube
   jobs.py                JobRegistry + Job (trạng thái, log, progress; lưu webui/jobs/)
   core_runner.py         chạy run_translation trong thread, forward log/event -> SSE
   config_store.py        đọc/ghi config.yaml an toàn (mask key + backup)
-  config_schema.py       metadata form GUI /config/settings (không có trường secret)
+  config_schema.py       metadata form cài đặt GUI (không có trường secret)
   books.py               liệt kê EPUB, preview chương, phân loại trạng thái dịch
                          (checkpoint/job/đuôi tên) và gom nhóm nguồn + bản dịch
-  templates/  static/    giao diện (gồm keys.html — form API Keys, settings.html — GUI)
-frontend/                source React/Vite/Tailwind cho WebUI v2
+  static/app/            bản build frontend (git-ignore)
+frontend/                source React/Vite/Tailwind cho WebUI
 tests/                   unittest offline (không gọi AI)
 requirements.txt         dependency
 config.example.yaml      mẫu cấu hình

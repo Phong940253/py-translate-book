@@ -7,7 +7,7 @@ const RES_RX = /\/api\/reader\/res\?[^"'<>\s)]+/g;
 
 /** Chapter document URL — must match ReaderPage's docUrl byte for byte. */
 export function docUrl(path, n) {
-  return `/v2/doc?${new URLSearchParams({ path, n: String(n) }).toString()}`;
+  return `/api/reader/doc?${new URLSearchParams({ path, n: String(n) }).toString()}`;
 }
 
 /** JSON endpoint built like api.ts's readerQuery(path, extra). */
@@ -17,7 +17,7 @@ export function readerApiUrl(pathname, path, extra = {}) {
 
 /** Cover URL built like LibraryPage's coverUrl (encodeURIComponent, not URLSearchParams). */
 export function coverUrl(path) {
-  return `/api/v2/books/cover?path=${encodeURIComponent(path)}`;
+  return `/api/books/cover?path=${encodeURIComponent(path)}`;
 }
 
 /** Attribute/JS escapes inside served HTML: `&amp;` is a plain `&` once parsed. */

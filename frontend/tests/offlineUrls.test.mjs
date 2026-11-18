@@ -6,7 +6,7 @@ const source = await import("../src/lib/offlineUrls.mjs");
 const BOOK = "F:\\learning\\py-translate-book\\86 - Volume 11 [Yen Press][Kobo].epub";
 
 test("docUrl matches the reader page's iframe URL byte for byte", () => {
-  const expected = `/v2/doc?${new URLSearchParams({ path: BOOK, n: "3" }).toString()}`;
+  const expected = `/api/reader/doc?${new URLSearchParams({ path: BOOK, n: "3" }).toString()}`;
   assert.equal(source.docUrl(BOOK, 3), expected);
 });
 
@@ -16,15 +16,15 @@ test("readerApiUrl matches api.ts's readerQuery serialization", () => {
     `/api/reader/meta?${new URLSearchParams({ path: BOOK }).toString()}`,
   );
   assert.equal(
-    source.readerApiUrl("/api/v2/reader/chapter", BOOK, { n: "7" }),
-    `/api/v2/reader/chapter?${new URLSearchParams({ path: BOOK, n: "7" }).toString()}`,
+    source.readerApiUrl("/api/reader/chapter", BOOK, { n: "7" }),
+    `/api/reader/chapter?${new URLSearchParams({ path: BOOK, n: "7" }).toString()}`,
   );
 });
 
 test("coverUrl matches LibraryPage's encodeURIComponent serialization", () => {
   assert.equal(
     source.coverUrl(BOOK),
-    `/api/v2/books/cover?path=${encodeURIComponent(BOOK)}`,
+    `/api/books/cover?path=${encodeURIComponent(BOOK)}`,
   );
 });
 

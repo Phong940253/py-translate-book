@@ -12,17 +12,19 @@ test("the downloaded-book cache survives activation and the LRU budget", () => {
 });
 
 test("the shell cache version changed so installed workers update", () => {
-  assert.match(sw, /const CACHE = "pytb-v2-v2"/);
+  assert.match(sw, /const CACHE = "pytb-app-v1"/);
 });
 
-test("content matching covers every read endpoint the v2 reader uses", () => {
+test("content matching covers every read endpoint the reader uses", () => {
   assert.ok(sw.includes(String.raw`\/api\/reader\/(meta|toc|doc|chapter|image|res)\?`), "reader reads");
-  assert.ok(sw.includes(String.raw`\/api\/v2\/(books\/preview|books\/cover|reader\/chapter)\?`), "v2 reads");
+  assert.ok(sw.includes(String.raw`\/api\/(books\/preview|books\/cover|reader\/chapter)\?`), "app reads");
   assert.ok(sw.includes(String.raw`\/api\/library(\?|$)`), "library list without a query string");
 });
 
-test("chapter documents are network-first inside the /v2 scope", () => {
-  assert.ok(sw.includes('url.pathname === "/v2/doc"'), "doc navigation must hit this worker");
+test("chapter documents are network-first under the root scope", () => {
+  // No dedicated branch any more: the worker owns the whole origin, so a doc
+  // navigation is matched by CONTENT_RX like any other reader read.
+  assert.ok(!sw.includes('"/v2/doc"'), "no leftover /v2 scope branch");
   assert.match(sw, /async function fresh\(request, shell\)/);
 });
 

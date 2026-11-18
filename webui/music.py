@@ -1,10 +1,8 @@
-"""Background-music library and YouTube import jobs for WebUI v2.
+"""Background-music library and YouTube import jobs.
 
-The legacy reader only exposes the files that happen to live in ``music/``.
-This module keeps that folder but adds a small metadata index, stable track
-ids, safe streaming URLs, and a cancellable yt-dlp import job.  It is mounted
-by ``webui.app_v2`` under ``/api/v2/music`` so the running v1 server on port
-5000 is never touched.
+Tracks live in ``music/`` with a small metadata index, stable track ids, safe
+streaming URLs, and a cancellable yt-dlp import job.  It is mounted by
+``webui.app`` under ``/api/music``.
 """
 
 from __future__ import annotations
@@ -44,7 +42,7 @@ _lock = threading.RLock()
 _active_import: str | None = None
 _import_jobs: dict[str, dict] = {}
 
-music_bp = Blueprint("music_v2", __name__, url_prefix="/api/v2/music")
+music_bp = Blueprint("music", __name__, url_prefix="/api/music")
 
 
 # ---------------------------------------------------------------------------
@@ -189,7 +187,7 @@ def _public_track(track: dict) -> dict:
         "size": track.get("size"),
         "favorite": bool(track.get("favorite")),
         "moods": list(track.get("moods") or []),
-        "url": f"/api/v2/music/file/{tid}",
+        "url": f"/api/music/file/{tid}",
     }
 
 

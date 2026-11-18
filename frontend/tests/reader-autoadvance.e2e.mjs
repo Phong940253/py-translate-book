@@ -1,6 +1,6 @@
 // Read-aloud must not go silent when the reader crosses a chapter boundary.
 //
-// Everything server-side is mocked (meta, chapter items, the /v2/doc iframe and
+// Everything server-side is mocked (meta, chapter items, the /api/reader/doc iframe and
 // a TTS stream of short silent WAVs), so this runs against the built app with
 // no flask server and no TTS model. What it checks is the browser-side rule:
 // "a new chapter keeps reading aloud".
@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
-const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/v2/";
+const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/";
 const TOTAL = 8;
 
 // Chapter-specific wording: the assertion "this chapter was spoken" must not
@@ -78,7 +78,7 @@ async function openReader(browser, t) {
 
   const spoken = [];       // text sent to the TTS stream, in order
 
-  await page.route("**/v2/doc**", (route) => {
+  await page.route("**/api/reader/doc**", (route) => {
     const n = Number(new URL(route.request().url()).searchParams.get("n") || 1);
     return route.fulfill({ status: 200, contentType: "text/html", body: docHtml(n) });
   });
@@ -91,7 +91,7 @@ async function openReader(browser, t) {
       }),
     }),
   );
-  await page.route("**/api/v2/reader/chapter**", async (route) => {
+  await page.route("**/api/reader/chapter**", async (route) => {
     const n = Number(new URL(route.request().url()).searchParams.get("n") || 1);
     // Real chapters take a few hundred ms to arrive, so the iframe document is
     // usually in place first — the ordering that broke auto-play.

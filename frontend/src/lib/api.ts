@@ -158,13 +158,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function getMusic() {
-  return request<MusicPayload>("/api/v2/music");
+  return request<MusicPayload>("/api/music");
 }
 
 export function uploadMusic(file: File) {
   const body = new FormData();
   body.append("file", file);
-  return request<{ track: Track }>("/api/v2/music/upload", {
+  return request<{ track: Track }>("/api/music/upload", {
     method: "POST",
     headers: {},
     body,
@@ -172,38 +172,38 @@ export function uploadMusic(file: File) {
 }
 
 export function updateTrack(id: string, patch: Partial<Pick<Track, "title" | "artist" | "favorite" | "moods">>) {
-  return request<{ track: Track }>(`/api/v2/music/${id}`, {
+  return request<{ track: Track }>(`/api/music/${id}`, {
     method: "PATCH",
     body: JSON.stringify(patch),
   });
 }
 
 export function bulkDeleteTracks(ids: string[]) {
-  return request<{ deleted: number }>("/api/v2/music/bulk-delete", {
+  return request<{ deleted: number }>("/api/music/bulk-delete", {
     method: "POST",
     body: JSON.stringify({ ids }),
   });
 }
 
 export function startImport(url: string, playlist = false) {
-  return request<{ job: ImportJob }>("/api/v2/music/import", {
+  return request<{ job: ImportJob }>("/api/music/import", {
     method: "POST",
     body: JSON.stringify({ url, playlist }),
   });
 }
 
 export function getImport(jobId: string) {
-  return request<{ job: ImportJob }>(`/api/v2/music/import/${jobId}`);
+  return request<{ job: ImportJob }>(`/api/music/import/${jobId}`);
 }
 
 export function cancelImport(jobId: string) {
-  return request<{ job: ImportJob }>(`/api/v2/music/import/${jobId}`, {
+  return request<{ job: ImportJob }>(`/api/music/import/${jobId}`, {
     method: "DELETE",
   });
 }
 
 export function deleteTrack(id: string) {
-  return request<{ ok: true }>(`/api/v2/music/${id}`, { method: "DELETE" });
+  return request<{ ok: true }>(`/api/music/${id}`, { method: "DELETE" });
 }
 
 export function getLibrary(refresh = false, withChapters = false) {
@@ -420,40 +420,40 @@ export type TtsChapterCacheStatus = {
 };
 
 export function getJobs() {
-  return request<{ jobs: Job[] }>("/api/v2/jobs");
+  return request<{ jobs: Job[] }>("/api/jobs");
 }
 
 export function createJob(values: Partial<JobParams> & { engine: string; input: string }) {
-  return request<{ job: Job }>("/api/v2/jobs", {
+  return request<{ job: Job }>("/api/jobs", {
     method: "POST",
     body: JSON.stringify(values),
   });
 }
 
 export function getJob(id: string) {
-  return request<{ job: Job }>(`/api/v2/jobs/${encodeURIComponent(id)}`);
+  return request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`);
 }
 
 export function getJobState(id: string) {
   return request<{ progress: JobProgress; status: JobStatus; result: Record<string, unknown> | null; error: string | null }>(
-    `/api/v2/jobs/${encodeURIComponent(id)}/state`,
+    `/api/jobs/${encodeURIComponent(id)}/state`,
   );
 }
 
 export function stopJob(id: string) {
-  return request<{ job: Job }>(`/api/v2/jobs/${encodeURIComponent(id)}/stop`, { method: "POST" });
+  return request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
 
 export function resumeJob(id: string) {
-  return request<{ job: Job }>(`/api/v2/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
+  return request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
 }
 
 export function deleteJob(id: string) {
-  return request<{ deleted: string }>(`/api/v2/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return request<{ deleted: string }>(`/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function updateJob(id: string, values: Partial<JobParams>) {
-  return request<{ job: Job }>(`/api/v2/jobs/${encodeURIComponent(id)}`, {
+  return request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(values),
   });
@@ -465,74 +465,74 @@ export function getJobRules(id: string, chapter?: number | null) {
 }
 
 export function getKeys() {
-  return request<KeysPayload>("/api/v2/config/keys");
+  return request<KeysPayload>("/api/config/keys");
 }
 
 export function saveKeys(providers: Array<Partial<ProviderInfo> & { name: string }>) {
-  return request<KeysPayload>("/api/v2/config/keys", {
+  return request<KeysPayload>("/api/config/keys", {
     method: "PUT",
     body: JSON.stringify({ providers }),
   });
 }
 
 export function addProvider(values: { name: string; base_url: string; api_key?: string; model?: string }) {
-  return request<KeysPayload>("/api/v2/config/keys/providers", {
+  return request<KeysPayload>("/api/config/keys/providers", {
     method: "POST",
     body: JSON.stringify(values),
   });
 }
 
 export function removeProvider(id: string) {
-  return request<KeysPayload>(`/api/v2/config/keys/providers/${encodeURIComponent(id)}`, {
+  return request<KeysPayload>(`/api/config/keys/providers/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }
 
 export function fetchModels(engine: string) {
   return request<{ models: string[]; source?: string; error?: string }>(
-    `/api/v2/config/models?engine=${encodeURIComponent(engine)}`,
+    `/api/config/models?engine=${encodeURIComponent(engine)}`,
   );
 }
 
 export function getSettingsConfig() {
-  return request<SettingsPayload>("/api/v2/config/settings");
+  return request<SettingsPayload>("/api/config/settings");
 }
 
 export function saveSettingsConfig(values: Record<string, unknown>) {
-  return request<SettingsPayload & { ok: boolean }>("/api/v2/config/settings", {
+  return request<SettingsPayload & { ok: boolean }>("/api/config/settings", {
     method: "PUT",
     body: JSON.stringify({ values }),
   });
 }
 
 export function getAdvancedConfig() {
-  return request<{ text: string; config_path: string }>("/api/v2/config");
+  return request<{ text: string; config_path: string }>("/api/config");
 }
 
 export function saveAdvancedConfig(text: string) {
-  return request<{ ok: boolean; text: string }>("/api/v2/config", {
+  return request<{ ok: boolean; text: string }>("/api/config", {
     method: "PUT",
     body: JSON.stringify({ text }),
   });
 }
 
 export function testDiscord() {
-  return request<{ success: boolean }>("/api/v2/config/test-discord", { method: "POST" });
+  return request<{ success: boolean }>("/api/config/test-discord", { method: "POST" });
 }
 
 export function getIllustrations() {
-  return request<{ images: Illustration[]; dir: string }>("/api/v2/illustrations");
+  return request<{ images: Illustration[]; dir: string }>("/api/illustrations");
 }
 
 export function previewBook(path: string, chapter: number, maxChars = 4000) {
   const query = new URLSearchParams({ path, chapter: String(chapter), max_chars: String(maxChars) });
   return request<{ path: string; chapter: number; total: number; shown: number; text: string }>(
-    `/api/v2/books/preview?${query.toString()}`,
+    `/api/books/preview?${query.toString()}`,
   );
 }
 
 export function getReaderChapter(path: string, n: number) {
-  return request<ReaderChapter>(`/api/v2/reader/chapter?${readerQuery(path, { n: String(n) })}`);
+  return request<ReaderChapter>(`/api/reader/chapter?${readerQuery(path, { n: String(n) })}`);
 }
 
 export function searchReaderBook(path: string, q: string, max = 300) {

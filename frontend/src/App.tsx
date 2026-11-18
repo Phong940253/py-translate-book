@@ -61,7 +61,7 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <LanguageProvider>
         <ThemeProvider>
-          <BrowserRouter basename="/v2">
+          <BrowserRouter>
             <RouteTranslation />
             <OfflinePill />
             <Routes>

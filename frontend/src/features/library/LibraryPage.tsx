@@ -74,7 +74,7 @@ function primaryEntry(group: LibraryGroup): LibraryEntry | null {
 }
 
 function coverUrl(entry: LibraryEntry | null) {
-  return entry ? `/api/v2/books/cover?path=${encodeURIComponent(entry.path)}` : "";
+  return entry ? `/api/books/cover?path=${encodeURIComponent(entry.path)}` : "";
 }
 
 function entryTimestamp(entry: LibraryEntry | null, field: "created_at" | "modified_at") {

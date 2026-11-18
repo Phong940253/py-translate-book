@@ -330,7 +330,7 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
   const ensureChapter = async (n: number): Promise<void> => {
     const html = await readText(docUrl(path, n));
     chaptersDone += 1;
-    await store(readerApiUrl("/api/v2/reader/chapter", path, { n: String(n) }));
+    await store(readerApiUrl("/api/reader/chapter", path, { n: String(n) }));
     if (html) {
       for (const res of extractResUrls(html)) {
         enqueue(() => store(res));

@@ -7,11 +7,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
-const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/v2/";
+const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/";
 
 const TRACKS = [
-  { id: "t1", title: "Bài một", artist: "Ca sĩ A", duration: 120, source_url: null, added_at: 1, size: 1, url: "/api/v2/music/file/t1", favorite: true, moods: ["Thư giãn"] },
-  { id: "t2", title: "Bài hai", artist: "Ca sĩ B", duration: 60, source_url: null, added_at: 2, size: 1, url: "/api/v2/music/file/t2", favorite: false, moods: [] },
+  { id: "t1", title: "Bài một", artist: "Ca sĩ A", duration: 120, source_url: null, added_at: 1, size: 1, url: "/api/music/file/t1", favorite: true, moods: ["Thư giãn"] },
+  { id: "t2", title: "Bài hai", artist: "Ca sĩ B", duration: 60, source_url: null, added_at: 2, size: 1, url: "/api/music/file/t2", favorite: false, moods: [] },
 ];
 
 async function openMusic(browser, t) {
@@ -23,14 +23,14 @@ async function openMusic(browser, t) {
   const page = await context.newPage();
   const patches = [];
 
-  await page.route("**/api/v2/music", (route) =>
+  await page.route("**/api/music", (route) =>
     route.fulfill({
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({ tracks: TRACKS, import: null }),
     }),
   );
-  await page.route("**/api/v2/music/*", async (route) => {
+  await page.route("**/api/music/*", async (route) => {
     const url = route.request().url();
     const method = route.request().method();
     if (method === "PATCH") {
@@ -46,7 +46,7 @@ async function openMusic(browser, t) {
   await page.route("**/api/library**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: '{"groups":[],"stats":{},"locale":"vi"}' }),
   );
-  await page.route("**/api/v2/reader/**", (route) =>
+  await page.route("**/api/reader/**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
   );
 

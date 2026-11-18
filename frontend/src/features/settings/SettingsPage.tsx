@@ -2,7 +2,7 @@ import { ArrowRight, BookMarked, Check, FileCode2, Image as ImageIcon, KeyRound,
 import { Link } from "react-router-dom";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
-import { legacyReaderHref } from "../../lib/legacy";
+import { readerHref } from "../../lib/lastBook";
 import { useLanguage } from "../../lib/language";
 import { useTheme, type Theme } from "../../lib/theme";
 
@@ -110,7 +110,7 @@ export function SettingsPage() {
           <div>
             <h2 className="text-base font-semibold text-ink">{copy.settings.reader}</h2>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">{copy.settings.readerHint}</p>
-            <Link className="btn btn-secondary mt-4" to={legacyReaderHref()}>Mở reader v2 (TTS)</Link>
+            <Link className="btn btn-secondary mt-4" to={readerHref()}>Mở reader (TTS)</Link>
           </div>
         </div>
       </section>
@@ -120,7 +120,7 @@ export function SettingsPage() {
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-accent"><SlidersHorizontal className="h-5 w-5" /></span>
           <div>
             <h2 className="text-base font-semibold text-ink">Cấu hình dịch & dữ liệu</h2>
-            <p className="text-sm text-muted">Các trang cấu hình đầy đủ của v1 đã có bản v2.</p>
+            <p className="text-sm text-muted">Khoá API, cài đặt và YAML nâng cao đều nằm trong ứng dụng này.</p>
           </div>
         </div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2">

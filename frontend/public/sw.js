@@ -1,5 +1,6 @@
-/* WebUI v2 PWA: offline shell, visited chapters and downloaded books.
-   Scope is /v2/ because the service worker itself is served from that path.
+/* WebUI PWA: offline shell, visited chapters and downloaded books.
+   Served from / with scope /, so the whole app — including the reader iframe
+   document and its res? subresources — is under the worker's control.
 
    - build assets      -> cache-first (Vite filenames are content-hashed)
    - reader/library    -> stale-while-revalidate, offline copy from the book cache
@@ -14,16 +15,16 @@
    never evicted by activate() nor by the KEEP budget — books leave only
    through the library's offline manager. */
 
-const CACHE = "pytb-v2-v2";
+const CACHE = "pytb-app-v1";
 const OFFLINE = "pytb-v2-offline";
 const KEEP = 160;
-const ASSET_RX = /\/v2\/(assets\/|icon-|favicon|cover-placeholder)/;
-const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/v2\/(books\/preview|books\/cover|reader\/chapter)\?|\/books\/cover\?|\/api\/library(\?|$)/;
+const ASSET_RX = /^\/(assets\/|icon-|favicon|cover-placeholder)/;
+const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/(books\/preview|books\/cover|reader\/chapter)\?|\/api\/library(\?|$)/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll(["/v2/", "/v2/manifest.webmanifest"]))
+      .then((cache) => cache.addAll(["/", "/manifest.webmanifest"]))
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
@@ -145,7 +146,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.method !== "GET") return;
-  if (url.pathname.startsWith("/api/tts") || url.pathname.startsWith("/api/music") || url.pathname.startsWith("/api/v2/music")) return;
+  if (url.pathname.startsWith("/api/tts") || url.pathname.startsWith("/api/music")) return;
 
   if (ASSET_RX.test(url.pathname)) {
     event.respondWith(
@@ -153,13 +154,6 @@ self.addEventListener("fetch", (event) => {
         cache.match(request).then((hit) => hit || fetch(request).then((response) => put(cache, request, response)))
       )
     );
-    return;
-  }
-
-  // Chapter documents: the reader iframe navigates here (inside the /v2 scope,
-  // so this worker controls the document and every res? subresource it loads).
-  if (url.pathname === "/v2/doc") {
-    event.respondWith(fresh(request, true));
     return;
   }
 
@@ -179,7 +173,7 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request).catch(async () => (await caches.match("/v2/")) || offlineHtml())
+      fetch(request).catch(async () => (await caches.match("/")) || offlineHtml())
     );
     return;
   }
