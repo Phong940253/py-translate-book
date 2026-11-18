@@ -29,9 +29,13 @@ from ..segmenter import (
 )
 
 from .common import (  # noqa: F401  (shared thresholds)
+    BACKOFF_MULTIPLIER,
     HTML_TAG_PATTERN,
+    MAX_BACKOFF_SECONDS,
+    REQUEST_TIMEOUT,
     SEGMENT_GROUP_MAX_SPLIT_DEPTH,
     SEGMENT_HANDOFF_AFTER,
+    SEGMENT_TRANSPORT_MAX_ATTEMPTS,
     _TranslationStopped,
     _clip_monitor_text,
     _looks_truncated,
@@ -513,6 +517,7 @@ class SegmentsMixin:
         reason = "map"
         map_failures = 0
         handed_off = False
+        transport_failures = 0
         attempt = 1
 
         while pending:
@@ -590,7 +595,45 @@ class SegmentsMixin:
                     attempt,
                     error,
                 )
+            except (RuntimeError, OSError) as error:
+                # Anything the engine raises that is *not* a mapping problem is a
+                # transport failure: timeout, HTTP 5xx, connection reset, proxy
+                # hiccup. Engines wrap all of those into RuntimeError; OSError is
+                # what a socket raises before the engine gets to it. Those used to escape this loop and end the whole job
+                # ("WebAI request timed out after 240s" killed a 912-chapter run
+                # at chapter 558), while the chunk pipeline retries forever. A
+                # dead request costs one attempt, not the book.
+                self.stats["api_errors"] = self.stats.get("api_errors", 0) + 1
+                transport_failures += 1
+                logging.warning(
+                    "Segment batch %s/%s request failed (attempt %s, %s in a row): %s",
+                    chunk_index,
+                    total_chunks,
+                    attempt,
+                    transport_failures,
+                    error,
+                )
+                if should_stop and should_stop():
+                    raise _TranslationStopped
+                if self.max_tries and attempt >= self.max_tries:
+                    raise
+                if transport_failures >= SEGMENT_TRANSPORT_MAX_ATTEMPTS:
+                    # The endpoint is not flaky, it is gone. Failing here keeps
+                    # the record honest ("error" + the engine's message) instead
+                    # of looking stuck at "running" with a retry loop behind it.
+                    raise RuntimeError(
+                        f"Giving up after {transport_failures} failed requests: {error}"
+                    ) from error
+                time.sleep(
+                    min(
+                        REQUEST_TIMEOUT * (BACKOFF_MULTIPLIER ** min(attempt - 1, 12)),
+                        MAX_BACKOFF_SECONDS,
+                    )
+                )
+                attempt += 1
+                continue
 
+            transport_failures = 0
             rejected: dict[int, str] = {}
             for seg_id, value in mapped.items():
                 if seg_id not in sources or seg_id in results:

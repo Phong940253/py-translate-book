@@ -192,7 +192,7 @@ def build_engine(
             endpoint=engine_key_cfg.get("endpoint", "/v1/chat/completions"),
             model=model or engine_key_cfg.get("model", "gemini-flash"),
             api_key=engine_key_cfg.get("api_key"),
-            timeout_seconds=engine_key_cfg.get("timeout_seconds", 120),
+            timeout_seconds=engine_key_cfg.get("timeout_seconds", 240),
             chat_mode=engine_key_cfg.get("chat_mode", False),
             chat_start_endpoint=engine_key_cfg.get("chat_start_endpoint", "/gemini"),
             chat_continue_endpoint=engine_key_cfg.get("chat_continue_endpoint", "/gemini-chat"),

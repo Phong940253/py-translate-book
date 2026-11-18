@@ -108,6 +108,13 @@ def _looks_truncated(source_text: str, output_text: str) -> bool:
 
 SEGMENT_HANDOFF_AFTER = 2
 
+# A transport failure (timeout, 5xx, reset connection) is retried forever by
+# default, like the chunk pipeline. That is right for a flaky proxy and wrong for
+# an endpoint that is simply dead: the job would sit at "running" with no error
+# forever. After this many *consecutive* failures on the same group the job fails
+# with the engine's own message, which is what the user can act on.
+SEGMENT_TRANSPORT_MAX_ATTEMPTS = 12
+
 SEGMENT_MAP_SPLIT_AFTER = 3
 
 SEGMENT_GROUP_MAX_SPLIT_DEPTH = 4

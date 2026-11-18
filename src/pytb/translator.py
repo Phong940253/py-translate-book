@@ -206,6 +206,7 @@ class Translator(
             "segment_groups": 0,
             "segment_map_errors": 0,
             "segment_handoffs": 0,
+            "api_errors": 0,
             "source_chars": 0,
             "translated_chars": 0,
             "api_calls": 0,

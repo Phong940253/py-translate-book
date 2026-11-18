@@ -34,6 +34,7 @@ from pytb.segmenter import (
     parse_segment_output,
     segment_html,
 )
+from pytb.translate.common import SEGMENT_TRANSPORT_MAX_ATTEMPTS
 from pytb.translator import Translator
 
 
@@ -526,6 +527,68 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         self.assertEqual(engine.payloads[1], [1])
         self.assertIn("VI:" + vi_of("第一章 你好"), out)
         self.assertEqual(t.stats["segment_map_errors"], 1)
+
+    def test_a_timed_out_request_is_retried_instead_of_ending_the_job(self):
+        """The real failure: "WebAI request timed out after 240s" is raised by the
+        engine, escaped the segment loop and set the job to error at chapter 558
+        of 912. The chunk pipeline has always retried transport errors; segment
+        mode must too, otherwise one slow chapter throws away the whole book."""
+        calls = {"n": 0}
+
+        def answer(rows, call):
+            calls["n"] = call
+            if call == 1:
+                raise RuntimeError("WebAI request timed out after 240s")
+            return "\n".join(
+                f"**{seg_id}** VI:{vi_of(seg_text)}" for seg_id, seg_text in rows
+            )
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        with mock.patch("time.sleep"):
+            out = t.translate_html(
+                BeautifulSoup(f"<html><body>{self.HTML}</body></html>", "html.parser"),
+                chapter_number=558,
+            )
+        self.assertEqual(calls["n"], 2)                 # asked again, did not die
+        self.assertEqual(t.stats["api_errors"], 1)
+        self.assertIn("VI:" + vi_of("第三段"), out)
+
+    def test_a_dead_endpoint_errors_instead_of_retrying_forever(self):
+        """Retry-forever is for flaky proxies. A proxy that is simply gone must
+        end the job with the engine's own message: "running" with a silent retry
+        loop is indistinguishable from stuck, which is what this bug looked
+        like to the user."""
+        def answer(rows, call):
+            raise RuntimeError("WebAI request failed: HTTP 502 - upstream")
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        with mock.patch("time.sleep"):
+            with self.assertRaises(RuntimeError) as caught:
+                t.translate_html(
+                    BeautifulSoup(f"<html><body>{self.HTML}</body></html>", "html.parser"),
+                    chapter_number=3,
+                )
+        self.assertEqual(engine.calls, SEGMENT_TRANSPORT_MAX_ATTEMPTS)
+        self.assertIn("Giving up after", str(caught.exception))
+
+    def test_a_bounded_retry_budget_still_gives_up(self):
+        """Retry forever is the default; a job that sets `max_tries` must still
+        see the error instead of looping on a dead endpoint."""
+        def answer(rows, call):
+            raise RuntimeError("WebAI request failed: HTTP 502 - upstream")
+
+        engine = _SegmentEngine(answer=answer)
+        t = Translator(engine, consistency_config={})
+        t.max_tries = 2
+        with mock.patch("time.sleep"):
+            with self.assertRaises(RuntimeError):
+                t.translate_html(
+                    BeautifulSoup(f"<html><body>{self.HTML}</body></html>", "html.parser"),
+                    chapter_number=2,
+                )
+        self.assertEqual(engine.calls, 2)
 
     def test_a_half_chinese_segment_is_rejected_and_retried(self):
         """Chapter 250 shape: the answer translates the first clause and leaves
