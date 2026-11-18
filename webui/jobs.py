@@ -14,11 +14,13 @@ import uuid
 
 from webui.diff_utils import diff_chunk, chunk_structure
 
-# Overridable so tests (which import webui.app and construct the default
-# registry) don't relabel a user's live jobs as interrupted.
-JOB_DIR = os.environ.get("PYTB_JOB_DIR") or os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "jobs"
-)
+# Records live in the data folder (var/jobs), not inside the package: the old
+# location meant `pip install` could ship them and deleting webui/ lost the
+# history. PYTB_JOB_DIR still overrides, and migrate_jobs() copies anything the
+# previous version left behind.
+from translator import paths
+
+JOB_DIR = paths.job_dirs()[0]
 
 # In-memory caps.
 MAX_LOG_LINES = 3000
@@ -76,6 +78,8 @@ class JobRegistry:
         self.job_dir = job_dir
         self.relabel_stale = relabel_stale
         os.makedirs(job_dir, exist_ok=True)
+        if os.path.realpath(job_dir) == os.path.realpath(paths.job_dirs()[0]):
+            paths.migrate_jobs()
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
         self._load_all()

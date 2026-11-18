@@ -8,10 +8,11 @@ import time
 
 from ebooklib import epub
 
+from translator import paths
 from translator.epub_utils import iter_chapters, load_soup
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_LIBRARY_DIRS = [PROJECT_ROOT]
+PROJECT_ROOT = paths.PROJECT_ROOT
+DEFAULT_LIBRARY_DIRS = paths.library_dirs()
 
 
 def list_epubs(dirs=None, with_meta: bool = False) -> list:
@@ -247,20 +248,40 @@ def _normalize_path(p: str):
     return os.path.normcase(os.path.abspath(p))
 
 
+def _job_files():
+    """Every job record, in the new folder and the legacy one.
+
+    A server that is already running keeps writing to the old location until it
+    is restarted, so the library reads both instead of dropping the newest jobs
+    during that window.
+    """
+    seen = set()
+    for job_dir in paths.job_dirs():
+        if not os.path.isdir(job_dir):
+            continue
+        for fn in os.listdir(job_dir):
+            if not fn.endswith(".json"):
+                continue
+            path = os.path.join(job_dir, fn)
+            if os.path.realpath(path) in seen:
+                continue
+            seen.add(os.path.realpath(path))
+            yield path
+
+
+def _load_job(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _job_done_outputs() -> set:
     """Absolute paths whose web-UI job finished with status ``done``."""
-    job_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jobs")
     done = set()
-    if not os.path.isdir(job_dir):
-        return done
-    for fn in os.listdir(job_dir):
-        if not fn.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(job_dir, fn), "r", encoding="utf-8") as f:
-                m = json.load(f)
-        except Exception:  # noqa: BLE001
-            continue
+    for path in _job_files():
+        m = _load_job(path) or {}
         if m.get("status") == "done":
             out = _normalize_path((m.get("params") or {}).get("output"))
             if out:
@@ -276,18 +297,9 @@ def _job_path_links() -> list:
     that produced it can, so the library groups by that link instead of ending up
     with two unrelated cards.
     """
-    job_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jobs")
     links = []
-    if not os.path.isdir(job_dir):
-        return links
-    for fn in sorted(os.listdir(job_dir)):
-        if not fn.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(job_dir, fn), "r", encoding="utf-8") as f:
-                m = json.load(f)
-        except Exception:  # noqa: BLE001
-            continue
+    for path in sorted(_job_files()):
+        m = _load_job(path) or {}
         params = m.get("params") or {}
         src = _normalize_path(params.get("input"))
         out = _normalize_path(params.get("output"))
@@ -447,23 +459,16 @@ def _library_signature(dirs: list) -> tuple:
                     sig.append((fn, st.st_mtime_ns))
                 except OSError:  # noqa: BLE001
                     pass
-    job_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jobs")
-    if os.path.isdir(job_dir):
-        for fn in sorted(os.listdir(job_dir)):
-            if not fn.endswith(".json"):
-                continue
-            try:
-                with open(os.path.join(job_dir, fn), "r", encoding="utf-8") as f:
-                    m = json.load(f)
-            except Exception:  # noqa: BLE001
-                continue
-            params = m.get("params") or {}
-            # Every job contributes its input/output pair: the library groups by
-            # it, and the pair never changes while progress is written, so this
-            # does not invalidate the cache on every running-job update.
-            sig.append((fn, str(params.get("input") or ""), str(params.get("output") or "")))
-            if m.get("status") == "done":
-                sig.append((fn, "done"))
+    for path in sorted(_job_files()):
+        m = _load_job(path) or {}
+        params = m.get("params") or {}
+        name = os.path.basename(path)
+        # Every job contributes its input/output pair: the library groups by
+        # it, and the pair never changes while progress is written, so this
+        # does not invalidate the cache on every running-job update.
+        sig.append((name, str(params.get("input") or ""), str(params.get("output") or "")))
+        if m.get("status") == "done":
+            sig.append((name, "done"))
     return tuple(sig)
 
 

@@ -1,0 +1,107 @@
+"""One module answers "where does this live?" — and it must stay that way."""
+
+from __future__ import annotations
+
+import ast
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from translator import paths
+
+TRACKED_ROOTS = ("translator", "webui", "apps")
+
+
+def _python_files(root: str):
+    for base, _dirs, files in os.walk(root):
+        if "__pycache__" in base:
+            continue
+        for name in files:
+            if name.endswith(".py"):
+                yield os.path.join(base, name)
+
+
+class PathsAreCentral(unittest.TestCase):
+    def test_no_module_recomputes_the_project_root(self):
+        """A second definition is how the path fixes drifted apart before."""
+        offenders = []
+        for root in TRACKED_ROOTS:
+            for path in _python_files(os.path.join(paths.PROJECT_ROOT, root)):
+                if os.path.basename(path) == "paths.py":
+                    continue
+                with open(path, encoding="utf-8") as fh:
+                    tree = ast.parse(fh.read(), filename=path)
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Assign):
+                        continue
+                    targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                    if "PROJECT_ROOT" not in targets:
+                        continue
+                    if isinstance(node.value, ast.Attribute):
+                        continue  # PROJECT_ROOT = paths.PROJECT_ROOT is fine
+                    offenders.append(os.path.relpath(path, paths.PROJECT_ROOT))
+        self.assertEqual(offenders, [])
+
+    def test_data_folder_is_outside_the_package(self):
+        self.assertFalse(
+            paths.DATA_ROOT.lower().startswith(paths.PROJECT_ROOT.lower() + os.sep + "webui"),
+            "runtime data must never sit inside a package",
+        )
+        self.assertFalse(
+            paths.DATA_ROOT.lower().startswith(paths.PROJECT_ROOT.lower() + os.sep + "translator"),
+        )
+
+    def test_data_root_can_be_moved_with_an_env_var(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"PYTB_DATA_ROOT": tmp}):
+                import importlib
+
+                reloaded = importlib.reload(paths)
+                try:
+                    self.assertEqual(os.path.realpath(reloaded.DATA_ROOT), os.path.realpath(tmp))
+                    self.assertTrue(reloaded.data_path("jobs").startswith(tmp))
+                finally:
+                    os.environ.pop("PYTB_DATA_ROOT", None)
+                    importlib.reload(paths)
+
+    def test_library_falls_back_to_the_checkout_when_books_is_empty(self):
+        self.assertEqual(paths.library_dirs(), [paths.PROJECT_ROOT])
+
+    def test_library_uses_the_books_folder_once_it_has_a_book(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            books = os.path.join(tmp, "books")
+            os.makedirs(books)
+            open(os.path.join(books, "a.epub"), "wb").close()
+            with mock.patch.object(paths, "BOOKS_DIR", books):
+                self.assertEqual(paths.library_dirs(), [books])
+
+    def test_cache_keeps_the_legacy_folder_so_tts_is_not_rendered_again(self):
+        legacy = os.path.join(paths.PROJECT_ROOT, "cache")
+        if not os.path.isdir(legacy):
+            self.skipTest("no legacy cache on this machine")
+        self.assertEqual(os.path.realpath(paths.CACHE_DIR), os.path.realpath(legacy))
+
+    def test_migrate_jobs_copies_without_moving(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            new = os.path.join(tmp, "jobs")
+            legacy = os.path.join(tmp, "legacy")
+            os.makedirs(legacy)
+            with open(os.path.join(legacy, "abc123.json"), "w", encoding="utf-8") as fh:
+                fh.write('{"id": "abc123"}')
+            with mock.patch.object(paths, "job_dirs", return_value=(new, legacy)):
+                self.assertEqual(paths.migrate_jobs(), 1)
+                self.assertTrue(os.path.isfile(os.path.join(new, "abc123.json")))
+                self.assertTrue(os.path.isfile(os.path.join(legacy, "abc123.json")),
+                                "the running server may still be writing there")
+                # Idempotent: a second start copies nothing.
+                self.assertEqual(paths.migrate_jobs(), 0)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

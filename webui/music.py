@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+
+from translator import paths
 import re
 import shutil
 import subprocess
@@ -22,8 +24,8 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, abort, jsonify, request, send_file
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MUSIC_DIR = os.path.join(PROJECT_ROOT, "music")
+PROJECT_ROOT = paths.PROJECT_ROOT
+MUSIC_DIR = paths.MUSIC_DIR
 INDEX_FILE = os.path.join(MUSIC_DIR, "library.json")
 MUSIC_EXTS = (".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac")
 ALLOWED_HOSTS = {

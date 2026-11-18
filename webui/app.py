@@ -42,6 +42,7 @@ from flask import (
 from werkzeug.serving import WSGIRequestHandler
 
 import webui.core_runner as core_runner
+from translator import paths
 import webui.config_schema as config_schema
 from webui.jobs import JobRegistry, LOG_TAIL_LINES
 from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
@@ -63,26 +64,26 @@ from translator.job import (
 )
 from translator.model_lister import fetch_models
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_CONFIG_PATH = os.path.join(PROJECT_ROOT, "config.yaml")
+PROJECT_ROOT = paths.PROJECT_ROOT
+DEFAULT_CONFIG_PATH = paths.CONFIG_PATH
 # Built single-page app (cd frontend && npm run build).
-DIST = os.path.join(PROJECT_ROOT, "webui", "static", "app")
-ILLUSTRATION_DIR = os.path.join(PROJECT_ROOT, "images", "generated")
-ILLUSTRATION_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".svg")
+DIST = paths.DIST
+ILLUSTRATION_DIR = paths.ILLUSTRATION_DIR
+ILLUSTRATION_EXTS = paths.IMAGE_EXTS
 
 # Rendered read-aloud audio lives on disk (cache/tts/, git-ignored) so
 # chapters can be pre-generated from the read-aloud panel and playback
 # streams off disk instead of waiting for the model; a chapter costs one
 # MP3 + one index file. See reader.TTSChapterCache.
-reader.ENGINE.enable_disk(os.path.join(PROJECT_ROOT, "cache", "tts"))
+reader.ENGINE.enable_disk(paths.TTS_CACHE_DIR)
 
 # The library is an index, not a scan: cache/library.sqlite3 answers every list
 # request, and a background pass refreshes only the files whose (mtime, size)
 # changed. See webui/library_db.py for why this replaced the 33 s rebuild.
 LIBRARY = library_db.LibraryIndex(
-    db_path=os.path.join(PROJECT_ROOT, "cache", "library.sqlite3"),
+    db_path=paths.LIBRARY_DB_PATH,
     dirs=book_store.DEFAULT_LIBRARY_DIRS,
-    tts_db=os.path.join(PROJECT_ROOT, "cache", "tts", "cache.sqlite3"),
+    tts_db=os.path.join(paths.TTS_CACHE_DIR, "cache.sqlite3"),
 )
 
 # Sections users cannot overwrite with the "add provider" form (built-in
@@ -793,7 +794,7 @@ def api_library_continue():
     return jsonify({"items": LIBRARY.continue_reading(limit)})
 
 
-READING_STATS_PATH = os.path.join(PROJECT_ROOT, "cache", "reading_stats.json")
+READING_STATS_PATH = paths.READING_STATS_PATH
 _READING_LOCK = threading.Lock()
 
 
@@ -1449,7 +1450,7 @@ def api_tts_cache_clear():
 # Background music: plain audio files dropped into <project>/music/
 # --------------------------------------------------------------------------
 
-MUSIC_DIR = os.path.join(PROJECT_ROOT, "music")
+MUSIC_DIR = paths.MUSIC_DIR
 MUSIC_EXTS = (".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac")
 
 

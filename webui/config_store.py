@@ -13,8 +13,10 @@ import shutil
 
 import yaml
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_CONFIG_PATH = os.path.join(PROJECT_ROOT, "config.yaml")
+from translator import paths
+
+PROJECT_ROOT = paths.PROJECT_ROOT
+DEFAULT_CONFIG_PATH = paths.CONFIG_PATH
 
 MASKED = "********"
 
