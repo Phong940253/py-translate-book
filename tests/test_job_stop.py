@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from webui import core_runner
-from webui.jobs import JobRegistry
+from pytb.registry import JobRegistry
 
 
 class TestStopMarker(unittest.TestCase):
@@ -177,7 +177,7 @@ class TestStopMarker(unittest.TestCase):
 
         job.progress = {"current_chapter": 2}
         boom = mock.Mock(side_effect=OSError("disk full"))
-        with mock.patch("webui.jobs.json.dump", boom):
+        with mock.patch("pytb.registry.json.dump", boom):
             self.registry.save(job)          # must not raise
 
         # The old, complete record is still there and still parses.

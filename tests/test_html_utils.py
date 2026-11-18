@@ -1,4 +1,4 @@
-"""Offline unit tests for translator.html_utils (no AI calls).
+"""Offline unit tests for pytb.html_utils (no AI calls).
 
 Covers:
   TC-6/TC-7 : split_html must NOT append a spurious </p> to a trailing
@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from translator.html_utils import split_html, extract_html_content
+from pytb.html_utils import split_html, extract_html_content
 from bs4 import BeautifulSoup
 
 

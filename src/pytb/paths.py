@@ -21,7 +21,26 @@ from __future__ import annotations
 import os
 import shutil
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+def _find_project_root(start: str) -> str:
+    """Walk up to the checkout, wherever this package happens to be installed.
+
+    The domain package lives in ``src/pytb``, so the parent of this file is not
+    the root: the marker file is. Falling back to two levels up keeps an
+    installed copy working without editing this module.
+    """
+    here = os.path.dirname(os.path.abspath(start))
+    current = here
+    for _ in range(6):
+        if os.path.isfile(os.path.join(current, "pyproject.toml")):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    return os.path.dirname(here)
+
+
+PROJECT_ROOT = _find_project_root(__file__)
 
 
 def _env_path(name: str, default: str | None = None) -> str | None:

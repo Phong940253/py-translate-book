@@ -6,13 +6,15 @@ import sys
 from datetime import datetime
 
 # Allow `python apps/translate.py` as well as `python -m apps.translate`.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _ROOT)
+sys.path.insert(0, os.path.join(_ROOT, "src"))
 
 from ebooklib import epub
 
-from translator.epub_utils import iter_chapters, load_soup
-from translator.discord_notifier import DiscordNotifier
-from translator.job import read_config, run_translation, list_supported_engines
+from pytb.epub_utils import iter_chapters, load_soup
+from pytb.discord_notifier import DiscordNotifier
+from pytb.job import read_config, run_translation, list_supported_engines
 
 LOG_FILE = "translation.log"
 

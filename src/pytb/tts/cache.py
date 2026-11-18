@@ -1,0 +1,755 @@
+"""The read-aloud disk cache: one bundle per (book, voice, chapter).
+
+Audio stays byte-range addressable on disk (cache/tts/<xx>/<sha1>.mp3 +
+.json); the SQLite manifest only answers "is the bundle there?" so lookups,
+deletes and listings never walk the 20 GB store."""
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import struct
+import threading
+import time
+
+from .split import (
+    MAX_TEXT,
+    _CHUNK_CHARS,
+    _SAMPLE_RATE,
+    _suspects_extra_copy,
+    split_for_tts_seg,
+)
+
+
+_CACHE_VER = "v4"
+
+_CACHE_SUBDIR = 2
+
+_AUDIO_EXT = ".mp3"
+
+_INDEX_EXT = ".json"
+
+_DB_NAME = "cache.sqlite3"
+
+_DB_SCHEMA = 1
+
+_DB_TIMEOUT = 10.0
+
+# MP3 compression level for one paragraph piece (0 = best quality).
+_PIECE_LEVEL = 0.0
+_BUNDLE_TTL = 10.0
+
+_DB_SQL = """
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS chapter(
+    id      INTEGER PRIMARY KEY,
+    book    TEXT NOT NULL,
+    voice   TEXT NOT NULL,
+    ch      INTEGER NOT NULL,
+    ver     TEXT NOT NULL,
+    audio   TEXT NOT NULL,
+    bytes   INTEGER NOT NULL DEFAULT 0,
+    pieces  INTEGER NOT NULL DEFAULT 0,
+    sr      REAL NOT NULL,
+    mtime   REAL NOT NULL,
+    UNIQUE(book, voice, ch, ver)
+);
+CREATE TABLE IF NOT EXISTS para(
+    voice TEXT NOT NULL,
+    hash  TEXT NOT NULL,
+    chap  INTEGER NOT NULL,
+    off   INTEGER NOT NULL,
+    len   INTEGER NOT NULL,
+    parts BLOB,
+    ok    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY(voice, hash)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS para_chap ON para(chap);
+CREATE TABLE IF NOT EXISTS total(
+    id    INTEGER PRIMARY KEY CHECK(id = 1),
+    files INTEGER NOT NULL DEFAULT 0,
+    bytes INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO total(id, files, bytes) VALUES(1, 0, 0);
+"""
+
+class TTSChapterCache:
+    """Chapter audio bundles on disk plus a SQLite manifest for the lookups.
+
+    Store layout (unchanged, so playback keeps reading byte ranges):
+
+        <root>/<xx>/<sha1>.mp3    one chapter's audio: one MP3 stream per
+                                  paragraph, concatenated
+        <root>/<xx>/<sha1>.json   per-chapter index, kept as the rebuild source
+        <root>/cache.sqlite3      the manifest (WAL)
+
+    The manifest is what makes the operations cheap; every query is an index
+    seek instead of a scan of the store:
+
+    =========================  ==========================================
+    paragraph lookup           ``para`` primary key (voice, hash) → O(log n)
+    chapter listing            ``chapter`` unique key (book, voice, ch, ver)
+                               → O(log n + rows of that book)
+    delete one chapter         index seek + range delete on ``para(chap)``
+                               + the two unlinks → O(k + log n)
+    store size                 one row of ``total`` → O(1)
+    start-up                   nothing to scan → O(1) once migrated
+    =========================  ==========================================
+
+    Playback never depends on the cache: a missing row, a missing file, a torn
+    read or a stale version simply reads as a miss and the paragraph is
+    synthesized again. The JSON index files are still written (they are what a
+    manifest rebuild reads), so a store created before the manifest existed is
+    migrated on its first use — one walk, once, ever.
+    """
+
+    def __init__(self, root: str):
+        self.root = root
+        self._db_path = os.path.join(root, _DB_NAME)
+        # One re-entrant lock for both the sqlite connection and the few file
+        # operations that go with its rows (put/delete). A pre-render and live
+        # playback share this object, so the writes must stay serialized.
+        self._lock = threading.RLock()
+        self._db = None
+        self._ready = False
+        self._present = {}       # audio rel path -> (exists, checked_at)
+
+    # -- manifest ----------------------------------------------------------
+    def close(self) -> None:
+        """Drop the sqlite connection (tests and a cleared store)."""
+        with self._lock:
+            db = self._db
+            self._db = None
+            self._ready = False
+            if db is not None:
+                try:
+                    db.close()
+                except sqlite3.Error:
+                    pass
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 — interpreter shutdown
+            pass
+
+    def _connect_locked(self):
+        if self._db is not None:
+            return self._db
+        try:
+            os.makedirs(self.root, exist_ok=True)
+        except OSError:
+            pass
+        db = sqlite3.connect(self._db_path, timeout=_DB_TIMEOUT,
+                             check_same_thread=False)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA synchronous=NORMAL")
+        db.execute(f"PRAGMA busy_timeout={int(_DB_TIMEOUT * 1000)}")
+        db.executescript(_DB_SQL)
+        db.commit()
+        self._db = db
+        return db
+
+    def _ensure_ready_locked(self) -> None:
+        """Open the manifest, migrating a pre-manifest store on first use."""
+        if self._ready:
+            return
+        try:
+            db = self._connect_locked()
+            row = self._db.execute(
+                "SELECT value FROM meta WHERE key = 'schema'").fetchone()
+        except sqlite3.DatabaseError:
+            # A torn/corrupt manifest is disposable: the bundles and their
+            # JSON indexes are the truth, so rebuild from them.
+            self._drop_db_locked()
+            db = self._connect_locked()
+            row = None
+        if row is None:
+            self._migrate_locked(db)
+        self._ready = True
+
+    def _drop_db_locked(self) -> None:
+        db = self._db
+        self._db = None
+        self._ready = False
+        if db is not None:
+            try:
+                db.close()
+            except sqlite3.Error:
+                pass
+        for path in (self._db_path, self._db_path + "-wal",
+                     self._db_path + "-shm"):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def warm_async(self) -> None:
+        """Migrate in the background so a first start never blocks on it.
+
+        The walk over a 19 GB store costs ~17 s; the TTS engine loads for
+        ~9-30 s around the same moment, so this runs behind it instead of in
+        front of the first request.
+        """
+        def run():
+            try:
+                self.warm_index()
+            except Exception:  # noqa: BLE001 — a cache must never break TTS
+                logging.exception("TTS cache: the manifest could not be built")
+
+        threading.Thread(target=run, name="tts-manifest", daemon=True).start()
+
+    def _migrate_locked(self, db) -> None:
+        """Build the manifest from the per-chapter JSON indexes (one walk).
+
+        This is the only O(n) pass left in the store's life: it runs when the
+        manifest does not exist yet, and writes the schema row last so an
+        interrupted migration simply starts over.
+
+        Rows are inserted with ``executemany`` after the walk (26 s → 17 s on
+        the 19 GB store) and durability is off for the duration: the source of
+        truth is still on disk, so a crash mid-way just repeats the walk.
+        """
+        chapters = []
+        paras = {}
+        files = 0
+        total_bytes = 0
+        try:
+            db.execute("PRAGMA synchronous=OFF")
+        except sqlite3.Error:
+            pass
+        try:
+            for dirpath, _dirs, names in os.walk(self.root):
+                for name in names:
+                    path = os.path.join(dirpath, name)
+                    if name.endswith(".wav"):      # leftovers from the PCM era
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+                        continue
+                    if name == _DB_NAME or name.endswith(("-wal", "-shm")):
+                        continue
+                    try:
+                        size = os.path.getsize(path)
+                    except OSError:
+                        continue
+                    files += 1
+                    total_bytes += size
+                    if not name.endswith(_INDEX_EXT):
+                        continue
+                    try:
+                        with open(path, encoding="utf-8") as fh:
+                            doc = json.load(fh)
+                    except (OSError, ValueError):
+                        continue
+                    if not isinstance(doc, dict) or doc.get("v") != _CACHE_VER:
+                        continue
+                    try:
+                        self._collect_doc(path, doc, chapters, paras)
+                    except (OSError, ValueError, TypeError, AttributeError):
+                        continue
+        except OSError:
+            pass
+
+        db.executemany(
+            "INSERT OR REPLACE INTO chapter(book, voice, ch, ver, audio,"
+            " bytes, pieces, sr, mtime) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            chapters)
+        ids = {(book, voice, ch): row_id for (book, voice, ch, row_id)
+               in db.execute("SELECT book, voice, ch, id FROM chapter")}
+        db.executemany(
+            "INSERT OR REPLACE INTO para(voice, hash, chap, off, len, parts,"
+            " ok) VALUES(?, ?, ?, ?, ?, ?, ?)",
+            [(voice, h, ids.get((book, voice, ch)), off, length, parts, ok)
+             for (voice, h, book, ch, off, length, parts, ok) in paras.values()
+             if ids.get((book, voice, ch)) is not None])
+        db.execute("UPDATE total SET files = ?, bytes = ? WHERE id = 1",
+                   (files, total_bytes))
+        db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?)",
+                   (str(_DB_SCHEMA),))
+        db.commit()
+        try:
+            db.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.Error:
+            pass
+
+    def _collect_doc(self, path: str, doc: dict, chapters: list,
+                     paras: dict) -> None:
+        """Queue one per-chapter index file for the migration insert."""
+        base = path[:-len(_INDEX_EXT)]
+        book = doc.get("book") or ""
+        voice = doc.get("voice") or ""
+        ch = int(doc.get("ch") or 0)
+        items = doc.get("items") or {}
+        try:
+            audio_bytes = os.path.getsize(base + _AUDIO_EXT)
+        except OSError:
+            audio_bytes = 0
+        chapters.append((book, voice, ch, _CACHE_VER,
+                         os.path.relpath(base, self.root), audio_bytes,
+                         len(items), float(doc.get("sr") or _SAMPLE_RATE),
+                         time.time()))
+        for h, entry in items.items():
+            if not isinstance(entry, dict):
+                continue
+            key = (voice, h)
+            ok = 1 if entry.get("ok") else 0
+            known = paras.get(key)
+            # A repaired copy carries "ok" and beats an older one; otherwise
+            # the first bundle wins (the paragraph plays the same from either).
+            if known is not None and (known[7] or not ok):
+                continue
+            paras[key] = (
+                voice, h, book, ch,
+                int(entry.get("off") or 0), int(entry.get("len") or 0),
+                _pack_parts(entry.get("parts") or []), ok)
+
+    # -- inventory ---------------------------------------------------------
+    def warm_index(self) -> None:
+        """Open/migrate the manifest before the first playback request."""
+        with self._lock:
+            self._ensure_ready_locked()
+
+    def stats(self) -> dict:
+        """File count + total bytes of the store (one row, O(1))."""
+        with self._lock:
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT files, bytes FROM total WHERE id = 1").fetchone()
+        files, total = (row or (0, 0))
+        return {"files": int(files or 0), "bytes": int(total or 0)}
+
+    # -- paths -------------------------------------------------------------
+    @staticmethod
+    def _para_hash(text: str) -> str:
+        return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+    def _base(self, voice, book: str, ch) -> str:
+        h = hashlib.sha1(
+            ("%s\x00%s\x00%s\x00%s"
+             % (_CACHE_VER, voice or "", book or "", ch)).encode("utf-8")
+        ).hexdigest()
+        return os.path.join(self.root, h[:_CACHE_SUBDIR], h)
+
+    # -- reads -------------------------------------------------------------
+    def _refresh_after_miss_locked(self) -> None:
+        """Kept for callers: a miss needs no rescan any more.
+
+        The manifest is shared through SQLite (WAL), so a paragraph written by
+        another process is visible to the next query without a walk — the 20 s
+        index refresh and the listing TTL existed only for the file-scan
+        design.
+        """
+        return None
+
+    def _bundle_present_locked(self, audio_rel: str) -> bool:
+        """Is the bundle's audio file still on disk? Answer cached for a bit."""
+        now = time.monotonic()
+        known = self._present.get(audio_rel)
+        if known is not None and now - known[1] < _BUNDLE_TTL:
+            return known[0]
+        exists = os.path.isfile(os.path.join(self.root, audio_rel) + _AUDIO_EXT)
+        if len(self._present) > 8192:        # bounded: a store has a few thousand
+            self._present.clear()
+        self._present[audio_rel] = (exists, now)
+        return exists
+
+    def _entry(self, voice, text: str, refresh: bool = True):
+        """``(base, entry, sample_rate)`` of a cached paragraph, or None.
+
+        One index seek on (voice, paragraph hash). ``refresh`` is accepted for
+        compatibility and ignored: there is nothing to refresh.
+        """
+        h = self._para_hash(text)
+        with self._lock:
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT c.audio, p.off, p.len, p.parts, p.ok, c.sr"
+                " FROM para AS p JOIN chapter AS c ON c.id = p.chap"
+                " WHERE p.voice = ? AND p.hash = ?",
+                (voice or "", h),
+            ).fetchone()
+            if row is None:
+                return None
+            audio_rel, off, length, parts, ok, sr = row
+            if not self._bundle_present_locked(audio_rel):
+                # The audio went away behind our back: drop the dangling row.
+                self._db.execute(
+                    "DELETE FROM para WHERE voice = ? AND hash = ?",
+                    (voice or "", h))
+                self._db.commit()
+                return None
+            base = os.path.join(self.root, audio_rel)
+        entry = {"off": int(off or 0), "len": int(length or 0),
+                 "parts": _unpack_parts(parts)}
+        if ok:
+            entry["ok"] = 1
+        return base, entry, sr
+
+    def _forget(self, voice, text: str) -> None:
+        """Drop a bad entry so the next ``put_item`` can replace it.
+
+        The bundle keeps its old bytes (other paragraphs still point into it);
+        only the manifest row goes, so nothing serves the stale copy again."""
+        with self._lock:
+            self._ensure_ready_locked()
+            self._db.execute("DELETE FROM para WHERE voice = ? AND hash = ?",
+                             (voice or "", self._para_hash(text)))
+            self._db.commit()
+
+    @staticmethod
+    def _entry_is_clean(text: str, parts, sr) -> bool:
+        """Reject a legacy cache entry whose audio is longer than the text can be.
+
+        Older pre-renders contain the free-running duplicate this module now
+        avoids at synthesis time.  The guard already catches that overrun on
+        live playback; applying it to the cache keeps 1.4 GB of good audio
+        usable instead of invalidating the whole store with a version bump.
+        Entries written after the fix carry ``ok`` and skip this check, so a
+        naturally slow short take is not re-rendered on every read.
+        """
+        pieces = split_for_tts_seg(text)
+        if len(pieces) != len(parts):
+            return False
+        try:
+            sr = float(sr or _SAMPLE_RATE)
+        except (TypeError, ValueError):
+            return False
+        for (_s, _e, n), (part, _ps, _pe) in zip(parts, pieces):
+            try:
+                seconds = float(n) / sr
+            except (TypeError, ValueError, ZeroDivisionError):
+                return False
+            if seconds <= 0 or _suspects_extra_copy(part, seconds):
+                return False
+        return True
+
+    def has_item(self, voice, text: str, pieces: int,
+                 refresh: bool = True) -> bool:
+        """True when the paragraph is bundled with exactly its pieces."""
+        hit = self._entry(voice, text, refresh=refresh)
+        if hit is None:
+            return False
+        _base, entry, sr = hit
+        parts = entry.get("parts") or []
+        # Entries written by the guarded renderer are trusted. Only legacy
+        # entries (no "ok" marker) go through the duration check; otherwise a
+        # slightly slow but legitimate short take would be re-rendered on
+        # every read because its replacement is just as long.
+        if (len(parts) != pieces
+                or (not entry.get("ok")
+                    and not self._entry_is_clean(text, parts, sr))):
+            self._forget(voice, text)
+            return False
+        return True
+
+    def get_item(self, voice, text: str, pieces: int):
+        """The decoded piece waveforms of a cached paragraph, or None."""
+        import numpy as np
+        import soundfile as sf
+
+        hit = self._entry(voice, text)
+        if hit is None:
+            return None
+        base, entry, sr = hit
+        parts = entry.get("parts") or []
+        if len(parts) != pieces:
+            return None
+        if not entry.get("ok") and not self._entry_is_clean(text, parts, sr):
+            self._forget(voice, text)
+            return None
+        try:
+            off = int(entry["off"])
+            length = int(entry["len"])
+            with open(base + _AUDIO_EXT, "rb") as fh:
+                fh.seek(off)
+                payload = fh.read(length)
+            if len(payload) != length:
+                raise ValueError("short read")
+            audio, _sr = sf.read(io.BytesIO(payload), dtype="float32")
+        except Exception:  # noqa: BLE001 — torn/foreign data reads as a miss
+            audio = None
+        if audio is not None:
+            audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+            out = []
+            pos = 0
+            for _s, _e, n in parts:
+                chunk = audio[pos:pos + int(n)]
+                if chunk.size == 0:      # a 0-frame WAV would stop playback
+                    out = None
+                    break
+                out.append(chunk)
+                pos += int(n)
+            if out is not None:
+                return out
+        # Broken beyond use: forget the entry so a fresh render can append a
+        # replacement segment (the stale bytes just sit unreferenced).
+        self._forget(voice, text)
+        return None
+
+    # -- writes ------------------------------------------------------------
+    def put_item(self, voice, book: str, ch, text: str, pieces, samples,
+                 sr: float) -> bool:
+        """Encode one finished paragraph as a single self-contained MP3 and
+        append it (plus its manifest rows) to the chapter bundle.
+
+        ``pieces`` are ``(part, s, e)`` triples, ``samples`` the matching
+        waveforms. No-op when the paragraph is already bundled (another
+        writer won the race). Never raises — any failure degrades to a later
+        cache miss."""
+        if not text or not book or not ch:
+            return False
+        pieces = list(pieces or [])
+        samples = list(samples or [])
+        if not pieces or len(pieces) != len(samples):
+            return False
+        h = self._para_hash(text)
+        voice = voice or ""
+        book = book or ""
+        with self._lock:
+            self._ensure_ready_locked()
+            if self._db.execute("SELECT 1 FROM para WHERE voice = ? AND hash = ?",
+                                (voice, h)).fetchone() is not None:
+                return False                    # already bundled
+            try:
+                import numpy as np
+                import soundfile as sf
+
+                audio = np.nan_to_num(np.concatenate(
+                    [np.asarray(x, dtype=np.float32).reshape(-1)
+                     for x in samples]))
+                if audio.size == 0:
+                    return False
+                buf = io.BytesIO()
+                sf.write(buf, np.clip(audio, -1.0, 1.0), int(sr),
+                         format="MP3", subtype="MPEG_LAYER_III",
+                         compression_level=_PIECE_LEVEL)
+                blob = buf.getvalue()
+                if not blob:
+                    return False
+            except Exception:  # noqa: BLE001 — encoder hiccup → cache miss
+                return False
+
+            base = self._base(voice, book, ch)
+            audio_path, index_path = base + _AUDIO_EXT, base + _INDEX_EXT
+            parts_doc = [[int(s), int(e), int(np.asarray(x).size)]
+                         for (_p, s, e), x in zip(pieces, samples)]
+            try:
+                existed_audio = os.path.isfile(audio_path)
+                try:
+                    index_before = os.path.getsize(index_path)
+                except OSError:
+                    index_before = 0
+                os.makedirs(os.path.dirname(base), exist_ok=True)
+                off = os.path.getsize(audio_path) if existed_audio else 0
+                with open(audio_path, "ab") as fh:
+                    fh.write(blob)
+                entry = {
+                    "off": off,
+                    "len": len(blob),
+                    # Written by the duplicate-guard path. The loader prefers a
+                    # repaired copy over an older, unmarked entry for the same
+                    # content in another chapter.
+                    "ok": 1,
+                    "parts": parts_doc,
+                }
+                doc = None
+                try:
+                    with open(index_path, encoding="utf-8") as fh:
+                        doc = json.load(fh)
+                    if not isinstance(doc, dict) or doc.get("v") != _CACHE_VER:
+                        doc = None
+                except (OSError, ValueError):
+                    doc = None
+                if doc is None:
+                    doc = {"v": _CACHE_VER, "voice": voice, "book": book,
+                           "ch": int(ch), "sr": int(sr), "items": {}}
+                doc.setdefault("items", {})[h] = entry
+                tmp = index_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(doc, fh, separators=(",", ":"))
+                os.replace(tmp, index_path)
+                index_after = os.path.getsize(index_path)
+            except (OSError, ValueError, TypeError):
+                return False
+
+            # Manifest: one transaction per paragraph.
+            try:
+                audio_rel = os.path.relpath(base, self.root)
+                try:
+                    audio_bytes = os.path.getsize(audio_path)
+                except OSError:
+                    audio_bytes = 0
+                _upsert_chapter_locked(
+                    self._db, book=book, voice=voice, ch=int(ch),
+                    audio=audio_rel, audio_bytes=audio_bytes, pieces=None,
+                    sr=sr,
+                )
+                chap = _chapter_id_locked(self._db, book, voice, int(ch))
+                self._db.execute(
+                    "INSERT OR REPLACE INTO para(voice, hash, chap, off, len,"
+                    " parts, ok) VALUES(?, ?, ?, ?, ?, ?, 1)",
+                    (voice, h, chap, off, len(blob),
+                     _pack_parts(parts_doc)))
+                self._db.execute(
+                    "UPDATE total SET files = files + ?, bytes = bytes + ?"
+                    " WHERE id = 1",
+                    ((0 if existed_audio else 1) + (0 if index_before else 1),
+                     len(blob) + index_after - index_before))
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+                return False
+            return True
+
+    # -- inventory per book ------------------------------------------------
+    def cached_chapters(self, book: str, voice: str) -> list[dict]:
+        """List chapter bundles for one book and voice (index seek, no walk)."""
+        with self._lock:
+            return self._cached_chapters_locked(book, voice)
+
+    def _cached_chapters_locked(self, book: str, voice: str) -> list[dict]:
+        self._ensure_ready_locked()
+        rows = self._db.execute(
+            "SELECT ch, pieces, bytes FROM chapter"
+            " WHERE book = ? AND voice = ? AND ver = ? ORDER BY ch",
+            (book or "", voice or "", _CACHE_VER),
+        ).fetchall()
+        return [{"n": int(row[0]), "cached": int(row[1] or 0),
+                 "bytes": int(row[2] or 0)} for row in rows]
+
+    def delete_chapter(self, book: str, voice: str, ch) -> dict:
+        """Drop one chapter bundle (audio + index) and its manifest rows.
+
+        The panel offers this per chapter: a chapter rendered with a stale
+        voice/setting or from a mistranslated text can be re-rendered without
+        wiping the whole store. Bundles are self-contained (every paragraph
+        has its own byte range in that chapter's audio), so removing both
+        files leaves no orphaned pieces behind.
+
+        Cost: one seek + one range delete on ``para(chap)``, never a scan —
+        the panel felt a store-wide walk as "the delete button hangs".
+        """
+        book = book or ""
+        voice = voice or ""
+        with self._lock:
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT id, audio FROM chapter"
+                " WHERE book = ? AND voice = ? AND ch = ? AND ver = ?",
+                (book, voice, int(ch), _CACHE_VER),
+            ).fetchone()
+            if row is not None:
+                chap, audio_rel = row[0], row[1]
+                base = os.path.join(self.root, audio_rel)
+            else:
+                chap, base = None, self._base(voice, book, ch)
+            self._present.pop(os.path.relpath(base, self.root), None)
+            freed = 0
+            removed = False
+            for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
+                try:
+                    freed += os.path.getsize(path)
+                except OSError:
+                    pass
+                try:
+                    os.remove(path)
+                    removed = True
+                except OSError:
+                    pass
+            try:
+                if chap is not None:
+                    self._db.execute("DELETE FROM para WHERE chap = ?", (chap,))
+                    self._db.execute("DELETE FROM chapter WHERE id = ?", (chap,))
+                self._db.execute(
+                    "UPDATE total SET files = max(0, files - ?),"
+                    " bytes = max(0, bytes - ?) WHERE id = 1",
+                    (2 if removed else 0, freed))
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+        return {"ch": int(ch), "deleted": removed, "bytes": freed}
+
+    def clear(self) -> dict:
+        """Delete every bundle (and stray file) and empty the manifest.
+
+        rm -rf is not an option any more: a second process may hold the
+        manifest open, and on Windows that makes the directory undeletable.
+        The manifest file itself stays; only its rows and the bundle files go.
+        """
+        with self._lock:
+            self._ensure_ready_locked()
+            self._present.clear()
+            try:
+                for dirpath, _dirs, names in os.walk(self.root):
+                    for name in names:
+                        if name == _DB_NAME or name.endswith(("-wal", "-shm")):
+                            continue
+                        try:
+                            os.remove(os.path.join(dirpath, name))
+                        except OSError:
+                            pass
+                self._db.execute("DELETE FROM para")
+                self._db.execute("DELETE FROM chapter")
+                self._db.execute(
+                    "UPDATE total SET files = 0, bytes = 0 WHERE id = 1")
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+        return self.stats()
+
+def _pack_parts(parts) -> bytes:
+    """Pack ``[[start, end, frames], …]`` as little-endian u32 triplets."""
+    flat = []
+    for item in parts or []:
+        try:
+            flat.extend((int(item[0]), int(item[1]), int(item[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+    if not flat:
+        return b""
+    return struct.pack("<%dI" % len(flat), *flat)
+
+def _unpack_parts(blob) -> list:
+    """Inverse of ``_pack_parts`` (the manifest stores them packed)."""
+    if not blob:
+        return []
+    count = len(blob) // 4
+    if count % 3:
+        count -= count % 3
+    values = struct.unpack("<%dI" % count, blob[:count * 4])
+    return [[values[i], values[i + 1], values[i + 2]]
+            for i in range(0, count, 3)]
+
+def _upsert_chapter_locked(db, book: str, voice: str, ch: int, audio: str,
+                           audio_bytes: int, pieces, sr) -> None:
+    """Insert/refresh the ``chapter`` row of one bundle."""
+    db.execute(
+        "INSERT INTO chapter(book, voice, ch, ver, audio, bytes, pieces, sr,"
+        " mtime) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(book, voice, ch, ver) DO UPDATE SET"
+        " audio = excluded.audio, bytes = excluded.bytes,"
+        " sr = excluded.sr, mtime = excluded.mtime"
+        + (", pieces = pieces + 1" if pieces is None else
+           ", pieces = excluded.pieces"),
+        (book, voice, int(ch), _CACHE_VER, audio, int(audio_bytes),
+         1 if pieces is None else int(pieces), float(sr or _SAMPLE_RATE),
+         time.time()),
+    )
+
+def _chapter_id_locked(db, book: str, voice: str, ch: int):
+    row = db.execute(
+        "SELECT id FROM chapter WHERE book = ? AND voice = ? AND ch = ?"
+        " AND ver = ?", (book or "", voice or "", int(ch), _CACHE_VER),
+    ).fetchone()
+    return row[0] if row else None

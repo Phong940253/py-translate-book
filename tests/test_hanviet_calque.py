@@ -10,7 +10,7 @@ HC-4 : non-Chinese sources and calque_check=False skip the check.
 HC-5 : the calque retry prompt points at the markers and demands natural
        Vietnamese syntax; the loop retries a calque past max_tries and
        never accepts one into the output.
-HC-6 : the detection lives in translator.calque and runs without a
+HC-6 : the detection lives in pytb.calque and runs without a
        Translator instance, so offline verify scripts can apply the very
        same markers/thresholds the job rejects with.
 HC-7 : the whitelist discovered by scanning a whole translated book
@@ -27,14 +27,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bs4 import BeautifulSoup
 
-from translator.translator import (
+from pytb.translator import (
     Translator,
     _CalqueOutput,
     _TranslationStopped,
     _UntranslatedOutput,
 )
-from translator.calque import detect_hanviet_calque, find_calque_markers
-from translator.engines.base import TranslationEngine
+from pytb.calque import detect_hanviet_calque, find_calque_markers
+from pytb.engines.base import TranslationEngine
 
 # The source the reported chapter was translated from.
 CALQUE_SRC = (
@@ -196,7 +196,7 @@ class TestCalqueRetryLoop(unittest.TestCase):
 
 
 class TestSharedCalqueModule(unittest.TestCase):
-    """HC-6: translator.calque is the single source of truth.
+    """HC-6: pytb.calque is the single source of truth.
 
     Verify scripts outside a job import the same functions, so a chapter
     review can never drift from what the job itself rejects.

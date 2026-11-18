@@ -18,7 +18,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from translator.translator import Translator
+from pytb.translator import Translator
 
 
 class TestHtmlTagMissing(unittest.TestCase):
@@ -41,7 +41,7 @@ class TestBarePCloseRepair(unittest.TestCase):
     SRC = '<p>“Hi.”</p><p>Second paragraph.</p>'
 
     def test_raw_form_repaired(self):
-        from translator.translator import _repair_bare_p_close
+        from pytb.translator import _repair_bare_p_close
 
         out = '<p>“Chào.”p><p>Đoạn hai.</p>'
         self.assertEqual(
@@ -49,7 +49,7 @@ class TestBarePCloseRepair(unittest.TestCase):
             '<p>“Chào.”</p><p>Đoạn hai.</p>')
 
     def test_entity_form_repaired(self):
-        from translator.translator import _repair_bare_p_close
+        from pytb.translator import _repair_bare_p_close
 
         out = '<p>“Chào.”p&gt;<p>Đoạn hai.</p>'
         self.assertEqual(
@@ -57,7 +57,7 @@ class TestBarePCloseRepair(unittest.TestCase):
             '<p>“Chào.”</p><p>Đoạn hai.</p>')
 
     def test_mangled_closer_at_chunk_end_repaired(self):
-        from translator.translator import _repair_bare_p_close
+        from pytb.translator import _repair_bare_p_close
 
         out = '<p>Đoạn cuối cùng.”p>'
         self.assertEqual(
@@ -65,21 +65,21 @@ class TestBarePCloseRepair(unittest.TestCase):
             '<p>Đoạn cuối cùng.”</p>')
 
     def test_open_and_close_tags_untouched(self):
-        from translator.translator import _repair_bare_p_close
+        from pytb.translator import _repair_bare_p_close
 
         out = '<p>a</p><p>b</p>'
         self.assertEqual(_repair_bare_p_close(self.SRC, out), out)
 
     def test_escaped_literal_tag_text_untouched(self):
         # "&lt;p&gt;" is source text, not a mangled closer (lookbehind on ";").
-        from translator.translator import _repair_bare_p_close
+        from pytb.translator import _repair_bare_p_close
 
         out = '<p>&lt;p&gt; là văn bản&lt;/p&gt;</p>'
         self.assertEqual(_repair_bare_p_close(self.SRC, out), out)
 
     def test_paragraph_free_source_untouched(self):
         # No <p> in the source -> the letters "p>" are left alone.
-        from translator.translator import _repair_bare_p_close
+        from pytb.translator import _repair_bare_p_close
 
         out = 'Nhiệt độ 30p> bình thường'
         self.assertEqual(_repair_bare_p_close("plain source text", out), out)

@@ -22,7 +22,7 @@ written (see ``parse_segment_output``).
 
 Public API::
 
-    from translator.segmenter import segment_html, build_requests
+    from segmenter import segment_html, build_requests
 
     doc = segment_html(chapter_html)
     for group in build_requests(doc.translatable):

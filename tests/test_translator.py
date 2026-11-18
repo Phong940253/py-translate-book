@@ -1,4 +1,4 @@
-"""Offline unit tests for translator.translator (no AI calls).
+"""Offline unit tests for pytb.translator (no AI calls).
 
 Covers:
   TC-1   : retries are unlimited by default (max_tries=0 → never give up);
@@ -20,14 +20,14 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bs4 import BeautifulSoup
-from translator.translator import (
+from pytb.translator import (
     Translator,
     DEFAULT_MAX_TRIES,
     _repair_wrapper_balance,
     _tag_balance,
     _TranslationStopped,
 )
-from translator.engines.base import TranslationEngine
+from pytb.engines.base import TranslationEngine
 
 
 class FakeEngine(TranslationEngine):
@@ -553,7 +553,7 @@ class TestUntranslatedRetryLoop(unittest.TestCase):
         self.assertEqual(eng.calls, 5)
 
     def test_manual_queue_recorded_periodically_while_stuck(self):
-        import translator.translator as tr_mod
+        import pytb.translator as tr_mod
 
         eng = EchoThenGoodEngine(echo_times=10 ** 9)
         t = Translator(eng, max_tries=3, consistency_config={}, segment_mode=False)
@@ -610,7 +610,7 @@ class TestEchoSplit(unittest.TestCase):
     BIG = "<h2>第43章 测试章节</h2>" + PARA * 6
 
     def test_big_enough_to_be_split(self):
-        import translator.translator as tr_mod
+        import pytb.translator as tr_mod
 
         self.assertGreaterEqual(len(self.BIG), tr_mod.ECHO_SPLIT_MIN_CHARS * 2)
         # the engine only copies the *whole* chapter (its CJK count); any part
@@ -666,7 +666,7 @@ class TestEchoSplit(unittest.TestCase):
         self.assertEqual(eng.calls, 4)  # stopped between parts, not mid-book
 
     def test_split_is_bounded_and_source_is_never_returned(self):
-        import translator.translator as tr_mod
+        import pytb.translator as tr_mod
 
         huge = "<h2>第43章 测试章节</h2>" + self.PARA * 21  # ~7000 chars
         eng = SizeEchoEngine(echo_above_cjk=0)  # echoes everything

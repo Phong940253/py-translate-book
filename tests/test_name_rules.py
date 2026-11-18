@@ -38,9 +38,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from translator.epub_utils import normalize_names_in_book, normalize_names_in_html
-from translator.engines.base import TranslationEngine
-from translator.global_rules import (
+from pytb.epub_utils import normalize_names_in_book, normalize_names_in_html
+from pytb.engines.base import TranslationEngine
+from pytb.global_rules import (
     CharacterEntry,
     GlobalRulesManager,
     has_cjk,
@@ -48,7 +48,7 @@ from translator.global_rules import (
     parse_repair_output,
     split_name_pair,
 )
-from translator.translator import (
+from pytb.translator import (
     PINYIN_MAPPING_REFUSAL_AFTER,
     PINYIN_UNKNOWN_AUTO_WHITELIST_AFTER,
     Translator,

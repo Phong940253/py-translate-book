@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from translator.job import list_engine_models, list_supported_engines
+from .job import list_engine_models, list_supported_engines
 
 DEFAULT_TIMEOUT_SECONDS = 6
 

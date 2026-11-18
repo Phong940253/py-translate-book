@@ -1,4 +1,4 @@
-"""Offline tests for the multi-provider engine factory (translator.job).
+"""Offline tests for the multi-provider engine factory (pytb.job).
 
 Covers the OpenAI-compatible dynamic providers, model suggestions and the
 ``model`` override plumbing. No real AI calls are made.
@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from translator import job as job_mod
-from translator.job import (
+from pytb.job import (
     build_engine,
     list_supported_engines,
     list_engine_models,
@@ -81,7 +81,7 @@ class TestListEngineModels(unittest.TestCase):
 class TestBuildEngineCompatible(unittest.TestCase):
     def test_builds_compatible_engine(self):
         engine = build_engine("groq", COMPATIBLE)
-        from translator.engines.compatible import OpenAICompatibleEngine
+        from pytb.engines.compatible import OpenAICompatibleEngine
 
         self.assertIsInstance(engine, OpenAICompatibleEngine)
         self.assertEqual(engine.base_url, "https://api.groq.com/openai/v1")
@@ -127,7 +127,7 @@ class TestBuildEngineBuiltins(unittest.TestCase):
     def test_openai_model_from_config(self):
         engine = build_engine("openai", COMPATIBLE)
         # config has no model for openai -> built-in DEFAULT_MODEL
-        from translator.engines.openai_engine import DEFAULT_MODEL
+        from pytb.engines.openai_engine import DEFAULT_MODEL
 
         self.assertEqual(engine.model, DEFAULT_MODEL)
 
@@ -169,7 +169,7 @@ class TestRunTranslationModelPlumbing(unittest.TestCase):
     def test_model_passed_to_build_engine(self):
         import shutil
         import tempfile
-        from translator.engines.base import TranslationEngine
+        from pytb.engines.base import TranslationEngine
 
         class StubEngine(TranslationEngine):
             def __init__(self, **kwargs):

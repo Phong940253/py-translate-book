@@ -9,8 +9,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import translator.model_lister as ml
-from translator.job import list_engine_models
+import pytb.model_lister as ml
+from pytb.job import list_engine_models
 
 
 def _config(extra=None):

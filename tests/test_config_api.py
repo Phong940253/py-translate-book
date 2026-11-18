@@ -203,7 +203,7 @@ class ConfigApiTests(unittest.TestCase):
 
     def test_test_discord_reports_the_notifier_result(self):
         with mock.patch(
-            "translator.discord_notifier.DiscordNotifier.send_test_message",
+            "pytb.discord_notifier.DiscordNotifier.send_test_message",
             return_value=True,
         ):
             body = self.client.post("/api/config/test-discord").get_json()

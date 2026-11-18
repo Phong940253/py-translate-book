@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from pytb import tts
 from webui import reader
 
 
@@ -26,7 +27,7 @@ def _write_legacy_bundle(root, voice, book, ch, texts, audio_bytes=2400):
     disk = reader.TTSChapterCache(root)
     base = disk._base(voice, book, ch)
     os.makedirs(os.path.dirname(base), exist_ok=True)
-    with open(base + reader._AUDIO_EXT, "wb") as fh:
+    with open(base + tts.cache._AUDIO_EXT, "wb") as fh:
         fh.write(b"\xff" * audio_bytes)
     items = {}
     for index, text in enumerate(texts):
@@ -36,9 +37,9 @@ def _write_legacy_bundle(root, voice, book, ch, texts, audio_bytes=2400):
             "ok": 1,
             "parts": [[index * 100, index * 100 + 100, 4800]],
         }
-    doc = {"v": reader._CACHE_VER, "voice": voice, "book": book,
+    doc = {"v": tts.cache._CACHE_VER, "voice": voice, "book": book,
            "ch": ch, "sr": 48000, "items": items}
-    with open(base + reader._INDEX_EXT, "w", encoding="utf-8") as fh:
+    with open(base + tts.cache._INDEX_EXT, "w", encoding="utf-8") as fh:
         json.dump(doc, fh)
     return base
 
@@ -98,7 +99,7 @@ class TestManifestMigration(unittest.TestCase):
     def test_a_broken_index_file_does_not_break_the_migration(self):
         text = "Đoạn tốt."
         base = _write_legacy_bundle(self.tmp, "v1", "b.epub", 1, [text])
-        with open(base + reader._INDEX_EXT, "w", encoding="utf-8") as fh:
+        with open(base + tts.cache._INDEX_EXT, "w", encoding="utf-8") as fh:
             fh.write("{not json")
         good = _write_legacy_bundle(self.tmp, "v1", "b.epub", 2, ["Đoạn khác."])
 
@@ -106,15 +107,15 @@ class TestManifestMigration(unittest.TestCase):
         self.assertFalse(disk.has_item("v1", text, 1))
         self.assertEqual([row["n"] for row in disk.cached_chapters("b.epub", "v1")],
                          [2])
-        self.assertTrue(os.path.isfile(good + reader._AUDIO_EXT))
+        self.assertTrue(os.path.isfile(good + tts.cache._AUDIO_EXT))
 
     def test_an_older_cache_version_is_not_indexed(self):
         text = "Đoạn cũ."
         base = _write_legacy_bundle(self.tmp, "v1", "b.epub", 1, [text])
-        with open(base + reader._INDEX_EXT, encoding="utf-8") as fh:
+        with open(base + tts.cache._INDEX_EXT, encoding="utf-8") as fh:
             doc = json.load(fh)
         doc["v"] = "v1"
-        with open(base + reader._INDEX_EXT, "w", encoding="utf-8") as fh:
+        with open(base + tts.cache._INDEX_EXT, "w", encoding="utf-8") as fh:
             json.dump(doc, fh)
 
         disk = reader.TTSChapterCache(self.tmp)
@@ -193,10 +194,10 @@ class TestManifestWrites(unittest.TestCase):
         text = "Âm thanh biến mất."
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
         base, _entry, _sr = disk._entry("v1", text)
-        os.remove(base + reader._AUDIO_EXT)
+        os.remove(base + tts.cache._AUDIO_EXT)
         # The existence answer is cached for a moment (it is a syscall per
         # lookup otherwise), so expire it here as a 10 s wait would.
-        with mock.patch.object(reader, "_BUNDLE_TTL", 0.0):
+        with mock.patch.object(tts.cache, "_BUNDLE_TTL", 0.0):
             self.assertFalse(disk.has_item("v1", text, 1))
         # The dangling row was dropped, so the paragraph can be written again.
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
@@ -207,7 +208,7 @@ class TestManifestWrites(unittest.TestCase):
         text = "Đoạn có âm thanh bị xoá."
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
         base, _entry, _sr = disk._entry("v1", text)
-        os.remove(base + reader._AUDIO_EXT)
+        os.remove(base + tts.cache._AUDIO_EXT)
         self.assertIsNone(disk.get_item("v1", text, 1))
         self.assertIsNone(disk._entry("v1", text))     # row forgotten
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))

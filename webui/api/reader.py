@@ -42,11 +42,12 @@ from flask import (
 )
 from werkzeug.serving import WSGIRequestHandler
 
-import webui.core_runner as core_runner
+import pytb.runner as core_runner
 from translator import paths
 import webui.config_schema as config_schema
-from webui.jobs import JobRegistry, LOG_TAIL_LINES
-from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
+from pytb import tts
+from pytb.registry import JobRegistry, LOG_TAIL_LINES
+from pytb.config import load_config, mask_config, save_config_text, save_config_dict
 from webui import books as book_store
 from webui.books import (
     build_library,
@@ -59,11 +60,11 @@ import webui.library_db as library_db
 import webui.lookup as lookup
 import webui.i18n as i18n
 
-from translator.job import (
+from pytb.job import (
     list_supported_engines,
     list_engine_models,
 )
-from translator.model_lister import fetch_models
+from pytb.model_lister import fetch_models
 
 from flask import Blueprint
 from webui import runtime
@@ -116,7 +117,7 @@ def api_reader_doc():
         return _doc_error_page(str(e), 400)
     except Exception as e:  # noqa: BLE001 — broken chapter → readable page
         return _doc_error_page(f"{type(e).__name__}: {e}", 422)
-    reader.ENGINE.note_chapter(doc.path, n)   # same write-through context
+    tts.ENGINE.note_chapter(doc.path, n)   # same write-through context
     return Response(
         page,
         mimetype="text/html",
@@ -262,8 +263,8 @@ def api_reader_lookup():
 
 @bp.route("/api/tts/voices")
 def api_tts_voices():
-    reader.ENGINE.ensure_warm()
-    return jsonify(reader.ENGINE.status())
+    tts.ENGINE.ensure_warm()
+    return jsonify(tts.ENGINE.status())
 
 @bp.route("/api/tts", methods=["POST"])
 def api_tts():
@@ -276,11 +277,11 @@ def api_tts():
         return jsonify({"error": f"text too long (max {reader.MAX_TEXT} chars)"}), 400
     if voice is not None and not isinstance(voice, str):
         return jsonify({"error": "voice must be a string"}), 400
-    reader.ENGINE.ensure_warm()
+    tts.ENGINE.ensure_warm()
     try:
-        wav, segs = reader.ENGINE.synthesize(text, voice)
+        wav, segs = tts.ENGINE.synthesize(text, voice)
     except RuntimeError as e:
-        return jsonify({"error": str(e), "state": reader.ENGINE.state}), 503
+        return jsonify({"error": str(e), "state": tts.ENGINE.state}), 503
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:  # noqa: BLE001 — synthesis failure → readable JSON
@@ -312,14 +313,14 @@ def api_tts_stream():
         return jsonify({"error": f"text too long (max {reader.MAX_TEXT} chars)"}), 400
     if voice is not None and not isinstance(voice, str):
         return jsonify({"error": "voice must be a string"}), 400
-    reader.ENGINE.ensure_warm()
+    tts.ENGINE.ensure_warm()
     try:
-        gen = reader.ENGINE.synthesize_stream(text, voice)
+        gen = tts.ENGINE.synthesize_stream(text, voice)
         first = next(gen)  # surface engine errors BEFORE the 200 headers
     except StopIteration:
         return jsonify({"error": "empty text"}), 400
     except RuntimeError as e:
-        return jsonify({"error": str(e), "state": reader.ENGINE.state}), 503
+        return jsonify({"error": str(e), "state": tts.ENGINE.state}), 503
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:  # noqa: BLE001 — synthesis failure → readable JSON
@@ -347,7 +348,7 @@ _CACHE_WORKERS_MAX = 4        # pre-render engine instances (0 = auto)
 @bp.route("/api/tts/cache/status")
 def api_tts_cache_status():
     """Current/last pre-render job + total cache size (cheap; polled)."""
-    return jsonify(reader.ENGINE.cache_status())
+    return jsonify(tts.ENGINE.cache_status())
 
 @bp.route("/api/tts/cache/inspect")
 def api_tts_cache_inspect():
@@ -361,10 +362,10 @@ def api_tts_cache_inspect():
         return jsonify({"error": "ch must be an integer"}), 400
     voice = request.args.get("voice")
     try:
-        data = reader.ENGINE.inspect_cache(doc, ch, voice)
+        data = tts.ENGINE.inspect_cache(doc, ch, voice)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    data.update(reader.ENGINE.cache_status())
+    data.update(tts.ENGINE.cache_status())
     return jsonify(data)
 
 @bp.route("/api/tts/cache/chapters")
@@ -374,10 +375,10 @@ def api_tts_cache_chapters():
     if err:
         return err
     try:
-        data = reader.ENGINE.cached_chapters(doc, request.args.get("voice"))
+        data = tts.ENGINE.cached_chapters(doc, request.args.get("voice"))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    data.update(reader.ENGINE.cache_status())
+    data.update(tts.ENGINE.cache_status())
     return jsonify(data)
 
 @bp.route("/api/tts/cache/delete", methods=["POST"])
@@ -400,10 +401,10 @@ def api_tts_cache_delete():
     if voice is not None and not isinstance(voice, str):
         return jsonify({"error": "voice must be a string"}), 400
     try:
-        data = reader.ENGINE.delete_cached_chapter(doc, ch, voice)
+        data = tts.ENGINE.delete_cached_chapter(doc, ch, voice)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
-    data.update(reader.ENGINE.cache_status())
+    data.update(tts.ENGINE.cache_status())
     return jsonify(data)
 
 @bp.route("/api/tts/cache/start", methods=["POST"])
@@ -435,24 +436,24 @@ def api_tts_cache_start():
         if not 0 <= workers <= _CACHE_WORKERS_MAX:
             return jsonify({"error":
                             f"workers out of range (0..{_CACHE_WORKERS_MAX})"}), 400
-    reader.ENGINE.ensure_warm()
+    tts.ENGINE.ensure_warm()
     try:
-        job = reader.ENGINE.start_cache(doc, voice, ch, chapters,
+        job = tts.ENGINE.start_cache(doc, voice, ch, chapters,
                                         book=os.path.basename(doc.path),
                                         workers=workers)
     except RuntimeError as e:
-        return jsonify({"error": str(e), "state": reader.ENGINE.state}), 503
+        return jsonify({"error": str(e), "state": tts.ENGINE.state}), 503
     except ValueError as e:
         return jsonify({"error": str(e)}), 409
     return jsonify({"job": job})
 
 @bp.route("/api/tts/cache/stop", methods=["POST"])
 def api_tts_cache_stop():
-    return jsonify(reader.ENGINE.stop_cache())
+    return jsonify(tts.ENGINE.stop_cache())
 
 @bp.route("/api/tts/cache/clear", methods=["POST"])
 def api_tts_cache_clear():
     try:
-        return jsonify(reader.ENGINE.clear_cache())
+        return jsonify(tts.ENGINE.clear_cache())
     except ValueError as e:
         return jsonify({"error": str(e)}), 409

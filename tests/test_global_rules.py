@@ -1,4 +1,4 @@
-"""Offline unit tests for translator.global_rules + chapter-scoped prompts.
+"""Offline unit tests for pytb.global_rules + chapter-scoped prompts.
 
 Covers:
   GR-1  : to_prompt_text keeps the documented shape (names / rules / tail).
@@ -26,13 +26,13 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from translator.engines.base import TranslationEngine
-from translator.global_rules import (
+from pytb.engines.base import TranslationEngine
+from pytb.global_rules import (
     RELATION_HEAD,
     CharacterEntry,
     GlobalRulesManager,
 )
-from translator.translator import Translator
+from pytb.translator import Translator
 
 
 CHAPTER_ANALYSIS = (

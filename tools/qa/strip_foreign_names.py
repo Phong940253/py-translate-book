@@ -33,8 +33,23 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+# The domain package now lives in src/ — make it importable when this script is
+# run directly (`python tools/qa/x.py`), matching docs/refactor-plan.md.
+import os as _os
+import sys as _sys
 
-from translator.global_rules import prune_names  # noqa: E402
+_root = _os.path.dirname(_os.path.abspath(__file__))
+while not _os.path.isfile(_os.path.join(_root, "pyproject.toml")):
+    _parent = _os.path.dirname(_root)
+    if _parent == _root:
+        break
+    _root = _parent
+for _path in (_root, _os.path.join(_root, "src")):
+    if _path not in _sys.path:
+        _sys.path.insert(0, _path)
+
+
+from pytb.global_rules import prune_names  # noqa: E402
 
 
 def clean(data: dict, targets: set[str]) -> dict:

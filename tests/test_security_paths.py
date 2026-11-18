@@ -19,7 +19,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from webui import app as webui_app
-from webui.jobs import JobRegistry
+from pytb.registry import JobRegistry
 
 BASE_CFG = {
     "openai": {"api_key": "sk-old", "model": "gpt-4o-mini"},

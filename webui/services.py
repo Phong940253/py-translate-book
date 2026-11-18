@@ -43,11 +43,11 @@ from flask import (
 )
 from werkzeug.serving import WSGIRequestHandler
 
-import webui.core_runner as core_runner
+import pytb.runner as core_runner
 from translator import paths
 import webui.config_schema as config_schema
-from webui.jobs import JobRegistry, LOG_TAIL_LINES
-from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
+from pytb.registry import JobRegistry, LOG_TAIL_LINES
+from pytb.config import load_config, mask_config, save_config_text, save_config_dict
 from webui import books as book_store
 from webui.books import (
     build_library,
@@ -60,11 +60,11 @@ import webui.library_db as library_db
 import webui.lookup as lookup
 import webui.i18n as i18n
 
-from translator.job import (
+from pytb.job import (
     list_supported_engines,
     list_engine_models,
 )
-from translator.model_lister import fetch_models
+from pytb.model_lister import fetch_models
 
 from webui import runtime
 from webui.safepaths import _safe_path

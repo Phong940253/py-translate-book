@@ -7,7 +7,22 @@ import zipfile
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, ".")
-from translator.html_utils import extract_html_content, split_html
+# The domain package now lives in src/ — make it importable when this script is
+# run directly (`python tools/qa/x.py`), matching docs/refactor-plan.md.
+import os as _os
+import sys as _sys
+
+_root = _os.path.dirname(_os.path.abspath(__file__))
+while not _os.path.isfile(_os.path.join(_root, "pyproject.toml")):
+    _parent = _os.path.dirname(_root)
+    if _parent == _root:
+        break
+    _root = _parent
+for _path in (_root, _os.path.join(_root, "src")):
+    if _path not in _sys.path:
+        _sys.path.insert(0, _path)
+
+from pytb.html_utils import extract_html_content, split_html
 
 
 def main(epub: str, member: str, max_size: int) -> None:

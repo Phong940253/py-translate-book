@@ -1,11 +1,11 @@
-"""Offline tests for webui.diff_utils (word-level chunk diff)."""
+"""Offline tests for pytb.diff (word-level chunk diff)."""
 import os
 import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from webui.diff_utils import (
+from pytb.diff import (
     tokenize_words,
     split_html_lines,
     diff_chunk,

@@ -24,8 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bs4 import BeautifulSoup
 
-from translator.engines.base import TranslationEngine
-from translator.segmenter import (
+from pytb.engines.base import TranslationEngine
+from pytb.segmenter import (
     Segment,
     SegmentMapError,
     build_payload,
@@ -34,7 +34,7 @@ from translator.segmenter import (
     parse_segment_output,
     segment_html,
 )
-from translator.translator import Translator
+from pytb.translator import Translator
 
 
 class TestSegmentHtml(unittest.TestCase):
@@ -713,7 +713,7 @@ class TestTruncatedAnswer(unittest.TestCase):
         self.assertEqual(engine.calls, 1)
 
     def test_guard_thresholds(self):
-        from translator.translator import _looks_truncated
+        from pytb.translator import _looks_truncated
 
         self.assertTrue(_looks_truncated("他说完之后就走了。", "Anh ấy nói xong"))
         self.assertFalse(_looks_truncated("他说完之后就走了。", "Anh ấy nói xong."))

@@ -29,7 +29,7 @@ os.environ["PYTB_JOB_DIR"] = _TEST_JOB_DIR
 
 from ebooklib import epub
 
-from translator.engines.base import TranslationEngine
+from pytb.engines.base import TranslationEngine
 from webui import app as webui_app
 
 PROJECT_ROOT = webui_app.PROJECT_ROOT
@@ -163,8 +163,8 @@ class TestWebUI(unittest.TestCase):
         self.out = os.path.join(self.tmp, "out.epub")
         _make_epub(self.src)
 
-        import translator.job as job_mod
-        import translator.discord_notifier as dn_mod
+        import pytb.job as job_mod
+        import pytb.discord_notifier as dn_mod
 
         self._orig_build = job_mod.build_engine
         self._orig_discord = dn_mod.DiscordNotifier.send_translation_completed
@@ -172,7 +172,7 @@ class TestWebUI(unittest.TestCase):
         dn_mod.DiscordNotifier.send_translation_completed = staticmethod(lambda **k: None)
 
         from webui import app as webui_app
-        from webui.jobs import JobRegistry
+        from pytb.registry import JobRegistry
 
         # Isolate jobs in a temp registry so test jobs don't persist in the real
         # webui/jobs/ directory (the "Jobs gần đây" list). Restored in cleanup.
@@ -188,15 +188,15 @@ class TestWebUI(unittest.TestCase):
         # Force the in-process thread worker for these tests: the parent patches
         # build_engine (which does not cross into a spawned child), and the
         # thread shares the in-memory Job object the assertions read.
-        import webui.core_runner as cr_mod
+        import pytb.runner as cr_mod
 
         self._orig_use_process = cr_mod._USE_PROCESS
         cr_mod._USE_PROCESS = False
         self.addCleanup(setattr, cr_mod, "_USE_PROCESS", self._orig_use_process)
 
     def tearDown(self):
-        import translator.job as job_mod
-        import translator.discord_notifier as dn_mod
+        import pytb.job as job_mod
+        import pytb.discord_notifier as dn_mod
 
         job_mod.build_engine = self._orig_build
         dn_mod.DiscordNotifier.send_translation_completed = self._orig_discord
@@ -1932,13 +1932,16 @@ class TestWebUI(unittest.TestCase):
         # The translation job never covered chapters 4-5 and has finished:
         # those are skipped, 1-3 render, and pressing the button was accepted
         # even though nothing was translated at that moment.
+        # A real pre-render starts while the translation is still running, so
+        # the checkpoint exists but the chapters are not written yet. Writing
+        # it before the job starts keeps this test off the thread's first poll.
+        with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
+            f.write('{"last_completed_chapter": 3, "to_chapter": 5, '
+                    '"completed": false}')
         doc = _Doc(texts, set())
         job = start(doc)
         self.assertEqual(job.chapters, 5)             # full range accepted
         job.doc.done = {1, 2, 3}                      # appears while waiting
-        with open(f"{path}.checkpoint.json", "w", encoding="utf-8") as f:
-            f.write('{"last_completed_chapter": 3, "to_chapter": 3, '
-                    '"completed": true}')
         st = self._wait_job(eng)
         self.assertEqual(st["state"], "done", st)
         self.assertEqual(st["skipped_chapters"], [4, 5])
@@ -2407,7 +2410,7 @@ class TestWebUI(unittest.TestCase):
         self.assertTrue(seen["stopped"])
 
     def test_a_stopped_translation_stops_the_prerender(self):
-        from translator.translator import _TranslationStopped as TranslationStopped
+        from pytb.translator import _TranslationStopped as TranslationStopped
 
         class _PreRender:
             def __init__(self, *args, **_kw):
@@ -2752,7 +2755,7 @@ class TestWebUI(unittest.TestCase):
         job.status = "running"
         job.error = None
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job") as started:
+        with mock.patch("pytb.runner.job_is_alive", return_value=False),              mock.patch("pytb.runner.start_job") as started:
             r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
@@ -2778,7 +2781,7 @@ class TestWebUI(unittest.TestCase):
             os.path.join(self.registry.job_dir, f"{job.id}.stop")))
         self.assertTrue(self.registry.get(job.id).stop_requested)
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),              mock.patch("webui.core_runner.start_job") as started:
+        with mock.patch("pytb.runner.job_is_alive", return_value=False),              mock.patch("pytb.runner.start_job") as started:
             r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
@@ -2799,7 +2802,7 @@ class TestWebUI(unittest.TestCase):
         job.status = "running"
         self.registry.save(job)
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=True),              mock.patch("webui.core_runner.start_job") as started:
+        with mock.patch("pytb.runner.job_is_alive", return_value=True),              mock.patch("pytb.runner.start_job") as started:
             r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 409)
@@ -2829,7 +2832,7 @@ class TestWebUI(unittest.TestCase):
                 pass
             os.utime(path, (stale, stale))
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.core_runner.start_job") as started:
+        with mock.patch("pytb.runner.job_is_alive", return_value=False),                 mock.patch("pytb.runner.start_job") as started:
             r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
@@ -2846,7 +2849,7 @@ class TestWebUI(unittest.TestCase):
         job.worker_pid = os.getpid()          # this process is alive
         self.registry.save(job)
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.app.JOB_STALE_SECS", 0),                 mock.patch("webui.core_runner.start_job") as started:
+        with mock.patch("pytb.runner.job_is_alive", return_value=False),                 mock.patch("webui.app.JOB_STALE_SECS", 0),                 mock.patch("pytb.runner.start_job") as started:
             r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 409)
@@ -2865,7 +2868,7 @@ class TestWebUI(unittest.TestCase):
         job.status = "running"
         self.registry.save(job)                # fresh mtime right now
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False),                 mock.patch("webui.core_runner.start_job") as started:
+        with mock.patch("pytb.runner.job_is_alive", return_value=False),                 mock.patch("pytb.runner.start_job") as started:
             r = self.client.post(f"/api/jobs/{job.id}/resume")
 
         self.assertEqual(r.status_code, 409)
@@ -2880,7 +2883,7 @@ class TestWebUI(unittest.TestCase):
         self.registry.save(job)
         job.status = "running"          # stale in-memory copy
 
-        with mock.patch("webui.core_runner.job_is_alive", return_value=False):
+        with mock.patch("pytb.runner.job_is_alive", return_value=False):
             r = self.client.delete(f"/api/jobs/{job.id}")
 
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
@@ -2907,7 +2910,7 @@ class TestWebUI(unittest.TestCase):
 
     def test_job_is_alive_tracks_thread_workers(self):
         import threading
-        import webui.core_runner as cr_mod
+        import pytb.runner as cr_mod
 
         cr_mod._THREADS.clear()
         self.addCleanup(cr_mod._THREADS.clear)
@@ -2945,7 +2948,7 @@ class TestWebUI(unittest.TestCase):
 
     def test_a_job_carries_its_pre_cache_window(self):
         """New/edit job input: the chapters the TTS pre-render may cache."""
-        with mock.patch("webui.core_runner.start_job"):
+        with mock.patch("pytb.runner.start_job"):
             r = self.client.post("/api/jobs", json={
                 "engine": "openai",
                 "input": self.src,
@@ -2978,7 +2981,7 @@ class TestWebUI(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("tts_precache_to", r.get_json()["error"])
 
-        with mock.patch("webui.core_runner.start_job"):
+        with mock.patch("pytb.runner.start_job"):
             r = self.client.post("/api/jobs", json={
                 "engine": "openai", "input": self.src, "output": self.out,
                 "tts_precache_from": 4, "tts_precache_to": 2,
@@ -3252,7 +3255,7 @@ class TestWebUI(unittest.TestCase):
             captured["eng"] = eng
             return eng
 
-        import translator.job as job_mod
+        import pytb.job as job_mod
 
         self._orig_build = job_mod.build_engine
         job_mod.build_engine = make_engine
@@ -3343,8 +3346,8 @@ class TestWebUI(unittest.TestCase):
         # A chunk whose model output drops HTML tags must surface on the live
         # monitor with status="failed" (so a dropped koboSpan would be visible),
         # while the job still finishes (give-up returns the original chunk).
-        import translator.job as job_mod
-        import translator.translator as translator_mod
+        import pytb.job as job_mod
+        import pytb.translator as translator_mod
 
         orig_build = job_mod.build_engine
         job_mod.build_engine = lambda *a, **k: BadStructureEngine()
@@ -3404,7 +3407,7 @@ class TestWebUI(unittest.TestCase):
         # only the newest LOG_TAIL_LINES, while the disk file stays complete.
         import json
 
-        from webui.jobs import LOG_TAIL_LINES
+        from pytb.registry import LOG_TAIL_LINES
 
         job = self.registry.create({"engine": "openai"})
         log_path = self.registry._log_path(job.id)
@@ -3441,7 +3444,7 @@ class TestWebUI(unittest.TestCase):
         # process that is now dead; on load it must become "interrupted" so the
         # UI reflects reality instead of showing a stuck "running".
         import json as _json
-        from webui.jobs import JobRegistry
+        from pytb.registry import JobRegistry
 
         tmp = tempfile.mkdtemp()
         running_meta = {
@@ -3476,7 +3479,7 @@ class TestWebUI(unittest.TestCase):
         # rather than being stuck. Per-chapter checkpoint-skip is covered by
         # test_job_core.TestRunTranslationCore.test_checkpoint_written_and_resume.
         import time as _time
-        import translator.job as job_mod
+        import pytb.job as job_mod
 
         book = epub.EpubBook()
         book.set_identifier("webui-resume")
@@ -3567,7 +3570,7 @@ class TestWebUI(unittest.TestCase):
         # finally block does not run on terminate(), so the app finalizes the
         # status from the persisted JSON.
         import time as _time
-        import webui.core_runner as cr_mod
+        import pytb.runner as cr_mod
 
         book = epub.EpubBook()
         book.set_identifier("webui-subproc")

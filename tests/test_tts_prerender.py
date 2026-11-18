@@ -16,7 +16,8 @@ from unittest import mock
 
 from tests.test_webui import _FakeBookDoc
 from webui import core_runner
-from webui.core_runner import TtsPreRender
+from pytb import tts
+from pytb.runner import TtsPreRender
 
 
 class _ReadyDoc(_FakeBookDoc):
@@ -33,7 +34,7 @@ class _ReadyDoc(_FakeBookDoc):
 
 class _FollowCase(unittest.TestCase):
     def _engine(self, stamp=0.1):
-        from webui import reader
+        from pytb import tts
 
         tmp = tempfile.mkdtemp(prefix="tts_follow_")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -48,7 +49,7 @@ class _FollowCase(unittest.TestCase):
                 self.calls.append((text, voice))
                 return [0.05] * int(48000 * stamp)
 
-        eng = reader.TTSEngine(cache_dir=tmp)
+        eng = tts.TTSEngine(cache_dir=tmp)
         stub = _Stub()
         eng._tts = stub
         eng.state = "ready"
@@ -305,7 +306,7 @@ class TestDeleteCachedChapter(_FollowCase):
         chapter listing (~4 s) before answering. Now it is one manifest seek
         plus the two unlinks plus one range delete — no walk anywhere.
         """
-        from webui import reader
+        from pytb import tts
 
         eng, _stub, _tmp = self._engine()
         doc = self._doc({n: [TEXT % n] for n in (1, 2)}, ready={1, 2})
@@ -318,7 +319,7 @@ class TestDeleteCachedChapter(_FollowCase):
             walks["n"] += 1
             return real(*args, **kwargs)
 
-        with mock.patch.object(reader.os, "walk", counting):
+        with mock.patch.object(tts.engine.os, "walk", counting):
             data = disk.delete_chapter("book.epub", "v1", 1)
             listing = disk.cached_chapters("book.epub", "v1")
             stats = disk.stats()
@@ -395,7 +396,7 @@ class TestPreRenderWindow(unittest.TestCase):
     """Job options `tts_precache_from` / `tts_precache_to` bound the pool."""
 
     def _run_prerender(self, ch_from=None, ch_to=None, chapters=10):
-        from webui import reader
+        from pytb import tts
 
         doc = mock.Mock()
         doc.chapters = [{"title": f"Chương {n}"} for n in range(1, chapters + 1)]
@@ -407,7 +408,7 @@ class TestPreRenderWindow(unittest.TestCase):
         lines = []
         prerender = TtsPreRender("out.epub", lambda: False, lines.append,
                                  workers=3, ch_from=ch_from, ch_to=ch_to)
-        with mock.patch.object(reader, "ENGINE", engine),                      mock.patch.object(reader, "load_book", return_value=doc):
+        with mock.patch.object(tts, "ENGINE", engine),                      mock.patch("webui.reader.load_book", return_value=doc):
             prerender._run()
         return engine, lines
 

@@ -12,9 +12,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from translator import paths
+from pytb import paths
 
-TRACKED_ROOTS = ("translator", "webui", "apps")
+TRACKED_ROOTS = ("src/pytb", "webui", "apps")
 
 
 def _python_files(root: str):
@@ -27,6 +27,40 @@ def _python_files(root: str):
 
 
 class PathsAreCentral(unittest.TestCase):
+    def test_the_domain_package_never_imports_the_web_layer_at_module_level(self):
+        """``import pytb`` must not pull Flask in.
+
+        Function-level imports are allowed (``pytb.runner`` reads the EPUB with
+        ``webui.reader.load_book`` until that module moves), but nothing may be
+        imported at module level, otherwise importing the domain loads the web
+        app and its config, and Flask ends up in every worker.
+        """
+        forbidden = []
+        for path in _python_files(os.path.join(paths.PROJECT_ROOT, "src", "pytb")):
+            with open(path, encoding="utf-8") as fh:
+                tree = ast.parse(fh.read(), filename=path)
+            for node in tree.body:  # module level only
+                names = []
+                if isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    names = [node.module]
+                for name in names:
+                    if name.split(".")[0] in ("flask", "webui"):
+                        forbidden.append((os.path.relpath(path, paths.PROJECT_ROOT), name))
+        self.assertEqual(forbidden, [])
+
+    def test_importing_the_domain_does_not_load_flask(self):
+        import subprocess
+
+        code = (
+            "import sys; sys.path.insert(0, 'src'); import pytb; "
+            "print('flask' in sys.modules)"
+        )
+        out = subprocess.run([sys.executable, "-c", code], cwd=paths.PROJECT_ROOT,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.strip(), "False", out.stderr[-400:])
+
     def test_no_module_recomputes_the_project_root(self):
         """A second definition is how the path fixes drifted apart before."""
         offenders = []
@@ -53,7 +87,7 @@ class PathsAreCentral(unittest.TestCase):
             "runtime data must never sit inside a package",
         )
         self.assertFalse(
-            paths.DATA_ROOT.lower().startswith(paths.PROJECT_ROOT.lower() + os.sep + "translator"),
+            paths.DATA_ROOT.lower().startswith(paths.PROJECT_ROOT.lower() + os.sep + "src"),
         )
 
     def test_data_root_can_be_moved_with_an_env_var(self):

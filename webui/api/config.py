@@ -44,11 +44,11 @@ from werkzeug.serving import WSGIRequestHandler
 
 from webui import runtime
 
-import webui.core_runner as core_runner
+import pytb.runner as core_runner
 from translator import paths
 import webui.config_schema as config_schema
-from webui.jobs import JobRegistry, LOG_TAIL_LINES
-from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
+from pytb.registry import JobRegistry, LOG_TAIL_LINES
+from pytb.config import load_config, mask_config, save_config_text, save_config_dict
 from webui import books as book_store
 from webui.books import (
     build_library,
@@ -61,11 +61,11 @@ import webui.library_db as library_db
 import webui.lookup as lookup
 import webui.i18n as i18n
 
-from translator.job import (
+from pytb.job import (
     list_supported_engines,
     list_engine_models,
 )
-from translator.model_lister import fetch_models
+from pytb.model_lister import fetch_models
 
 from flask import Blueprint
 
@@ -228,7 +228,7 @@ def api_config_save():
 
 @bp.post("/api/config/test-discord")
 def api_test_discord():
-    from translator.discord_notifier import DiscordNotifier
+    from pytb.discord_notifier import DiscordNotifier
 
     cfg = runtime.get("load_config")()
     discord_cfg = cfg.get("discord", {}) if isinstance(cfg, dict) else {}

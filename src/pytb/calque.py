@@ -20,7 +20,7 @@ never drift from what the job itself rejects.
 
 Usage::
 
-    from translator.calque import detect_hanviet_calque, find_calque_markers
+    from calque import detect_hanviet_calque, find_calque_markers
 
     detect_hanviet_calque(source_chapter, translated_chapter)
     # -> ['càn', 'đích', ...] when the output must be rejected, [] otherwise

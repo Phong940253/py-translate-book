@@ -17,21 +17,21 @@ from typing import Callable, Optional
 
 from ebooklib import epub
 
-from translator.translator import Translator, _TranslationStopped
-from translator.html_utils import detect_split_tag
-from translator.segmenter import (
+from .translator import Translator, _TranslationStopped
+from .html_utils import detect_split_tag
+from .segmenter import (
     DEFAULT_SEGMENT_MAX_CHARS,
     DEFAULT_SEGMENT_MAX_SEGMENTS,
 )
-from translator.epub_utils import (
+from .epub_utils import (
     iter_chapters,
     load_soup,
     normalize_names_in_book,
     normalize_names_in_html,
     save_epub,
 )
-from translator.discord_notifier import DiscordNotifier
-from translator.illustration import IllustrationManager
+from .discord_notifier import DiscordNotifier
+from .illustration import IllustrationManager
 
 # ---------------------------------------------------------------------------
 # Config / checkpoint helpers
@@ -147,9 +147,9 @@ def build_engine(
     model: Optional[str] = None,
 ):
     """Construct a TranslationEngine from config (mirrors the CLI factory)."""
-    from translator.engines.openai_engine import OpenAIEngine
-    from translator.engines.gemini_engine import GeminiEngine
-    from translator.engines.webai_engine import WebAIEngine
+    from .engines.openai_engine import OpenAIEngine
+    from .engines.gemini_engine import GeminiEngine
+    from .engines.webai_engine import WebAIEngine
 
     translation_cfg = config.get("translation", {}) if isinstance(config, dict) else {}
     common_custom_prompt = translation_cfg.get("custom_prompt")
@@ -206,7 +206,7 @@ def build_engine(
     # Dynamic OpenAI-compatible providers (Groq, DeepSeek, OpenRouter, Ollama, ...)
     # defined purely by a `type: openai_compatible` section in config.yaml.
     if isinstance(engine_key_cfg, dict) and engine_key_cfg.get("type") == "openai_compatible":
-        from translator.engines.compatible import OpenAICompatibleEngine
+        from .engines.compatible import OpenAICompatibleEngine
 
         base_url = engine_key_cfg.get("base_url")
         if not base_url:
@@ -263,7 +263,7 @@ def list_engine_models(config: dict, engine_name: str) -> list[str]:
     if isinstance(cfg, dict) and cfg.get("model"):
         return [str(cfg["model"])]
     if engine_name == "openai":
-        from translator.engines.openai_engine import DEFAULT_MODEL
+        from .engines.openai_engine import DEFAULT_MODEL
 
         return [DEFAULT_MODEL]
     if engine_name == "gemini":

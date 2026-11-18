@@ -1,4 +1,4 @@
-"""Offline tests for the shared translation orchestration (translator.job).
+"""Offline tests for the shared translation orchestration (pytb.job).
 
 No AI calls: a stub engine translates text in-process and we assert the
 orchestration (chapter loop, save_epub, checkpoint, stats, progress_cb) works.
@@ -17,14 +17,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ebooklib import epub
 import ebooklib
 
-from translator.job import (
+from pytb.job import (
     run_translation,
     _default_checkpoint_file,
     _load_checkpoint,
     _restore_existing_output_content,
 )
-from translator.epub_utils import iter_chapters
-from translator.engines.base import TranslationEngine
+from pytb.epub_utils import iter_chapters
+from pytb.engines.base import TranslationEngine
 
 
 class StubEngine(TranslationEngine):
@@ -97,7 +97,7 @@ class TestRunTranslationCore(unittest.TestCase):
         self.assertEqual(stats["chunks_translated"], engine.translated)
 
     def test_segment_request_size_defaults_to_2000(self):
-        from translator.segmenter import DEFAULT_SEGMENT_MAX_CHARS
+        from pytb.segmenter import DEFAULT_SEGMENT_MAX_CHARS
 
         self.assertEqual(DEFAULT_SEGMENT_MAX_CHARS, 2000)
         engine = RecordingEngine()

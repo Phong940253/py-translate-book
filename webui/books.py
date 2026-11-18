@@ -9,7 +9,7 @@ import time
 from ebooklib import epub
 
 from translator import paths
-from translator.epub_utils import iter_chapters, load_soup
+from pytb.epub_utils import iter_chapters, load_soup
 
 PROJECT_ROOT = paths.PROJECT_ROOT
 DEFAULT_LIBRARY_DIRS = paths.library_dirs()

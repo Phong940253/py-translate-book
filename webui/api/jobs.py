@@ -42,11 +42,12 @@ from flask import (
 )
 from werkzeug.serving import WSGIRequestHandler
 
-import webui.core_runner as core_runner
+import pytb.runner as core_runner
 from translator import paths
 import webui.config_schema as config_schema
-from webui.jobs import JobRegistry, LOG_TAIL_LINES
-from webui.config_store import load_config, mask_config, save_config_text, save_config_dict
+from pytb import tts
+from pytb.registry import JobRegistry, LOG_TAIL_LINES
+from pytb.config import load_config, mask_config, save_config_text, save_config_dict
 from webui import books as book_store
 from webui.books import (
     build_library,
@@ -59,11 +60,11 @@ import webui.library_db as library_db
 import webui.lookup as lookup
 import webui.i18n as i18n
 
-from translator.job import (
+from pytb.job import (
     list_supported_engines,
     list_engine_models,
 )
-from translator.model_lister import fetch_models
+from pytb.model_lister import fetch_models
 
 from flask import Blueprint
 
@@ -105,7 +106,7 @@ def api_job_rules(job_id):
             return jsonify({"error": "bad chapter"}), 400
 
     try:
-        from translator.global_rules import GlobalRulesManager
+        from pytb.global_rules import GlobalRulesManager
         mgr = GlobalRulesManager(rules_path)
         mgr.load()
         state = mgr.state
@@ -289,12 +290,12 @@ def api_job_chapters(job_id: str):
 
     voice = None
     audio: dict[int, dict] = {}
-    disk = getattr(reader.ENGINE, "disk", None)
+    disk = getattr(tts.ENGINE, "disk", None)
     try:
         # The engine only learns its default voice once the model is loaded, so
         # an early page load falls back to the job's own voice and then to the
         # preferred one -- the same key the pre-render wrote its bundles under.
-        voice = reader.ENGINE.resolve_voice(params.get("tts_voice") or None)
+        voice = tts.ENGINE.resolve_voice(params.get("tts_voice") or None)
         if not voice:
             voice = params.get("tts_voice") or getattr(reader, "_PREFERRED_VOICE", None)
         if disk is not None and chapters:

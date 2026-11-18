@@ -7,7 +7,7 @@ EPUB text is rewritten in place, every other archive entry is copied
 byte-for-byte (no ebooklib round-trip, so headings/nav stay untouched).
 
 Surfaces are applied longest-first, exactly like
-``translator.epub_utils.normalize_names_in_html``; a dry run prints the
+``pytb.epub_utils.normalize_names_in_html``; a dry run prints the
 effective count of every surface before anything is written.
 
 Usage
@@ -40,8 +40,23 @@ PROJECT_ROOT = os.path.dirname(
 )
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
+# The domain package now lives in src/ — make it importable when this script is
+# run directly (`python tools/qa/x.py`), matching docs/refactor-plan.md.
+import os as _os
+import sys as _sys
 
-from translator.epub_utils import normalize_names_in_html  # noqa: E402
+_root = _os.path.dirname(_os.path.abspath(__file__))
+while not _os.path.isfile(_os.path.join(_root, "pyproject.toml")):
+    _parent = _os.path.dirname(_root)
+    if _parent == _root:
+        break
+    _root = _parent
+for _path in (_root, _os.path.join(_root, "src")):
+    if _path not in _sys.path:
+        _sys.path.insert(0, _path)
+
+
+from pytb.epub_utils import normalize_names_in_html  # noqa: E402
 
 TEXT_SUFFIXES = (".xhtml", ".html", ".htm", ".ncx")
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")

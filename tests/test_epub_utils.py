@@ -1,4 +1,4 @@
-"""Offline unit tests for translator.epub_utils (no AI calls).
+"""Offline unit tests for pytb.epub_utils (no AI calls).
 
 Covers:
   TC-10 : save_epub injects new image items into the OPF manifest so readers
@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ebooklib import epub
 
-from translator.epub_utils import (
+from pytb.epub_utils import (
     _infer_media_type,
     _inject_manifest_entries,
     save_epub,
