@@ -561,6 +561,9 @@ character entry you add by hand (with `relations`) survives the next save.
 
 ### Maintenance tool (`names_tool.py`)
 
+The script lives in `tools/maintenance/names_tool.py`; the root file is a thin
+shim so every command below keeps working.
+
 ```bat
 python names_tool.py                # read-only report: characters, relations,
                                     # glossary, pending, dangling targets

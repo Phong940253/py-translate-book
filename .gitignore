@@ -135,3 +135,15 @@ opencode.json
 /.tmp*
 /tmp/
 /frontend/.tmp*
+
+# =====================
+# Runtime data (see docs/refactor-plan.md)
+# =====================
+/images/generated/
+/xet/
+/var/
+*.bak
+*.bak-*
+test.txt
+t.log
+manual_translation_queue.jsonl

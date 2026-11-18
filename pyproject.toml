@@ -1,0 +1,50 @@
+[build-system]
+# Packaging is declared now so the layout can move under src/ later without
+# touching tooling; nothing imports the package from site-packages yet.
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py-translate-book"
+version = "0.1.0"
+description = "Translate EPUB novels chapter by chapter, with a reader and a WebUI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "EbookLib>=0.18",
+    "beautifulsoup4>=4.12",
+    "requests>=2.0",
+    "undetected-chromedriver>=3.5",
+    "openai>=1.40",
+    "google-generativeai>=0.8,<0.9",
+    "tqdm>=4.66",
+    "PyYAML>=6.0",
+    "Flask>=3,<4",
+    "yt-dlp>=2024.1.1",
+]
+
+[project.optional-dependencies]
+test = ["playwright>=1.40"]
+
+[project.scripts]
+# `pip install -e .` then: pytb-web / pytb
+pytb = "apps.translate:main"
+pytb-web = "webui.app:main"
+
+[tool.setuptools]
+# The layout is still flat; keep the build empty instead of guessing packages.
+py-modules = []
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+exclude = ["frontend", "cache", "data", "var", "webui/static", "tools/mirrors", "tools/waf"]
+
+[tool.ruff.lint]
+# Start permissive: correctness rules only, so the config is useful today.
+select = ["E9", "F63", "F7", "F82", "W6"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F401", "F403", "F405"]
