@@ -61,7 +61,15 @@ async function openReaderWithSearch(browser, t, viewport) {
 
   await page.goto(`${baseUrl}read?path=test.epub&n=1`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("iframe");
-  await page.getByRole("button", { name: "Tìm trong sách" }).first().click();
+  // On a phone the search entry point lives in the tools sheet, not in the
+  // toolbar strip (seven 32px icons were a mis-tap generator).
+  const searchButton = page.getByRole("button", { name: "Tìm trong sách" }).first();
+  if (await searchButton.count()) {
+    await searchButton.click();
+  } else {
+    await page.getByTestId("reader-more").click();
+    await page.getByTestId("reader-menu").getByRole("button", { name: "Tìm trong sách" }).click();
+  }
   await page.waitForSelector('[role="dialog"]');
   await page.waitForTimeout(400); // let the opening animation finish
   return page;

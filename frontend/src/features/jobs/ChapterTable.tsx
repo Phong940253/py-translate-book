@@ -77,7 +77,58 @@ export function ChapterTable({ job }: { job: Job }) {
         </span>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-line">
+      {/* Below sm a 664px table inside a 314px viewport only scrolls sideways,
+          which hides the column headers and the actions. Phones get cards. */}
+      <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line sm:hidden" data-testid="chapter-cards">
+        {visible.map((row) => (
+          <li key={row.n} className="flex items-start gap-2 p-3">
+            <div className="min-w-0 flex-1">
+              <p className="flex items-center gap-2 text-xs text-faint">
+                <span className="tabular-nums">#{row.n}</span>
+                <span className={cn(
+                  "rounded-full border px-1.5 py-0.5 text-[11px] font-medium",
+                  row.translated
+                    ? "border-ok/25 bg-ok/12 text-ok"
+                    : "border-line bg-surface-2 text-faint",
+                )}>
+                  {row.translated ? t("Đã dịch") : t("Chưa dịch")}
+                </span>
+                {row.audio_pieces ? (
+                  <span className="inline-flex items-center gap-1 text-ok" title={`${row.audio_pieces} ${t("đoạn")} · ${formatBytes(row.audio_bytes)}`}>
+                    <Headphones className="h-3 w-3" /> {formatBytes(row.audio_bytes)}
+                  </span>
+                ) : null}
+              </p>
+              <p className="mt-1 line-clamp-2 text-sm text-ink">{row.title || "—"}</p>
+              <p className="mt-0.5 text-xs text-muted">{row.chars ? `${row.chars.toLocaleString()} ${t("ký tự")}` : ""}</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {row.translated && output ? (
+                <Link
+                  className="btn btn-secondary min-h-10 px-2.5 text-xs"
+                  to={`/read?path=${encodeURIComponent(output)}&n=${row.n}`}
+                  aria-label={t("Đọc chương này")}
+                  title={t("Đọc chương này")}
+                >
+                  <BookOpen className="h-4 w-4" />
+                </Link>
+              ) : null}
+              {job.params.input ? (
+                <Link
+                  className="btn btn-ghost min-h-10 px-2.5 text-xs"
+                  to={`/jobs/new?input=${encodeURIComponent(String(job.params.input))}&output=${encodeURIComponent(output)}&from=${row.n}`}
+                  aria-label={t("Dịch lại từ chương này")}
+                  title={t("Dịch lại từ chương này")}
+                >
+                  <RotateCcw className="h-4 w-4" />
+                </Link>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className="hidden overflow-x-auto rounded-xl border border-line sm:block">
         <table className="w-full min-w-[34rem] border-collapse text-xs">
           <thead className="bg-surface-2/60 text-left text-[11px] uppercase tracking-wide text-faint">
             <tr>

@@ -10,8 +10,10 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  Ellipsis,
   Headphones,
   Highlighter,
+  Keyboard,
   ListTree,
   Loader2,
   Maximize2,
@@ -179,6 +181,8 @@ export function ReaderPage() {
   const [chapter, setChapter] = useState<number | null>(null);
   const [frameReady, setFrameReady] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [ttsOpen, setTtsOpen] = useState(false);
   const [annOpen, setAnnOpen] = useState(false);
@@ -226,13 +230,14 @@ export function ReaderPage() {
   const toggleMusic = usePlayerStore((state) => state.toggle);
 
   type ReaderPanel = "toc" | "search" | "tts" | "annotations" | "settings";
-  const openPanel = useCallback((panel: ReaderPanel) => {
+  const openPanel = useCallback((panel: ReaderPanel | null) => {
     setTocOpen(panel === "toc");
     setSearchOpen(panel === "search");
     setTtsOpen(panel === "tts");
     setAnnOpen(panel === "annotations");
     setSettingsOpen(panel === "settings");
     if (panel === "toc") setTocQuery("");
+    if (panel === null) setShortcutsOpen(false);
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -901,23 +906,72 @@ export function ReaderPage() {
   }, [chapter, goChapter, settings.mode, total, tts]);
 
   useEffect(() => {
+    /**
+     * Keyboard shortcuts.
+     *
+     * Only the two arrows existed, which made the reader the one screen where a
+     * keyboard could not do what the buttons do. Space/T/N/"/" are what a
+     * reading app is expected to answer, and "?" lists them.
+     */
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (!chapter) return;
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        if (settings.mode === "page") turnPage(-1);
-        else goChapter(chapter - 1);
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        if (settings.mode === "page") turnPage(1);
-        else goChapter(chapter + 1);
+      switch (event.key) {
+        case "ArrowLeft":
+          event.preventDefault();
+          if (settings.mode === "page") turnPage(-1);
+          else goChapter(chapter - 1);
+          break;
+        case "ArrowRight":
+          event.preventDefault();
+          if (settings.mode === "page") turnPage(1);
+          else goChapter(chapter + 1);
+          break;
+        case "ArrowUp":
+          event.preventDefault();
+          goChapter(chapter - 1);
+          break;
+        case "ArrowDown":
+          event.preventDefault();
+          goChapter(chapter + 1);
+          break;
+        case " ":
+          event.preventDefault();
+          tts.toggle();
+          break;
+        case "t":
+        case "T":
+          event.preventDefault();
+          openPanel("toc");
+          break;
+        case "/":
+          event.preventDefault();
+          openPanel("search");
+          break;
+        case "n":
+        case "N":
+          event.preventDefault();
+          openPanel("annotations");
+          break;
+        case "?":
+          event.preventDefault();
+          setShortcutsOpen(true);
+          break;
+        case "Escape":
+          if (tocOpen || searchOpen || ttsOpen || annOpen || settingsOpen) {
+            event.preventDefault();
+            openPanel(null);
+          }
+          break;
+        default:
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [chapter, goChapter, settings.mode, turnPage]);
+  }, [annOpen, chapter, goChapter, searchOpen, settings.mode, settingsOpen, tocOpen, tts, ttsOpen, turnPage]);
 
   const filteredChapters = useMemo(() => {
     if (!meta) return [];
@@ -1156,38 +1210,44 @@ export function ReaderPage() {
           >
             {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
           </button>
+          <button
+            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label={t("Phím tắt")}
+            title={t("Phím tắt (?)")}
+          >
+            <Keyboard className="h-5 w-5" />
+          </button>
         </div>
       </header>
 
-      <div className="relative z-[100] flex h-10 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 sm:hidden">
+      <div className="relative z-[100] flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 sm:hidden">
         <button
-          className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
+          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter - 1)}
           disabled={chapter <= 1}
           aria-label={t("Chương trước")}
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="h-5 w-5" />
         </button>
         <div className="min-w-0 flex-1 truncate text-center text-[12px] text-muted">
           {chapterTitle(meta, chapter)} · {chapter}/{total}
         </div>
-        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("search")} aria-label={t("Tìm trong sách")}><Search className="h-4 w-4" /></button>
-        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("annotations")} aria-label="Ghi chú"><StickyNote className="h-4 w-4" /></button>
-        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("toc")} aria-label="Mục lục"><ListTree className="h-4 w-4" /></button>
         <button
-          className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
+          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter + 1)}
           disabled={chapter >= total}
           aria-label={t("Chương sau")}
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="h-5 w-5" />
         </button>
         <button
-          className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
-          onClick={() => void toggleFullscreen()}
-          aria-label={fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình")}
+          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label={t("Công cụ")}
+          data-testid="reader-more"
         >
-          {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          <Ellipsis className="h-5 w-5" />
         </button>
       </div>
 
@@ -1804,6 +1864,92 @@ export function ReaderPage() {
               </div>
               <button className="btn btn-ghost w-full text-xs" onClick={() => setSettings(defaultSettings)}><RotateCcw className="h-3.5 w-3.5" /> {t("Khôi phục mặc định")}</button>
             </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/*
+        The phone toolbar carried seven 32px icons in a 40px strip. Seven
+        targets that small are a mis-tap generator, and the strip still could not
+        fit TTS and settings. It keeps the two chapter arrows and puts the rest
+        in one sheet of full-width rows.
+      */}
+      <Dialog.Root open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm sm:hidden" />
+          <Dialog.Content
+            data-testid="reader-menu"
+            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl outline-none sm:hidden"
+          >
+            <div className="mb-2 flex items-center justify-between">
+              <Dialog.Title className="text-sm font-bold text-ink">{t("Công cụ")}</Dialog.Title>
+              <Dialog.Close asChild>
+                <button type="button" className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2" aria-label={t("Đóng")}>
+                  <X className="h-5 w-5" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+              {[
+                { label: t("Đọc aloud / TTS"), icon: Headphones, onClick: () => openPanel("tts") },
+                { label: t("Tìm trong sách"), icon: Search, onClick: () => openPanel("search") },
+                { label: t("Mục lục"), icon: ListTree, onClick: () => openPanel("toc") },
+                { label: t("Ghi chú & đánh dấu"), icon: StickyNote, onClick: () => openPanel("annotations") },
+                { label: t("Cài đặt đọc"), icon: Settings2, onClick: () => openPanel("settings") },
+                {
+                  label: fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình"),
+                  icon: fullscreen ? Minimize2 : Maximize2,
+                  onClick: () => void toggleFullscreen(),
+                },
+                { label: t("Phím tắt"), icon: Keyboard, onClick: () => setShortcutsOpen(true) },
+              ].map((item) => (
+                <Dialog.Close asChild key={item.label}>
+                  <button
+                    type="button"
+                    className="focus-ring flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
+                    onClick={item.onClick}
+                  >
+                    <item.icon className="h-4 w-4 shrink-0 text-muted" /> {item.label}
+                  </button>
+                </Dialog.Close>
+              ))}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm" />
+          <Dialog.Content
+            data-testid="reader-shortcuts"
+            className="fixed left-1/2 top-1/2 z-[131] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <Dialog.Title className="text-base font-semibold text-ink">{t("Phím tắt")}</Dialog.Title>
+              <Dialog.Close asChild>
+                <button type="button" className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2" aria-label={t("Đóng")}>
+                  <X className="h-4 w-4" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <dl className="divide-y divide-line text-sm">
+              {[
+                ["Space", t("Đọc / tạm dừng")],
+                ["← →", t("Trang trước / sau (hoặc chương)")],
+                ["↑ ↓", t("Chương trước / sau")],
+                ["T", t("Mục lục")],
+                ["/", t("Tìm trong sách")],
+                ["N", t("Ghi chú & đánh dấu")],
+                ["Esc", t("Đóng bảng đang mở")],
+                ["?", t("Danh sách phím tắt")],
+              ].map(([key, label]) => (
+                <div key={key} className="flex items-center justify-between gap-3 py-2">
+                  <dt><kbd className="rounded-md border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-ink">{key}</kbd></dt>
+                  <dd className="text-right text-muted">{label}</dd>
+                </div>
+              ))}
+            </dl>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
