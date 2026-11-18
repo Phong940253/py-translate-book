@@ -73,7 +73,7 @@ export function StatisticsPage() {
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">{t("Thống kê đọc")}</h1>
           <p className="mt-2 text-sm text-muted">{t("Theo dõi thói quen đọc trên thiết bị này.")}</p>
         </div>
-        <button type="button" className="btn btn-ghost text-red-400" onClick={reset}><Trash2 className="h-4 w-4" /> Xóa dữ liệu</button>
+        <button type="button" className="btn btn-ghost text-danger" onClick={reset}><Trash2 className="h-4 w-4" /> Xóa dữ liệu</button>
       </header>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -107,7 +107,7 @@ export function StatisticsPage() {
         {/* Plot area: Y ticks on their own column, bars, then the x labels in a
             separate row so a label can never sit on top of a bar. */}
         <div className="mt-6 flex gap-2">
-          <div className="flex h-48 w-12 shrink-0 flex-col justify-between pb-0 text-right text-[10px] leading-none text-faint">
+          <div className="flex h-48 w-12 shrink-0 flex-col justify-between pb-0 text-right text-[12px] leading-none text-faint">
             {scale.ticks.map((tick) => <span key={tick.value}>{tick.label}</span>)}
           </div>
           <div className="relative min-w-0 flex-1">
@@ -131,7 +131,7 @@ export function StatisticsPage() {
                       style={{ height: `${seconds ? height : 2}%` }}
                     />
                     {seconds ? (
-                      <span className="pointer-events-none absolute -top-1 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-medium text-ink shadow group-hover:block">
+                      <span className="pointer-events-none absolute -top-1 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-surface-3 px-1.5 py-0.5 text-[12px] font-medium text-ink shadow group-hover:block">
                         {formatReadingDuration(seconds)}
                       </span>
                     ) : null}
@@ -143,14 +143,14 @@ export function StatisticsPage() {
               {days.map((day, index) => (
                 <div key={day.key} className="min-w-0 flex-1 text-center">
                   {labels.includes(index) ? (
-                    <span className="block truncate text-[9px] leading-3 text-faint">{dayLabel(day.key, true)}</span>
+                    <span className="block truncate text-[11px] leading-3 text-faint">{dayLabel(day.key, true)}</span>
                   ) : null}
                 </div>
               ))}
             </div>
           </div>
         </div>
-        <p className="mt-3 text-[11px] text-faint">Trục dọc: thời gian đọc mỗi ngày (tối đa {formatReadingDuration(scale.top)}).</p>
+        <p className="mt-3 text-[12px] text-faint">Trục dọc: thời gian đọc mỗi ngày (tối đa {formatReadingDuration(scale.top)}).</p>
       </section>
 
       <section className="card overflow-hidden">
@@ -180,7 +180,7 @@ export function StatisticsPage() {
                         <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(2, book.percent)}%` }} />
                       </div>
                     </div>
-                    <div className="hidden shrink-0 text-right text-[11px] text-faint sm:block">
+                    <div className="hidden shrink-0 text-right text-[12px] text-faint sm:block">
                       <p>{t("Đọc lần cuối")}</p>
                       <p className="mt-0.5 text-muted">{dateTime(book.lastReadAt)}</p>
                       <p className="mt-1">~{formatReadingDuration(book.secondsPerChapter)}/chương</p>
@@ -196,7 +196,7 @@ export function StatisticsPage() {
                       {chapterRowsFor.length ? (
                         <div className="max-h-72 overflow-y-auto">
                           <table className="w-full text-left text-xs">
-                            <thead className="text-[10px] uppercase tracking-wide text-faint">
+                            <thead className="text-[11px] uppercase tracking-wide text-faint">
                               <tr>
                                 <th className="py-1 pr-2 font-medium">{t("Chương")}</th>
                                 <th className="py-1 pr-2 font-medium">Thời gian</th>
@@ -256,7 +256,7 @@ export function StatisticsPage() {
         ) : <div className="p-8 text-center text-sm text-muted">{t("Chưa có dữ liệu theo chương.")}</div>}
       </section>
 
-      <p className="flex items-center gap-2 text-[11px] text-faint">
+      <p className="flex items-center gap-2 text-[12px] text-faint">
         <RotateCcw className="h-3 w-3" /> Số liệu được lưu trên trình duyệt này (localStorage), mốc ngày {readingDayKey(Date.now())}.
       </p>
     </div>

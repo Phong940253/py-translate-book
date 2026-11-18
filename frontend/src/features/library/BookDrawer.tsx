@@ -7,9 +7,9 @@ import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
 
 const statusStyle: Record<string, string> = {
-  done: "bg-emerald-500/12 text-emerald-300 border-emerald-500/25",
-  partial: "bg-amber-500/12 text-amber-300 border-amber-500/25",
-  assumed: "bg-sky-500/12 text-sky-300 border-sky-500/25",
+  done: "bg-ok/12 text-ok border-ok/25",
+  partial: "bg-warning/12 text-warning border-warning/25",
+  assumed: "bg-info/12 text-info border-info/25",
   untranslated: "bg-surface-2 text-muted border-line",
 };
 
@@ -66,7 +66,7 @@ export function BookDrawer({
               <Dialog.Title className="line-clamp-2 text-base font-semibold text-ink">
                 {card.title || card.base_name}
               </Dialog.Title>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted">
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                 <span className={cn("rounded-full border px-2 py-0.5 font-medium", statusStyle[card.rank] ?? statusStyle.untranslated)}>
                   {statusLabel[card.rank] ?? card.rank}
                 </span>
@@ -76,7 +76,7 @@ export function BookDrawer({
                     <Headphones className="h-3 w-3" /> {card.audio.chapters} · {formatBytes(card.audio.bytes)}
                   </span>
                 ) : null}
-                {card.duplicate ? <span className="text-amber-300">{t("Trùng nội dung")}</span> : null}
+                {card.duplicate ? <span className="text-warning">{t("Trùng nội dung")}</span> : null}
               </p>
             </div>
             <Dialog.Close asChild>
@@ -138,7 +138,7 @@ export function BookDrawer({
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">{t("Lần dịch")}</h3>
                     <ul className="mt-2 space-y-1.5">
                       {(detail.data.jobs ?? []).map((job) => (
-                        <li key={job.id} className="flex items-center gap-2 text-[11px] text-muted">
+                        <li key={job.id} className="flex items-center gap-2 text-[12px] text-muted">
                           <Link className="font-mono text-accent hover:underline" to={`/jobs/${job.id}`}>
                             {job.id.slice(0, 8)}
                           </Link>
@@ -164,16 +164,16 @@ export function BookDrawer({
                     <ul className="mt-2 divide-y divide-line/60">
                       {chapters.map((chapter) => (
                         <li key={chapter.n} className="flex items-center gap-2 py-1.5">
-                          <span className="w-10 shrink-0 text-right font-mono text-[11px] text-faint">{chapter.n}</span>
+                          <span className="w-10 shrink-0 text-right font-mono text-[12px] text-faint">{chapter.n}</span>
                           <span className="min-w-0 flex-1 truncate text-[12px] text-ink" title={chapter.title}>
                             {chapter.title || t("Chương {n}", { n: chapter.n })}
                           </span>
                           {chapter.audio ? (
-                            <Headphones className="h-3 w-3 shrink-0 text-emerald-300" aria-label={t("Đã có audio")} />
+                            <Headphones className="h-3 w-3 shrink-0 text-ok" aria-label={t("Đã có audio")} />
                           ) : null}
                           {entryPath ? (
                             <Link
-                              className="shrink-0 text-[11px] text-accent hover:underline"
+                              className="shrink-0 text-[12px] text-accent hover:underline"
                               to={`/read?path=${encodeURIComponent(entryPath)}&n=${chapter.n}`}
                             >
                               {t("Đọc")}

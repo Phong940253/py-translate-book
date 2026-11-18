@@ -61,7 +61,7 @@ export function ContentSearch({
         </div>
       </div>
 
-      <p className="text-[11px] leading-5 text-muted">
+      <p className="text-[12px] leading-5 text-muted">
         {!active
           ? t("Ô tìm phía trên chỉ lọc theo tên sách. Bấm nút này để tìm trong toàn bộ nội dung — sẽ đọc lần lượt từng EPUB nên chạy nền và báo tiến độ.")
           : running
@@ -82,7 +82,7 @@ export function ContentSearch({
               >
                 {hit.title || hit.book_id} · {t("chương {n}", { n: hit.chapter })}
               </Link>
-              <p className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-muted">{hit.snippet}</p>
+              <p className="mt-0.5 line-clamp-2 text-[12px] leading-4 text-muted">{hit.snippet}</p>
             </li>
           ))}
         </ul>

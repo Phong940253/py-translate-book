@@ -60,7 +60,7 @@ function GroupCard({ group, values, onChange }: { group: ConfigGroup; values: Re
           <div key={field.path} className={field.kind === "text" ? "sm:col-span-2" : ""}>
             <label className="mb-2 block text-xs font-medium text-muted">{field.label_text}</label>
             <FieldInput field={field} value={values[field.path]} onChange={(value) => onChange(field.path, value)} />
-            <p className="mt-1 font-mono text-[10px] text-faint">{field.path}</p>
+            <p className="mt-1 font-mono text-[12px] text-faint">{field.path}</p>
           </div>
         ))}
       </div>
@@ -132,9 +132,9 @@ export function ConfigSettingsPage() {
         </div>
       </div>
 
-      {saved ? <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">{t("Đã lưu cài đặt.")}</div> : null}
+      {saved ? <div className="rounded-xl border border-ok/30 bg-ok/10 p-3 text-sm text-ok">{t("Đã lưu cài đặt.")}</div> : null}
       {save.isError ? (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+        <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
           {save.error instanceof Error ? save.error.message : t("Không lưu được cài đặt.")}
         </div>
       ) : null}

@@ -140,8 +140,8 @@ const pageThemes: Array<{ id: ReaderSettings["pageTheme"]; label: string; swatch
 
 const annotationColors: Array<{ id: Annotation["color"]; label: string; className: string }> = [
   { id: "yellow", label: t("Vàng"), className: "bg-yellow-400" },
-  { id: "green", label: t("Xanh lá"), className: "bg-emerald-400" },
-  { id: "blue", label: t("Xanh dương"), className: "bg-sky-400" },
+  { id: "green", label: t("Xanh lá"), className: "bg-ok" },
+  { id: "blue", label: t("Xanh dương"), className: "bg-info" },
   { id: "pink", label: t("Hồng"), className: "bg-pink-400" },
 ];
 
@@ -1083,7 +1083,7 @@ export function ReaderPage() {
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-ink">{meta.title}</div>
-          <div className="hidden truncate text-[11px] text-muted sm:block">
+          <div className="hidden truncate text-[12px] text-muted sm:block">
             {chapterTitle(meta, chapter)} · {chapter}/{total}
           </div>
         </div>
@@ -1167,7 +1167,7 @@ export function ReaderPage() {
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <div className="min-w-0 flex-1 truncate text-center text-[11px] text-muted">
+        <div className="min-w-0 flex-1 truncate text-center text-[12px] text-muted">
           {chapterTitle(meta, chapter)} · {chapter}/{total}
         </div>
         <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("search")} aria-label={t("Tìm trong sách")}><Search className="h-4 w-4" /></button>
@@ -1227,7 +1227,7 @@ export function ReaderPage() {
             {/* Start TTS from selected paragraph */}
             {selection.item != null ? (
               <button
-                className="focus-ring flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg bg-accent px-2 text-[11px] font-semibold text-accent-ink transition-transform hover:scale-105 active:scale-95"
+                className="focus-ring flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg bg-accent px-2 text-[12px] font-semibold text-accent-ink transition-transform hover:scale-105 active:scale-95"
                 onClick={() => {
                   tts.stop();
                   tts.speakFrom(selection.item!);
@@ -1283,7 +1283,7 @@ export function ReaderPage() {
           </button>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-ink">{tts.state === "paused" ? "Đã tạm dừng" : tts.state === "loading" ? "Đang chuẩn bị audio…" : "Đang đọc aloud"}</p>
-            <p className="truncate text-[11px] text-muted">Đoạn {currentParagraph || "…"} / {totalParagraphs || "…"} · {chapterTitle(meta, chapter)}</p>
+            <p className="truncate text-[12px] text-muted">Đoạn {currentParagraph || "…"} / {totalParagraphs || "…"} · {chapterTitle(meta, chapter)}</p>
           </div>
           <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => tts.seek(1)} aria-label={t("Đoạn sau")} title={t("Đoạn sau")}>
             <ChevronRight className="h-4 w-4" />
@@ -1331,7 +1331,7 @@ export function ReaderPage() {
                         )}
                         onClick={() => { goChapter(item.n); setTocOpen(false); }}
                       >
-                        <span className="mt-0.5 w-8 shrink-0 text-right text-[11px] tabular-nums text-faint">{item.n}</span>
+                        <span className="mt-0.5 w-8 shrink-0 text-right text-[12px] tabular-nums text-faint">{item.n}</span>
                         <span className="min-w-0">{item.title || `Chương ${item.n}`}</span>
                       </button>
                     </li>
@@ -1382,7 +1382,7 @@ export function ReaderPage() {
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="label">{t("Giọng đọc")}</span>
-                  <span className={cn("text-[11px]", tts.status?.state === "ready" ? "text-emerald-300" : "text-warning")}>
+                  <span className={cn("text-[12px]", tts.status?.state === "ready" ? "text-ok" : "text-warning")}>
                     {tts.status?.state === "ready" ? t("Sẵn sàng") : tts.status?.state === "loading" ? t("Đang nạp model…") : tts.status?.state === "error" ? t("Lỗi model") : t("Chưa nạp")}
                   </span>
                 </div>
@@ -1433,7 +1433,7 @@ export function ReaderPage() {
               <section className="rounded-xl border border-line bg-surface-2/50 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-ink">Cache TTS</h3>
-                  <span className="text-[11px] text-muted">{cacheStatus.data?.disk ? `${formatBytes(cacheStatus.data.disk.bytes || 0)} · ${cacheStatus.data.disk.files || 0} file` : "—"}</span>
+                  <span className="text-[12px] text-muted">{cacheStatus.data?.disk ? `${formatBytes(cacheStatus.data.disk.bytes || 0)} · ${cacheStatus.data.disk.files || 0} file` : "—"}</span>
                 </div>
                 {inspectCache.data ? (
                   <p className="mt-2 text-xs text-muted">Chương {chapter}: {inspectCache.data.cached}/{inspectCache.data.pieces} đoạn đã có cache.</p>
@@ -1461,10 +1461,10 @@ export function ReaderPage() {
                           >
                             <span className="w-10 shrink-0 tabular-nums">#{item.n}</span>
                             <span className="min-w-0 flex-1 truncate">{formatBytes(item.bytes || 0)}</span>
-                            <span className="shrink-0 tabular-nums text-emerald-300">{item.cached} đoạn</span>
+                            <span className="shrink-0 tabular-nums text-ok">{item.cached} đoạn</span>
                           </button>
                           <button
-                            className="focus-ring rounded-md p-1.5 text-faint hover:bg-red-500/10 hover:text-danger"
+                            className="focus-ring rounded-md p-1.5 text-faint hover:bg-danger/10 hover:text-danger"
                             title={`Xoá cache chương ${item.n}`}
                             aria-label={`Xoá cache chương ${item.n}`}
                             disabled={deleteCacheChapter.isPending}
@@ -1486,7 +1486,7 @@ export function ReaderPage() {
                 {showCachedChapters && chapterCacheQuery.isError ? <p className="mt-2 text-xs text-danger">{t("Không tải được danh sách chapter cache.")}</p> : null}
                 {cacheJob ? (
                   <div className="mt-3 space-y-2">
-                    <div className="flex items-center justify-between text-[11px] text-muted">
+                    <div className="flex items-center justify-between text-[12px] text-muted">
                       <span>
                         {cacheJob.state === "running"
                           ? (cacheJob.waiting_chapter
@@ -1498,7 +1498,7 @@ export function ReaderPage() {
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full bg-accent transition-all" style={{ width: `${cachePercent}%` }} /></div>
                     {cacheJob.state === "running" && cacheJob.active?.length ? (
-                      <ul className="space-y-0.5 text-[10px] text-muted">
+                      <ul className="space-y-0.5 text-[12px] text-muted">
                         {cacheJob.active.map((slot) => (
                           <li key={slot.slot}>
                             Máy {slot.slot}: chương {slot.ch} · đoạn {slot.piece}/{slot.pieces}
@@ -1510,11 +1510,11 @@ export function ReaderPage() {
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-end gap-2">
                   <label className="min-w-20 flex-1 space-y-1">
-                    <span className="text-[10px] uppercase tracking-wide text-faint">{t("Số chương")}</span>
+                    <span className="text-[11px] uppercase tracking-wide text-faint">{t("Số chương")}</span>
                     <input className="input min-h-8 py-1 text-xs" type="number" min={1} max={999} value={cacheChapters} onChange={(event) => setCacheChapters(clamp(Number(event.target.value) || 1, 1, 999))} />
                   </label>
                   <label className="min-w-20 flex-1 space-y-1" title={t("0 = tự động theo độ dài chương (tối đa 3)")}>
-                    <span className="text-[10px] uppercase tracking-wide text-faint">Số engine</span>
+                    <span className="text-[11px] uppercase tracking-wide text-faint">Số engine</span>
                     <input
                       className="input min-h-8 py-1 text-xs"
                       type="number"
@@ -1530,7 +1530,7 @@ export function ReaderPage() {
                   </label>
                   <button className="btn btn-secondary min-h-8 px-2 text-xs" onClick={() => startCache.mutate()} disabled={startCache.isPending || cacheJob?.state === "running"}>Pre-render</button>
                   <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>
-                  <button className="btn btn-ghost min-h-8 px-2 text-xs text-red-300" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>{t("Xoá")}</button>
+                  <button className="btn btn-ghost min-h-8 px-2 text-xs text-danger" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>{t("Xoá")}</button>
                 </div>
                 {cacheJob?.skipped_chapters?.length ? (
                   <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>
@@ -1560,7 +1560,7 @@ export function ReaderPage() {
                 {track ? (
                   <div className="mt-2 flex items-center gap-2 rounded-xl border border-line bg-surface-2/50 p-2">
                     <button className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button>
-                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-ink">{track.title}</p><p className="truncate text-[10px] text-faint">{track.artist || "Nhạc nền"}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-ink">{track.title}</p><p className="truncate text-[12px] text-faint">{track.artist || "Nhạc nền"}</p></div>
                   </div>
                 ) : <p className="mt-2 text-xs text-muted">{t("Chưa chọn bài. Mở thư viện nhạc để phát dưới giọng đọc.")}</p>}
                 {tracks.length ? (
@@ -1615,7 +1615,7 @@ export function ReaderPage() {
                     {searchResult.chapters.map((item) => (
                       <section key={item.n}>
                         <button className="flex w-full items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-left text-sm font-medium text-ink hover:bg-surface-3" onClick={() => gotoSearchHit(item.n)}>
-                          <span className="text-[11px] text-faint">{item.n}</span><span className="min-w-0 flex-1 truncate">{item.title}</span><span className="text-[11px] text-accent">{item.count}</span>
+                          <span className="text-[12px] text-faint">{item.n}</span><span className="min-w-0 flex-1 truncate">{item.title}</span><span className="text-[12px] text-accent">{item.count}</span>
                         </button>
                         <div className="mt-1 space-y-0.5">
                           {item.hits.map((hit) => (
@@ -1651,10 +1651,10 @@ export function ReaderPage() {
                         <span className={cn("mt-1 h-3 w-3 shrink-0 rounded-full", annotationColors.find((color) => color.id === ann.color)?.className || "bg-yellow-400")} />
                         <button className="min-w-0 flex-1 text-left" onClick={() => jumpToAnnotation(ann)}>
                           <p className="line-clamp-3 text-xs leading-5 text-ink">{ann.quote}</p>
-                          <p className="mt-1 text-[10px] text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
+                          <p className="mt-1 text-[12px] text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
                         </button>
                         <button className="text-faint hover:text-ink" onClick={() => { if (ann.id) { const note = window.prompt("Ghi chú", ann.note || ""); if (note !== null) editAnn.mutate({ ...ann, note }); } }} aria-label="Sửa ghi chú"><Highlighter className="h-3.5 w-3.5" /></button>
-                        <button className="text-faint hover:text-red-300" onClick={() => { if (ann.id && window.confirm("Xoá đánh dấu này?")) deleteAnn.mutate(ann.id); }} aria-label={t("Xoá")}><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button className="text-faint hover:text-danger" onClick={() => { if (ann.id && window.confirm("Xoá đánh dấu này?")) deleteAnn.mutate(ann.id); }} aria-label={t("Xoá")}><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                       {ann.note ? <p className="mt-2 whitespace-pre-wrap border-t border-line pt-2 text-xs leading-5 text-muted">{ann.note}</p> : null}
                     </article>
@@ -1677,7 +1677,7 @@ export function ReaderPage() {
             </div>
             <div className="mt-4">
               {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang hỏi AI…")}</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
-              {lookup.data?.engine ? <p className="mt-3 text-[11px] text-faint">Provider: {lookup.data.engine}</p> : null}
+              {lookup.data?.engine ? <p className="mt-3 text-[12px] text-faint">Provider: {lookup.data.engine}</p> : null}
             </div>
           </Dialog.Content>
         </Dialog.Portal>

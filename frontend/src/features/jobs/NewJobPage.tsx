@@ -424,7 +424,7 @@ export function NewJobPage() {
         ) : null}
 
         {mutation.isError ? (
-          <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+          <div className="flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{mutation.error instanceof Error ? mutation.error.message : t("Không tạo được job.")}</span>
           </div>

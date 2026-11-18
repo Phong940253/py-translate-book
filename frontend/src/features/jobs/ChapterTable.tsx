@@ -97,9 +97,9 @@ export function ChapterTable({ job }: { job: Job }) {
                 <td className="px-3 py-1.5 text-right tabular-nums text-muted">{row.chars ? row.chars.toLocaleString() : "—"}</td>
                 <td className="px-3 py-1.5">
                   <span className={cn(
-                    "rounded-full border px-1.5 py-0.5 text-[10px] font-medium",
+                    "rounded-full border px-1.5 py-0.5 text-[12px] font-medium",
                     row.translated
-                      ? "border-emerald-500/25 bg-emerald-500/12 text-emerald-300"
+                      ? "border-ok/25 bg-ok/12 text-ok"
                       : "border-line bg-surface-2 text-faint",
                   )}>
                     {row.translated ? t("Đã dịch") : t("Chưa dịch")}
@@ -107,16 +107,16 @@ export function ChapterTable({ job }: { job: Job }) {
                 </td>
                 <td className="px-3 py-1.5">
                   {row.audio_pieces ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] text-accent" title={`${row.audio_pieces} ${t("đoạn")} · ${formatBytes(row.audio_bytes)}`}>
+                    <span className="inline-flex items-center gap-1 text-[12px] text-accent" title={`${row.audio_pieces} ${t("đoạn")} · ${formatBytes(row.audio_bytes)}`}>
                       <Headphones className="h-3 w-3" /> {formatBytes(row.audio_bytes)}
                     </span>
-                  ) : <span className="text-[10px] text-faint">—</span>}
+                  ) : <span className="text-[12px] text-faint">—</span>}
                 </td>
                 <td className="px-3 py-1.5">
                   <div className="flex items-center justify-end gap-1">
                     {row.translated && output ? (
                       <Link
-                        className="btn btn-ghost min-h-7 px-2 text-[11px]"
+                        className="btn btn-ghost min-h-7 px-2 text-[12px]"
                         to={`/read?path=${encodeURIComponent(output)}&n=${row.n}`}
                         title={t("Đọc chương này")}
                       >
@@ -125,7 +125,7 @@ export function ChapterTable({ job }: { job: Job }) {
                     ) : null}
                     {job.params.input ? (
                       <Link
-                        className="btn btn-ghost min-h-7 px-2 text-[11px]"
+                        className="btn btn-ghost min-h-7 px-2 text-[12px]"
                         to={`/jobs/new?input=${encodeURIComponent(String(job.params.input))}&output=${encodeURIComponent(output)}&from=${row.n}`}
                         title={t("Dịch lại từ chương này")}
                       >

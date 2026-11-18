@@ -56,9 +56,9 @@ import { ContentSearch } from "./ContentSearch";
 const PAGE_SIZE = 24;
 
 const statusStyle: Record<string, string> = {
-  done: "bg-emerald-500/12 text-emerald-300 border-emerald-500/25",
-  partial: "bg-amber-500/12 text-amber-300 border-amber-500/25",
-  assumed: "bg-sky-500/12 text-sky-300 border-sky-500/25",
+  done: "bg-ok/12 text-ok border-ok/25",
+  partial: "bg-warning/12 text-warning border-warning/25",
+  assumed: "bg-info/12 text-info border-info/25",
   untranslated: "bg-surface-2 text-muted border-line",
 };
 
@@ -302,7 +302,7 @@ export function LibraryPage() {
             <HardDriveDownload className="h-4 w-4" />
             {copy.offline.manage}
             {offlineBooks.length ? (
-              <span className="ml-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+              <span className="ml-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[12px] font-semibold text-accent">
                 {offlineBooks.length}
               </span>
             ) : null}
@@ -333,7 +333,7 @@ export function LibraryPage() {
                   className="w-56 shrink-0 rounded-xl border border-line bg-surface-2/60 p-3 transition hover:border-accent/50 hover:bg-surface-2"
                 >
                   <p className="line-clamp-2 text-[13px] font-medium leading-5 text-ink">{card.title || card.base_name}</p>
-                  <p className="mt-1 text-[11px] text-muted">
+                  <p className="mt-1 text-[12px] text-muted">
                     {t("Chương {n}", { n: reading.chapter })}
                     {reading.pct ? ` · ${reading.pct}%` : ""}
                   </p>
@@ -420,7 +420,7 @@ export function LibraryPage() {
               aria-pressed={status === item.id}
             >
               {item.label}
-              <span className="ml-1.5 text-[10px] opacity-70">{item.count}</span>
+              <span className="ml-1.5 text-[12px] opacity-70">{item.count}</span>
             </button>
           ))}
           <span className="mx-1 h-4 w-px bg-line" />
@@ -476,7 +476,7 @@ export function LibraryPage() {
           <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => setSelected([])}>
             {t("Bỏ chọn")}
           </button>
-          <span className="ml-auto text-[11px] text-faint">
+          <span className="ml-auto text-[12px] text-faint">
             {t("Bulk dịch / pre-cache để sau: mỗi bản dịch chiếm nhiều RAM.")}
           </span>
         </div>
@@ -549,28 +549,28 @@ export function LibraryPage() {
                     <h2 className="line-clamp-2 text-base font-semibold leading-6 text-ink" title={card.title}>
                       {card.title || card.base_name}
                     </h2>
-                    <div className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted" title={entry?.name || card.base_name}>
+                    <div className="mt-1 line-clamp-2 text-[12px] leading-4 text-muted" title={entry?.name || card.base_name}>
                       {entry?.name || card.base_name}
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", statusStyle[cardStatus])}>
+                      <span className={cn("rounded-full border px-2 py-0.5 text-[12px] font-medium", statusStyle[cardStatus])}>
                         {statusLabel[cardStatus] || cardStatus}
                       </span>
                       {entry?.chapters ? (
-                        <span className="rounded-full bg-surface-3/70 px-2 py-0.5 text-[11px] text-faint">{entry.chapters} {t("chương")}</span>
+                        <span className="rounded-full bg-surface-3/70 px-2 py-0.5 text-[12px] text-faint">{entry.chapters} {t("chương")}</span>
                       ) : null}
                       {card.audio.chapters ? (
-                        <span className="flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-300" title={formatBytes(card.audio.bytes)}>
+                        <span className="flex items-center gap-1 rounded-full bg-ok/10 px-2 py-0.5 text-[12px] text-ok" title={formatBytes(card.audio.bytes)}>
                           <Headphones className="h-3 w-3" /> {card.audio.chapters}
                         </span>
                       ) : null}
                       {card.duplicate ? (
-                        <span className="rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300" title={t("Có file khác cùng nội dung")}>
+                        <span className="rounded-full border border-warning/25 bg-warning/10 px-2 py-0.5 text-[12px] text-warning" title={t("Có file khác cùng nội dung")}>
                           {t("Trùng")}
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-2 space-y-1 text-[10px] text-faint">
+                    <div className="mt-2 space-y-1 text-[12px] text-faint">
                       <p className="flex items-center gap-1.5"><CalendarDays className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.modified_at)}</p>
                       {card.read ? (
                         <p className="flex items-center gap-1.5 text-accent/80">
@@ -582,7 +582,7 @@ export function LibraryPage() {
                       <label className="mt-2 block">
                         <span className="sr-only">{t("Chọn phiên bản")}</span>
                         <select
-                          className="input min-h-8 rounded-lg border-line-strong bg-surface-2/80 py-1 text-[11px]"
+                          className="input min-h-8 rounded-lg border-line-strong bg-surface-2/80 py-1 text-[12px]"
                           value={entry?.path || ""}
                           onChange={(event) => setVersions((prev) => ({ ...prev, [card.book_id]: event.target.value }))}
                         >
@@ -628,7 +628,7 @@ export function LibraryPage() {
                       </button>
                     ) : saved?.complete ? (
                       <span
-                        className="flex min-h-9 items-center gap-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 text-xs font-medium text-emerald-300"
+                        className="flex min-h-9 items-center gap-1.5 rounded-lg border border-ok/25 bg-ok/10 px-3 text-xs font-medium text-ok"
                         title={`${copy.offline.done} · ${formatBytes(saved.bytes)}`}
                       >
                         <CircleCheck className="h-3.5 w-3.5" /> {copy.offline.done}
@@ -703,7 +703,7 @@ export function LibraryPage() {
             <div className="flex items-start gap-3 border-b border-line p-4 pr-12">
               <div className="min-w-0 flex-1">
                 <Dialog.Title className="truncate text-base font-semibold text-ink">{preview?.title || t("Xem trước")}</Dialog.Title>
-                <p className="mt-1 truncate font-mono text-[11px] text-muted">{preview?.name}</p>
+                <p className="mt-1 truncate font-mono text-[12px] text-muted">{preview?.name}</p>
               </div>
               <Dialog.Close asChild>
                 <button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}>
@@ -751,7 +751,7 @@ export function LibraryPage() {
             <div className="flex items-start gap-3 border-b border-line p-4 pr-12">
               <div className="min-w-0 flex-1">
                 <Dialog.Title className="text-base font-semibold text-ink">{copy.offline.manageTitle}</Dialog.Title>
-                <p className="mt-1 text-[11px] text-muted">
+                <p className="mt-1 text-[12px] text-muted">
                   {offlineBooks.length
                     ? `${offlineBooks.length} · ${copy.offline.total}: ${formatBytes(offlineTotal)}`
                     : copy.offline.empty}
@@ -772,7 +772,7 @@ export function LibraryPage() {
                     <li key={book.path} className="flex items-center gap-3 rounded-xl border border-line bg-surface-2 p-3">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-ink">{book.name}</p>
-                        <p className="mt-0.5 truncate text-[11px] text-faint">
+                        <p className="mt-0.5 truncate text-[12px] text-faint">
                           {formatBytes(book.bytes)} · {book.files} {copy.offline.files}
                           {book.updatedAt ? ` · ${copy.offline.updatedAt} ${new Date(book.updatedAt).toLocaleDateString()}` : ""}
                           {book.complete ? "" : ` · ${copy.offline.incomplete}`}

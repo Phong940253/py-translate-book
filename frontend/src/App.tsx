@@ -10,6 +10,7 @@ import { KeysPage } from "./features/config/KeysPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { IllustrationsPage } from "./features/illustrations/IllustrationsPage";
 import { JobPage } from "./features/jobs/JobPage";
+import { JobsPage } from "./features/jobs/JobsPage";
 import { NewJobPage } from "./features/jobs/NewJobPage";
 import { LibraryPage } from "./features/library/LibraryPage";
 import { MusicPage } from "./features/music/MusicPage";
@@ -54,6 +55,7 @@ export default function App() {
                 <Routes>
                   <Route element={<AppShell />}>
                     <Route index element={<DashboardPage />} />
+                    <Route path="jobs" element={<JobsPage />} />
                     <Route path="jobs/new" element={<NewJobPage />} />
                     <Route path="jobs/:id" element={<JobPage />} />
                     <Route path="library" element={<LibraryPage />} />

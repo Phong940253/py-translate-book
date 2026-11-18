@@ -71,7 +71,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             data-kind={item.kind}
             className={cn(
               "pointer-events-auto flex w-full max-w-md animate-scale-in items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm shadow-xl backdrop-blur",
-              item.kind === "success" && "border-emerald-500/40 bg-emerald-500/12 text-emerald-200",
+              item.kind === "success" && "border-ok/40 bg-ok/12 text-ok",
               item.kind === "error" && "border-danger/50 bg-danger/12 text-danger",
               item.kind === "info" && "border-line bg-surface/95 text-ink",
             )}

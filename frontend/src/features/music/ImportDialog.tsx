@@ -248,7 +248,7 @@ export function ImportDialog({ open, onOpenChange, onImported, onStarted }: Prop
           ) : null}
 
           {error ? (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <span className="break-words">{error}</span>
             </div>

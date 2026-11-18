@@ -156,8 +156,8 @@ export function KeysPage() {
         </p>
       </div>
 
-      {saved ? <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">{t("Đã lưu cấu hình.")}</div> : null}
-      {keys.isError ? <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{keys.error instanceof Error ? keys.error.message : "Không tải được cấu hình."}</div> : null}
+      {saved ? <div className="rounded-xl border border-ok/30 bg-ok/10 p-3 text-sm text-ok">{t("Đã lưu cấu hình.")}</div> : null}
+      {keys.isError ? <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">{keys.error instanceof Error ? keys.error.message : "Không tải được cấu hình."}</div> : null}
 
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
         {providers.map((provider) => {
@@ -167,14 +167,14 @@ export function KeysPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <KeyRound className="h-4 w-4 text-accent" />
                 <h2 className="font-semibold text-ink">{provider.name}</h2>
-                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted">{provider.type}</span>
-                <span className={cn("text-xs", provider.ready ? "text-emerald-300" : "text-warning")}>
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] text-muted">{provider.type}</span>
+                <span className={cn("text-xs", provider.ready ? "text-ok" : "text-warning")}>
                   {provider.ready ? (provider.needs_key ? t("Đã có key") : "Local") : t("Thiếu key")}
                 </span>
                 {provider.removable ? (
                   <button
                     type="button"
-                    className="btn btn-ghost ml-auto min-h-8 px-2 text-xs text-red-300"
+                    className="btn btn-ghost ml-auto min-h-8 px-2 text-xs text-danger"
                     onClick={() => {
                       if (window.confirm(`Xoá provider ${provider.name}?`)) remove.mutate(provider.name);
                     }}

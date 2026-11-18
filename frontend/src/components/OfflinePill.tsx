@@ -22,7 +22,7 @@ export function OfflinePill() {
         "fixed right-3 top-16 z-40 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium shadow-lg backdrop-blur",
         active
           ? "border-accent/40 bg-accent-soft text-accent"
-          : "border-amber-500/40 bg-amber-500/12 text-amber-300",
+          : "border-warning/40 bg-warning/12 text-warning",
       )}
     >
       {active ? (

@@ -1,4 +1,5 @@
 import type { Job, JobProgress, JobStatus } from "../../lib/api";
+import { t } from "../../lib/i18n";
 
 /** Clamp anything the API might send (undefined, null, NaN) into 0…100. */
 function asNumber(value: unknown): number {
@@ -40,4 +41,46 @@ export function bookName(job: Job | null | undefined): string {
   const output = String(params.output || params.input || "");
   const base = output.split(/[\\/]/).pop() || "job";
   return base.replace(/\.epub$/i, "");
+}
+
+const STATUS_LABEL: Record<JobStatus, string> = {
+  queued: "Đang chờ",
+  running: "Đang dịch",
+  done: "Hoàn tất",
+  error: "Lỗi",
+  stopped: "Đã dừng",
+  interrupted: "Gián đoạn",
+};
+
+/** Label in the current locale; a function so a language switch is not frozen at import. */
+export function jobStatusLabel(status: JobStatus): string {
+  return t(STATUS_LABEL[status] || status);
+}
+
+/** Text tone for a status word (badges add their own background). */
+export const jobStatusTone: Record<JobStatus, string> = {
+  queued: "text-info",
+  running: "text-warning",
+  done: "text-ok",
+  error: "text-danger",
+  stopped: "text-muted",
+  interrupted: "text-warning",
+};
+
+/** Good-looking badge classes for a status, shared by the job list and the job page. */
+export function jobStatusBadge(status: JobStatus): string {
+  switch (status) {
+    case "running":
+      return "border-warning/30 bg-warning/12 text-warning";
+    case "queued":
+      return "border-info/30 bg-info/12 text-info";
+    case "done":
+      return "border-ok/30 bg-ok/12 text-ok";
+    case "error":
+      return "border-danger/30 bg-danger/12 text-danger";
+    case "interrupted":
+      return "border-warning/30 bg-warning/12 text-warning";
+    default:
+      return "border-line bg-surface-2 text-muted";
+  }
 }

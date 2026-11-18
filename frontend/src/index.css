@@ -15,12 +15,14 @@
   --color-line-strong: #3a4657;
   --color-ink: #e8edf3;
   --color-muted: #9aa7b7;
-  --color-faint: #6f7d8f;
+  --color-faint: #8694a6;
   --color-accent: #2dd4bf;
   --color-accent-soft: #123a35;
   --color-accent-ink: #04211d;
   --color-danger: #f87171;
   --color-warning: #fbbf24;
+  --color-ok: #34d399;
+  --color-info: #38bdf8;
   --font-sans: "Be Vietnam Pro", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   /* Prefer fonts with full Vietnamese precomposed-glyph coverage.  Literata /
      Georgia can fall back per-glyph and visually split words like "đến". */
@@ -36,10 +38,15 @@ html[data-theme="light"] {
   --color-line-strong: #bcc8d6;
   --color-ink: #17202b;
   --color-muted: #5e6b7b;
-  --color-faint: #8491a1;
-  --color-accent: #0f9f8f;
+  --color-faint: #5c6979;
+  --color-accent: #0c7a6e;
   --color-accent-soft: #d9f5f0;
   --color-accent-ink: #ffffff;
+  /* status colours are used as text, so they must pass AA on a white page */
+  --color-danger: #b91c1c;
+  --color-warning: #a16207;
+  --color-ok: #047857;
+  --color-info: #0369a1;
 }
 
 html[data-theme="sepia"] {
@@ -51,10 +58,14 @@ html[data-theme="sepia"] {
   --color-line-strong: #bea987;
   --color-ink: #2c2419;
   --color-muted: #746451;
-  --color-faint: #96836c;
-  --color-accent: #a15c2a;
+  --color-faint: #6f5c45;
+  --color-accent: #925426;
   --color-accent-soft: #f0ddc7;
   --color-accent-ink: #ffffff;
+  --color-danger: #9f1239;
+  --color-warning: #855512;
+  --color-ok: #166534;
+  --color-info: #1e40af;
 }
 
 html[data-theme="black"] {
@@ -66,7 +77,7 @@ html[data-theme="black"] {
   --color-line-strong: #353b45;
   --color-ink: #f1f4f8;
   --color-muted: #a3acb9;
-  --color-faint: #77808d;
+  --color-faint: #7a8390;
   --color-accent: #38e0c8;
   --color-accent-soft: #0c2b27;
   --color-accent-ink: #031714;
@@ -81,7 +92,7 @@ html[data-theme="dark-sepia"] {
   --color-line-strong: #554633;
   --color-ink: #f0e5cf;
   --color-muted: #b6a486;
-  --color-faint: #88795f;
+  --color-faint: #9e8f75;
   --color-accent: #d3a66a;
   --color-accent-soft: #3a2b1d;
   --color-accent-ink: #21170d;
@@ -206,7 +217,7 @@ html[data-theme="deep-yellow"] {
   --color-line-strong: #453f1c;
   --color-ink: #f0e6c8;
   --color-muted: #c4a95a;
-  --color-faint: #7a6a38;
+  --color-faint: #978755;
   --color-accent: #c9a84c;
   --color-accent-soft: #1e1a08;
   --color-accent-ink: #0c0b07;

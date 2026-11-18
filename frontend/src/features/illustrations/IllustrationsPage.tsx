@@ -47,7 +47,7 @@ export function IllustrationsPage() {
               <div className="aspect-[3/4] overflow-hidden bg-surface-2">
                 <img src={image.url} alt={image.name} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
               </div>
-              <div className="truncate px-3 py-2 font-mono text-[11px] text-muted">{image.name}</div>
+              <div className="truncate px-3 py-2 font-mono text-[12px] text-muted">{image.name}</div>
             </button>
           ))}
         </div>

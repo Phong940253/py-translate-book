@@ -64,7 +64,7 @@ export function AdvancedConfigPage() {
         </div>
       </div>
 
-      <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+      <div className="flex items-start gap-3 rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm text-warning">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
         <p>{t("YAML sai định dạng sẽ bị từ chối và file cũ được giữ nguyên. Mỗi lần lưu thành công đều tạo backup")} <code>config.yaml.bak</code>.</p>
       </div>

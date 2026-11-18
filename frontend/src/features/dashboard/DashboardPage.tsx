@@ -21,12 +21,12 @@ const jobLabel: Record<JobStatus, string> = {
 };
 
 const jobTone: Record<JobStatus, string> = {
-  queued: "text-sky-300",
-  running: "text-amber-300",
-  done: "text-emerald-300",
-  error: "text-red-300",
+  queued: "text-info",
+  running: "text-warning",
+  done: "text-ok",
+  error: "text-danger",
   stopped: "text-muted",
-  interrupted: "text-orange-300",
+  interrupted: "text-warning",
 };
 
 function jobPercent(progress: Record<string, unknown>) {
@@ -121,9 +121,14 @@ export function DashboardPage() {
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line p-5">
           <h2 className="flex items-center gap-2 text-base font-semibold text-ink"><Activity className="h-4 w-4 text-accent" /> {t("Job gần đây")}</h2>
-          <Link to="/jobs/new" className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
-            {t("Tạo job")} <PlusCircle className="h-4 w-4" />
-          </Link>
+          <div className="flex items-center gap-3">
+            <Link to="/jobs" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink hover:underline">
+              {t("Tất cả job")} <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link to="/jobs/new" className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+              {t("Tạo job")} <PlusCircle className="h-4 w-4" />
+            </Link>
+          </div>
         </div>
         {jobsQuery.isLoading ? (
           <div className="flex items-center gap-3 p-6 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang tải job…")}</div>
@@ -134,20 +139,20 @@ export function DashboardPage() {
               return (
                 <li key={job.id}>
                   <Link to={`/jobs/${job.id}`} className="flex min-w-0 items-center gap-3 px-5 py-3 transition hover:bg-surface-2/60">
-                    <span className={cn("h-2 w-2 shrink-0 rounded-full", job.status === "running" ? "bg-amber-400" : job.status === "done" ? "bg-emerald-400" : job.status === "error" ? "bg-red-400" : "bg-line-strong")} />
+                    <span className={cn("h-2 w-2 shrink-0 rounded-full", job.status === "running" ? "bg-warning" : job.status === "done" ? "bg-ok" : job.status === "error" ? "bg-danger" : "bg-line-strong")} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <div className="min-w-0">
                           <span className="block truncate text-sm font-medium text-ink">{fileName(job.params.input) || job.id}</span>
-                          {job.params.description ? <span className="block truncate text-[11px] text-faint">{job.params.description}</span> : null}
+                          {job.params.description ? <span className="block truncate text-[12px] text-faint">{job.params.description}</span> : null}
                         </div>
-                        <span className={cn("shrink-0 text-[11px]", jobTone[job.status])}>{jobLabel[job.status] || job.status}</span>
+                        <span className={cn("shrink-0 text-[12px]", jobTone[job.status])}>{jobLabel[job.status] || job.status}</span>
                       </div>
                       <div className="mt-1 flex items-center gap-2">
                         <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2">
                           <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
                         </div>
-                        <span className="shrink-0 text-[10px] tabular-nums text-faint">{pct}%</span>
+                        <span className="shrink-0 text-[12px] tabular-nums text-faint">{pct}%</span>
                       </div>
                     </div>
                     <ArrowRight className="h-4 w-4 shrink-0 text-faint" />
@@ -193,7 +198,7 @@ export function DashboardPage() {
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-ink">{group.title || group.base_name}</div>
                     <div className="truncate text-xs text-muted">{entry?.name || group.base_name}</div>
-                    <div className="mt-1 flex items-center gap-1 text-[10px] text-faint">
+                    <div className="mt-1 flex items-center gap-1 text-[12px] text-faint">
                       <Clock3 className="h-3 w-3" />
                       {recent.find((item) => item.path === entry?.path)
                         ? `Đọc ${formatVisitedDate(recent.find((item) => item.path === entry?.path)?.visitedAt)}`

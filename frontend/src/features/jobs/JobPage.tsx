@@ -49,12 +49,12 @@ const statusLabel: Record<JobStatus, string> = {
 };
 
 const statusStyle: Record<JobStatus, string> = {
-  queued: "border-sky-500/30 bg-sky-500/10 text-sky-300",
-  running: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-  done: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  error: "border-red-500/30 bg-red-500/10 text-red-300",
+  queued: "border-info/30 bg-info/10 text-info",
+  running: "border-warning/30 bg-warning/10 text-warning",
+  done: "border-ok/30 bg-ok/10 text-ok",
+  error: "border-danger/30 bg-danger/10 text-danger",
   stopped: "border-line bg-surface-2 text-muted",
-  interrupted: "border-orange-500/30 bg-orange-500/10 text-orange-300",
+  interrupted: "border-warning/30 bg-warning/10 text-warning",
 };
 
 function statusTone(status: JobStatus) {
@@ -65,7 +65,7 @@ const percent = jobPercent;
 
 function JsonBlock({ value }: { value: unknown }) {
   return (
-    <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 font-mono text-[11px] leading-5 text-muted">
+    <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 font-mono text-[12px] leading-5 text-muted">
       {JSON.stringify(value ?? null, null, 2)}
     </pre>
   );
@@ -391,7 +391,7 @@ export function JobPage() {
             <span className={cn("rounded-full border px-2.5 py-1 text-xs font-medium", statusTone(job.status))}>
               {statusLabel[job.status] || job.status}
             </span>
-            <span className="text-[11px] text-faint">
+            <span className="text-[12px] text-faint">
               {connection === "live" ? t("SSE trực tiếp") : connection === "polling" ? t("Đang đồng bộ định kỳ") : t("Đang kết nối…")}
             </span>
           </div>
@@ -604,10 +604,10 @@ export function JobPage() {
           {tab === "diff" ? (
             diff?.lines?.length ? (
               <div className="overflow-auto rounded-xl bg-surface-2 p-3 font-mono text-xs leading-6">
-                <div className="mb-2 text-[11px] text-faint">+{diff.added_words || 0} từ · −{diff.removed_words || 0} từ</div>
+                <div className="mb-2 text-[12px] text-faint">+{diff.added_words || 0} từ · −{diff.removed_words || 0} từ</div>
                 {diff.lines.map((line, index) => (
-                  <div key={index} className={line.kind === "ins" ? "text-emerald-300" : line.kind === "del" ? "text-red-300" : "text-muted"}>
-                    {line.parts?.map((part, partIndex) => <span key={partIndex} className={part.op === "ins" ? "bg-emerald-500/15" : part.op === "del" ? "bg-red-500/15" : ""}>{part.text}</span>)}
+                  <div key={index} className={line.kind === "ins" ? "text-ok" : line.kind === "del" ? "text-danger" : "text-muted"}>
+                    {line.parts?.map((part, partIndex) => <span key={partIndex} className={part.op === "ins" ? "bg-ok/15" : part.op === "del" ? "bg-danger/15" : ""}>{part.text}</span>)}
                   </div>
                 ))}
               </div>
@@ -615,7 +615,7 @@ export function JobPage() {
           ) : null}
           {tab === "side" ? (
             <div className="space-y-3">
-              <p className="text-[11px] text-faint">
+              <p className="text-[12px] text-faint">
                 Nguồn/Bản dịch bên dưới là <strong>markup trong file</strong> (để so
                 tag, koboSpan). Model <strong>{t("không")}</strong> nhận phần này — nó chỉ
                 nhận text đã đánh số, xem ô “Đã gửi model”.
@@ -627,11 +627,11 @@ export function JobPage() {
               <div className="grid gap-3 lg:grid-cols-2">
                 <div>
                   <p className="label mb-2">{t("Đã gửi model")}</p>
-                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-emerald-200">{currentChunk?.payload || "—"}</pre>
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-ok">{currentChunk?.payload || "—"}</pre>
                 </div>
                 <div>
                   <p className="label mb-2">{t("Model trả về")}</p>
-                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-sky-200">{currentChunk?.answer || "—"}</pre>
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-info">{currentChunk?.answer || "—"}</pre>
                 </div>
               </div>
             </div>
@@ -643,9 +643,9 @@ export function JobPage() {
         <div className="mb-3 flex items-center gap-2 border-b border-line pb-3">
           <Terminal className="h-4 w-4 text-accent" />
           <h2 className="text-sm font-semibold text-ink">Log</h2>
-          <span className="ml-auto text-[11px] text-faint">{logs.length} dòng gần nhất</span>
+          <span className="ml-auto text-[12px] text-faint">{logs.length} dòng gần nhất</span>
         </div>
-        <pre ref={logRef} className="h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-4 font-mono text-[11px] leading-5 text-muted">
+        <pre ref={logRef} className="h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-4 font-mono text-[12px] leading-5 text-muted">
           {logs.length ? logs.join("\n") : t("Đang chờ log…")}
         </pre>
       </section>
@@ -670,7 +670,7 @@ export function JobPage() {
           ))}
         </dl>
         {job.result ? <div className="mt-4 border-t border-line pt-4"><p className="label mb-2">{t("Kết quả")}</p><JsonBlock value={job.result} /></div> : null}
-        {job.error ? <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300">{job.error}</p> : null}
+        {job.error ? <p className="mt-4 rounded-xl border border-danger/30 bg-danger/10 p-3 text-xs text-danger">{job.error}</p> : null}
       </section>
 
       <div className="flex justify-end">

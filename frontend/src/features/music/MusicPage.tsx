@@ -346,7 +346,7 @@ export function MusicPage() {
                     </button>
                     <span className="shrink-0 text-xs tabular-nums text-faint">{formatDuration(track.duration)}</span>
                     <button
-                      className={cn("focus-ring rounded-lg p-2", track.favorite ? "text-red-500" : "text-faint hover:text-red-500")}
+                      className={cn("focus-ring rounded-lg p-2", track.favorite ? "text-danger" : "text-faint hover:text-danger")}
                       onClick={() => updateMutation.mutate({ id: track.id, patch: { favorite: !track.favorite } })}
                       aria-label={track.favorite ? t("Bỏ yêu thích") : t("Yêu thích")}
                     >
@@ -365,7 +365,7 @@ export function MusicPage() {
                       </button>
                       {playlistFor === track.id ? (
                         <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-line bg-surface p-1 shadow-2xl">
-                          <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">{t("Playlist của bài này")}</p>
+                          <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-faint">{t("Playlist của bài này")}</p>
                           {playlists.filter((item) => item.id !== ALL && item.id !== FAVORITES).length ? (
                             playlists
                               .filter((item) => item.id !== ALL && item.id !== FAVORITES)
@@ -390,12 +390,12 @@ export function MusicPage() {
                                     }}
                                   >
                                     <span className="truncate">{t(item.label)}</span>
-                                    <span className="text-[10px]">{member ? "✓" : item.count}</span>
+                                    <span className="text-[12px]">{member ? "✓" : item.count}</span>
                                   </button>
                                 );
                               })
                           ) : (
-                            <p className="px-2 py-2 text-[11px] text-faint">{t("Chưa có playlist nào.")}</p>
+                            <p className="px-2 py-2 text-[12px] text-faint">{t("Chưa có playlist nào.")}</p>
                           )}
                           <button
                             type="button"
@@ -434,7 +434,7 @@ export function MusicPage() {
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
-                      className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-faint opacity-100 hover:bg-red-500/10 hover:text-danger sm:opacity-0 sm:group-hover:opacity-100"
+                      className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-faint opacity-100 hover:bg-danger/10 hover:text-danger sm:opacity-0 sm:group-hover:opacity-100"
                       onClick={() => {
                         if (window.confirm(`${copy.music.removeConfirm}\n\n${track.title}`)) deleteMutation.mutate(track);
                       }}

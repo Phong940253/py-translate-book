@@ -422,7 +422,7 @@ export function MusicPlayer() {
               onChange={(event) => setVolume(Number(event.target.value) / 100)}
               aria-label={t("Âm lượng nhạc")}
             />
-            <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-muted">{Math.round(volume * 100)}%</span>
+            <span className="w-8 shrink-0 text-right text-[12px] tabular-nums text-muted">{Math.round(volume * 100)}%</span>
             <button
               className={cn("focus-ring rounded-lg p-2 text-faint", shuffle && "bg-accent-soft text-accent")}
               onClick={() => setShuffle(!shuffle)}
