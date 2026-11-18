@@ -1,0 +1,10 @@
+"""HTTP layer: one blueprint per area, registered by ``webui.app.create_app``."""
+
+from webui.api import books, config, jobs, library, misc, reader
+
+BLUEPRINTS = (jobs.bp, library.bp, reader.bp, books.bp, config.bp, misc.bp)
+
+
+def register_all(app) -> None:
+    for bp in BLUEPRINTS:
+        app.register_blueprint(bp)

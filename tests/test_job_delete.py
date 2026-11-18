@@ -86,11 +86,11 @@ class TestDeleteApiShape(unittest.TestCase):
         import pathlib
 
         here = pathlib.Path(__file__).resolve().parent.parent
-        source = (here / "webui" / "app.py").read_text(encoding="utf-8")
-        start = source.index('@app.delete("/api/jobs/<job_id>")')
-        end = source.index('@app.post("/api/jobs/<job_id>/resume")')
+        source = (here / "webui" / "api" / "jobs.py").read_text(encoding="utf-8")
+        start = source.index('@bp.delete("/api/jobs/<job_id>")')
+        end = source.index('@bp.post("/api/jobs/<job_id>/resume")')
         handler = source[start:end]
-        self.assertIn("registry.delete(job_id)", handler)
+        self.assertIn("registry().delete(job_id)", handler)
         self.assertIn('("running", "queued")', handler)
         self.assertIn("409", handler)
 
