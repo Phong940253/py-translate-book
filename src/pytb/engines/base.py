@@ -198,6 +198,8 @@ class TranslationEngine(ABC):
             "   names as in section 1. Only state a relationship the text actually makes explicit,\n"
             "   e.g. bố con, vợ chồng, hàng xóm, bạn thân, thanh mai trúc mã, người yêu,\n"
             "   đồng nghiệp, sư phụ - đồ đệ. Optional detail after a colon: 'A -> B: bạn thân: cùng bàn'.\n"
+            "   State the relationship as it stands in THIS chapter: when it changed since an\n"
+            "   earlier chapter (bạn thân -> người yêu -> vợ chồng), write the current one.\n"
             "Rules must be role-specific: do not mix first-person self-reference with second-person address forms.\n"
             "Keep total output under 30 lines.\n\n"
             "Chapter excerpt:\n"
