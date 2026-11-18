@@ -29,6 +29,8 @@ from ..segmenter import (
 )
 
 class NamesMixin:
+    """Chapter name analysis, the glossary budget and the prompt block."""
+
     def _analyze_chapter_consistency(
         self, content: str, chapter_number: int | None = None
     ) -> str:

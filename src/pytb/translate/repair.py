@@ -42,6 +42,8 @@ from .common import (  # noqa: F401  (shared thresholds)
 )
 
 class RepairMixin:
+    """Rejecting and repairing a model answer before it reaches the book."""
+
     @staticmethod
     def _normalize_model_output(output: str, source_text: str) -> str:
         if not output:

@@ -1,9 +1,9 @@
 {
   "broad_except": 76,
-  "large_modules": 2,
+  "large_modules": 0,
   "long_functions": 24,
   "print_calls": 9,
   "silent_except": 14,
   "todo_comments": 0,
-  "undocumented": 29
+  "undocumented": 26
 }

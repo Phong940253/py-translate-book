@@ -22,5 +22,7 @@ from tests import (  # noqa: F401  (so discovery via this module still runs them
     test_webui_library,
     test_webui_pages,
     test_webui_reader,
-    test_webui_tts,
+    test_webui_tts_cache,
+    test_webui_tts_prerender,
+    test_webui_tts_stream,
 )

@@ -50,6 +50,8 @@ from .common import (  # noqa: F401  (shared thresholds)
 )
 
 class ChunksMixin:
+    """Chunk mode and its retry ladder (the legacy path)."""
+
     def _translate_chunk(
         self,
         text: str,

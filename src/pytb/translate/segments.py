@@ -38,6 +38,8 @@ from .common import (  # noqa: F401  (shared thresholds)
 )
 
 class SegmentsMixin:
+    """Segment mode: numbered text in, numbered text out, HTML rebuilt here."""
+
     def translate_html(
         self,
         soup,

@@ -269,10 +269,26 @@ Hai phát hiện thật khi làm 4d/5:
   `long_functions 24`, `large_modules 2`, `todo_comments 0`. Test chỉ cho phép
   giảm, không cho tăng; chạy `--write` khi số giảm để khoá lại.
 
-Còn lại của GĐ4: `webui/reader.py` (1 379) vẫn > 1 200 và `test_webui_tts.py`
-(1 495) > 800 — bước tiếp theo là tách phần EPUB/sanitize của `reader.py` sang
-`pytb_web/reader_service.py` và chia `test_webui_tts.py` theo cache / pre-render /
-stream.
+Hoàn tất GĐ4 (commit sau `2f4136f`):
+
+| Tệp trước | Sau |
+|---|---|
+| `webui/reader.py` 1 361 | `reader.py` 127 (shim) + `reader_page.py` 513 + `reader_book.py` 600 + `reader_state.py` 118 + `reader_anns.py` 107 |
+| `tests/test_webui_tts.py` 1 500 | `test_webui_tts_stream.py` 557 + `test_webui_tts_cache.py` 520 + `test_webui_tts_prerender.py` 504 + `test_webui_tts.py` 12 (shim) |
+| `src/pytb/global_rules.py` 1 977 | `global_rules.py` 119 (shim) + `rules/text.py` 551 + `rules/store.py` 950 + `rules/analysis.py` 251 + `rules/prompt.py` 144 |
+
+Không còn tệp `.py` nào > 1 200 dòng (`large_modules = 0` trong ratchet), và mỗi
+module test < 850 dòng. Ba điểm cần nhớ khi đọc lại:
+
+* Shim phải giữ **cả** stdlib mà test chạm tới: `webui.reader.os` (test patch
+  `reader.os.walk`/`cpu_count` để đếm số lần duyệt store) và
+  `pytb.global_rules.threading`/`os` (dùng trong `__init__`). Đây là cái giá của
+  re-export thay vì di chuyển thật.
+* Biến trạng thái dùng chung (`_CACHE`, `_CACHE_LOCK`, `_ANN_LOCK`) chỉ được
+  định nghĩa **một lần**; module nào dùng thì import, nếu không mỗi bản sao sẽ
+  khoá riêng và LRU đếm sai.
+* `_atomic_write` nằm ở `reader_state.py` nhưng `reader_anns.py` cũng ghi file,
+  nên nó được import chứ không copy.
 
 ## 6. Bảng di chuyển tóm tắt
 
