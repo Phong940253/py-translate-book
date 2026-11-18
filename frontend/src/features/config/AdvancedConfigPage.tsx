@@ -4,8 +4,10 @@ import { Link } from "react-router-dom";
 import { Bell, FileCode2, Loader2, Save, ShieldAlert } from "lucide-react";
 import { getAdvancedConfig, saveAdvancedConfig, testDiscord } from "../../lib/api";
 import { t } from "../../lib/i18n";
+import { errorMessage, useToast } from "../../lib/toast";
 
 export function AdvancedConfigPage() {
+  const toast = useToast();
   const config = useQuery({ queryKey: ["advanced-config"], queryFn: getAdvancedConfig });
   const [text, setText] = useState("");
   const [message, setMessage] = useState("");
@@ -19,13 +21,24 @@ export function AdvancedConfigPage() {
     onSuccess: (data) => {
       setText(data.text);
       setMessage(t("Đã lưu config.yaml (backup: config.yaml.bak)."));
+      toast.success(t("Đã lưu config.yaml."));
     },
-    onError: (error) => setMessage(error instanceof Error ? error.message : t("Không lưu được config.")),
+    onError: (error) => {
+      setMessage(error instanceof Error ? error.message : t("Không lưu được config."));
+      toast.error(errorMessage(error, t("Không lưu được config.")));
+    },
   });
   const discord = useMutation({
     mutationFn: testDiscord,
-    onSuccess: (data) => setMessage(data.success ? t("Đã gửi thông báo Discord thử.") : t("Gửi Discord thất bại — kiểm tra webhook.")),
-    onError: (error) => setMessage(error instanceof Error ? error.message : t("Gửi Discord thất bại.")),
+    onSuccess: (data) => {
+      const text = data.success ? t("Đã gửi thông báo Discord thử.") : t("Gửi Discord thất bại — kiểm tra webhook.");
+      setMessage(text);
+      (data.success ? toast.success : toast.error)(text);
+    },
+    onError: (error) => {
+      setMessage(error instanceof Error ? error.message : t("Gửi Discord thất bại."));
+      toast.error(errorMessage(error, t("Gửi Discord thất bại.")));
+    },
   });
 
   if (config.isLoading) {

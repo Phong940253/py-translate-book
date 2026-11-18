@@ -14,6 +14,7 @@ import {
   Languages,
   LibraryBig,
   Loader2,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -269,6 +270,13 @@ export function LibraryPage() {
             const showVersion = group.entries.length > 1;
             const dl = entry ? offlineProgress[entry.path] : undefined;
             const saved = entry ? offlineBooks.find((book) => book.path === entry.path) : undefined;
+            // The output with the furthest checkpoint: "continue this one" is
+            // the only action a half-translated book needs.
+            const resumeTarget = group.source
+              ? group.translations
+                .filter((item) => (item.progress?.chapter || 0) > 0 && item.status !== "done")
+                .sort((a, b) => (b.progress?.chapter || 0) - (a.progress?.chapter || 0))[0]
+              : undefined;
             return (
               <article key={group.base_name} className="group relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-gradient-to-br from-surface via-surface to-surface-2/60 shadow-lg shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:border-accent/40 hover:shadow-xl hover:shadow-black/20">
                 <div className="flex min-w-0 gap-4 p-4 pb-3">
@@ -363,7 +371,16 @@ export function LibraryPage() {
                         to={`/jobs/new?input=${encodeURIComponent(group.source.path)}`}
                         title={t("Tạo job dịch từ bản gốc")}
                       >
-                        <Languages className="h-3.5 w-3.5" /> Dịch
+                        <Languages className="h-3.5 w-3.5" /> {t("Dịch")}
+                      </Link>
+                    ) : null}
+                    {group.source && resumeTarget ? (
+                      <Link
+                        className="btn btn-secondary min-h-9 w-fit flex-none px-3 text-xs"
+                        to={`/jobs/new?input=${encodeURIComponent(group.source.path)}&output=${encodeURIComponent(resumeTarget.path)}&from=${resumeTarget.progress!.chapter + 1}`}
+                        title={t("Tiếp tục bản dịch dở từ checkpoint")}
+                      >
+                        <Play className="h-3.5 w-3.5" /> {t("Tiếp chương {n}", { n: resumeTarget.progress!.chapter + 1 })}
                       </Link>
                     ) : null}
                   </div>

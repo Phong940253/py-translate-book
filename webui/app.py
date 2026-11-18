@@ -1139,6 +1139,105 @@ def api_job_state(job_id: str):
     })
 
 
+@app.get("/api/jobs/<job_id>/chapters")
+def api_job_chapters(job_id: str):
+    """Per-chapter view of a job: title, length, done?, cached audio?
+
+    The job page could say "chapter 232" but not *which* chapter that was, how
+    long it is, or whether its audio was already rendered -- so a chapter that
+    failed had to be hunted down in the log. One row per chapter fixes that and
+    gives the "re-translate from here" button its starting point.
+
+    Everything is read from data that already exists (the EPUB's own chapter
+    index, the checkpoint, the TTS manifest); nothing is recomputed, and the
+    EPUB parse is cached by ``reader.load_book``.
+    """
+    meta = _job_meta(job_id)
+    if not meta:
+        return jsonify({"error": "job not found"}), 404
+
+    params = meta.get("params") or {}
+    progress = meta.get("progress") or {}
+    source = str(params.get("input") or "")
+    output = str(params.get("output") or "")
+
+    def _last_completed() -> int:
+        value = 0
+        try:
+            value = int(progress.get("last_completed") or 0)
+        except (TypeError, ValueError):
+            value = 0
+        # The checkpoint outlives the job record: a restart or a page reload
+        # must not lose the fact that chapters 1..N are translated.
+        checkpoint = book_store._read_checkpoint(output + ".checkpoint.json") if output else None
+        if isinstance(checkpoint, dict):
+            try:
+                value = max(value, int(checkpoint.get("last_completed_chapter") or 0))
+            except (TypeError, ValueError):
+                pass
+        return value
+
+    last_completed = _last_completed()
+    chapters: list[dict] = []
+    error = None
+    book_path = output if output and os.path.exists(output) else source
+    if book_path and os.path.exists(book_path):
+        try:
+            doc = reader.load_book(book_path)
+            chapters = [
+                {
+                    "n": int(item.get("n") or 0),
+                    "title": str(item.get("title") or ""),
+                    "chars": int(item.get("chars") or 0),
+                }
+                for item in doc.chapters
+            ]
+        except Exception as exc:  # noqa: BLE001 - a broken EPUB is a 200 + note
+            error = str(exc)
+
+    voice = None
+    audio: dict[int, dict] = {}
+    disk = getattr(reader.ENGINE, "disk", None)
+    try:
+        # The engine only learns its default voice once the model is loaded, so
+        # an early page load falls back to the job's own voice and then to the
+        # preferred one -- the same key the pre-render wrote its bundles under.
+        voice = reader.ENGINE.resolve_voice(params.get("tts_voice") or None)
+        if not voice:
+            voice = params.get("tts_voice") or getattr(reader, "_PREFERRED_VOICE", None)
+        if disk is not None and chapters:
+            row_book = os.path.basename(output or book_path or "")
+            for row in disk.cached_chapters(row_book, voice):
+                audio[int(row["n"])] = row
+    except Exception:  # noqa: BLE001 - the audio column is optional
+        audio = {}
+
+    total = len(chapters) or int(progress.get("total_chapters") or 0)
+    rows = [
+        {
+            "n": item["n"],
+            "title": item["title"],
+            "chars": item["chars"],
+            "translated": item["n"] <= last_completed,
+            "audio_pieces": int((audio.get(item["n"]) or {}).get("cached") or 0),
+            "audio_bytes": int((audio.get(item["n"]) or {}).get("bytes") or 0),
+        }
+        for item in chapters
+    ]
+    return jsonify({
+        "job": job_id,
+        "status": meta.get("status"),
+        "total": total,
+        "from_chapter": params.get("from_chapter"),
+        "to_chapter": params.get("to_chapter") or total or None,
+        "last_completed": last_completed,
+        "voice": voice,
+        "book": os.path.basename(book_path or ""),
+        "error": error,
+        "chapters": rows,
+    })
+
+
 @app.patch("/api/jobs/<job_id>")
 def api_job_update(job_id: str):
     job = _live_job(job_id)

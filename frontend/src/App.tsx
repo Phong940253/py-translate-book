@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
+import { JobPill } from "./components/JobPill";
 import { OfflinePill } from "./components/OfflinePill";
 import { AdvancedConfigPage } from "./features/config/AdvancedConfigPage";
 import { ConfigSettingsPage } from "./features/config/ConfigSettingsPage";
@@ -18,6 +19,8 @@ import { SettingsPage } from "./features/settings/SettingsPage";
 import { StatisticsPage } from "./features/statistics/StatisticsPage";
 import { ThemeProvider } from "./lib/theme";
 import { LanguageProvider } from "./lib/language";
+import { JobWatchProvider } from "./lib/jobWatch";
+import { ToastProvider } from "./lib/toast";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -43,27 +46,32 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <LanguageProvider>
         <ThemeProvider>
-          <BrowserRouter>
-            <OfflinePill />
-            <Routes>
-              <Route element={<AppShell />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="jobs/new" element={<NewJobPage />} />
-                <Route path="jobs/:id" element={<JobPage />} />
-                <Route path="library" element={<LibraryPage />} />
-                <Route path="illustrations" element={<IllustrationsPage />} />
-                <Route path="music" element={<MusicPage />} />
-                <Route path="keys" element={<KeysPage />} />
-                <Route path="config/settings" element={<ConfigSettingsPage />} />
-                <Route path="config" element={<AdvancedConfigPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="statistics" element={<StatisticsPage />} />
-                <Route path="*" element={<NotFound />} />
-              </Route>
-              <Route path="read" element={<ReaderPage />} />
-            </Routes>
-            <MusicPlayer />
-          </BrowserRouter>
+          <ToastProvider>
+            <BrowserRouter>
+              <JobWatchProvider>
+                <OfflinePill />
+                <JobPill />
+                <Routes>
+                  <Route element={<AppShell />}>
+                    <Route index element={<DashboardPage />} />
+                    <Route path="jobs/new" element={<NewJobPage />} />
+                    <Route path="jobs/:id" element={<JobPage />} />
+                    <Route path="library" element={<LibraryPage />} />
+                    <Route path="illustrations" element={<IllustrationsPage />} />
+                    <Route path="music" element={<MusicPage />} />
+                    <Route path="keys" element={<KeysPage />} />
+                    <Route path="config/settings" element={<ConfigSettingsPage />} />
+                    <Route path="config" element={<AdvancedConfigPage />} />
+                    <Route path="settings" element={<SettingsPage />} />
+                    <Route path="statistics" element={<StatisticsPage />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Route>
+                  <Route path="read" element={<ReaderPage />} />
+                </Routes>
+                <MusicPlayer />
+              </JobWatchProvider>
+            </BrowserRouter>
+          </ToastProvider>
         </ThemeProvider>
       </LanguageProvider>
     </QueryClientProvider>

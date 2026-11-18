@@ -30,9 +30,12 @@ import {
   type JobStatus,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { ChapterTable } from "./ChapterTable";
 import { pickEditableParams } from "./editParams.mjs";
 import { jobErrorText } from "./jobErrors.mjs";
 import { t } from "../../lib/i18n";
+import { errorMessage, useToast } from "../../lib/toast";
+import { jobPercent } from "./jobStatus";
 
 const terminal = new Set<JobStatus>(["done", "error", "stopped", "interrupted"]);
 
@@ -58,15 +61,7 @@ function statusTone(status: JobStatus) {
   return statusStyle[status] || statusStyle.queued;
 }
 
-function asNumber(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-function percent(progress: JobProgress | undefined) {
-  if (!progress?.total_chapters) return 0;
-  const done = asNumber(progress.last_completed);
-  return Math.max(0, Math.min(100, Math.round((done / asNumber(progress.total_chapters)) * 100)));
-}
+const percent = jobPercent;
 
 function JsonBlock({ value }: { value: unknown }) {
   return (
@@ -206,6 +201,7 @@ function RulesView({ job }: { job: Job }) {
 }
 
 export function JobPage() {
+  const toast = useToast();
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -215,7 +211,7 @@ export function JobPage() {
   const [logs, setLogs] = useState<string[]>([]);
   const [connection, setConnection] = useState<"connecting" | "live" | "polling">("connecting");
   const [streamEpoch, setStreamEpoch] = useState(0);
-  const [tab, setTab] = useState<"struct" | "diff" | "side" | "rules">("struct");
+  const [tab, setTab] = useState<"chapters" | "struct" | "diff" | "side" | "rules">("chapters");
   const [editing, setEditing] = useState(false);
   const [editParams, setEditParams] = useState<Partial<JobParams>>({});
   const logRef = useRef<HTMLPreElement>(null);
@@ -305,12 +301,15 @@ export function JobPage() {
     mutationFn: () => stopJob(id),
     onSuccess: ({ job: next }) => {
       setJob(next);
+      toast.info(t("Đã gửi yêu cầu dừng job."));
       void queryClient.invalidateQueries({ queryKey: ["job", id] });
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không dừng được job."))),
   });
   const resume = useMutation({
     mutationFn: () => resumeJob(id),
-    onError: () => {
+    onError: (error) => {
+      toast.error(errorMessage(error, t("Không tiếp tục được job.")));
       // Most likely "cannot resume a running job": the run is live elsewhere.
       // Pull the real status so the Resume button disappears.
       void getJobState(id).then((state) => {
@@ -326,6 +325,7 @@ export function JobPage() {
     },
     onSuccess: ({ job: next }) => {
       setJob(next);
+      toast.success(t("Job đã tiếp tục."));
       setLogs((prev) => [...prev, t("— Job được tiếp tục —")]);
       setConnection("connecting");
       setStreamEpoch((value) => value + 1);
@@ -335,17 +335,21 @@ export function JobPage() {
   const remove = useMutation({
     mutationFn: () => deleteJob(id),
     onSuccess: async () => {
+      toast.success(t("Đã xoá job khỏi danh sách; file sách vẫn được giữ."));
       await queryClient.invalidateQueries({ queryKey: ["jobs"] });
       navigate("/");
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không xoá được job."))),
   });
   const edit = useMutation({
     mutationFn: () => updateJob(id, pickEditableParams(editParams)),
     onSuccess: ({ job: next }) => {
       setJob(next);
       setEditing(false);
+      toast.success(t("Đã lưu tham số job."));
       void queryClient.invalidateQueries({ queryKey: ["job", id] });
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không lưu được tham số."))),
   });
 
   const progress = job?.progress || {};
@@ -573,6 +577,7 @@ export function JobPage() {
       <section className="card p-5">
         <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
           {[
+            ["chapters", t("Chương")],
             ["struct", t("Cấu trúc")],
             ["diff", "Diff"],
             ["side", "Song song"],
@@ -591,6 +596,7 @@ export function JobPage() {
           {currentChunk?.status === "failed" ? <span className="text-xs text-danger">Chunk lỗi: {currentChunk.error}</span> : null}
         </div>
         <div className="pt-4">
+          {tab === "chapters" ? <ChapterTable job={job} /> : null}
           {tab === "rules" ? <RulesView job={job} /> : null}
           {tab === "struct" ? (
             Object.keys(structure).length ? <JsonBlock value={structure} /> : <p className="text-sm text-muted">{t("Chưa có dữ liệu cấu trúc của chunk hiện tại.")}</p>

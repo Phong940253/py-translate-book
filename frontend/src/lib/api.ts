@@ -49,7 +49,8 @@ export type LibraryEntry = {
   kind: string;
   status: "done" | "partial" | "assumed" | "untranslated";
   label: string;
-  progress?: number | null;
+  /** Chapter progress from the checkpoint file, present for partial outputs. */
+  progress?: { chapter: number; total: number; pct: number } | null;
   chapters?: number | null;
   created_at?: number | null;
   modified_at?: number | null;
@@ -432,6 +433,32 @@ export function createJob(values: Partial<JobParams> & { engine: string; input: 
 
 export function getJob(id: string) {
   return request<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}`);
+}
+
+export type JobChapterRow = {
+  n: number;
+  title: string;
+  chars: number;
+  translated: boolean;
+  audio_pieces: number;
+  audio_bytes: number;
+};
+
+export type JobChapters = {
+  job: string;
+  status: JobStatus | null;
+  total: number;
+  from_chapter: number | null;
+  to_chapter: number | null;
+  last_completed: number;
+  voice: string | null;
+  book: string;
+  error: string | null;
+  chapters: JobChapterRow[];
+};
+
+export function getJobChapters(id: string) {
+  return request<JobChapters>(`/api/jobs/${encodeURIComponent(id)}/chapters`);
 }
 
 export function getJobState(id: string) {

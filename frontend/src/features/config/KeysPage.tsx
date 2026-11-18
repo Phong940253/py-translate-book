@@ -11,6 +11,7 @@ import {
   type ProviderInfo,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { errorMessage, useToast } from "../../lib/toast";
 import { t } from "../../lib/i18n";
 
 type Draft = {
@@ -34,6 +35,7 @@ function toDraft(provider: ProviderInfo): Draft {
 }
 
 export function KeysPage() {
+  const toast = useToast();
   const queryClient = useQueryClient();
   const keys = useQuery({ queryKey: ["keys"], queryFn: getKeys });
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -76,16 +78,20 @@ export function KeysPage() {
       setSaved(true);
       setDrafts(Object.fromEntries(data.providers.map((provider) => [provider.name, toDraft(provider)])));
       queryClient.setQueryData(["keys"], data);
+      toast.success(t("Đã lưu key."));
       window.setTimeout(() => setSaved(false), 2500);
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không lưu được key."))),
   });
 
   const remove = useMutation({
     mutationFn: (name: string) => removeProvider(name),
-    onSuccess: (data) => {
+    onSuccess: (data, name) => {
       queryClient.setQueryData(["keys"], data);
       setDrafts(Object.fromEntries(data.providers.map((provider) => [provider.name, toDraft(provider)])));
+      toast.success(t("Đã xoá provider {name}.", { name }));
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không xoá được provider."))),
   });
 
   const add = useMutation({
@@ -94,8 +100,12 @@ export function KeysPage() {
       queryClient.setQueryData(["keys"], data);
       setNewProvider({ name: "", base_url: "", api_key: "", model: "" });
       setAddError("");
+      toast.success(t("Đã thêm provider."));
     },
-    onError: (error) => setAddError(error instanceof Error ? error.message : t("Không thêm được provider.")),
+    onError: (error) => {
+      setAddError(error instanceof Error ? error.message : t("Không thêm được provider."));
+      toast.error(errorMessage(error, t("Không thêm được provider.")));
+    },
   });
 
   const [fetching, setFetching] = useState<Record<string, boolean>>({});
@@ -118,6 +128,7 @@ export function KeysPage() {
       setStatus((prev) => ({ ...prev, [name]: added ? `Đã thêm ${added} model` : t("Không có model mới") }));
     } catch (error) {
       setStatus((prev) => ({ ...prev, [name]: error instanceof Error ? error.message : t("Lấy model thất bại") }));
+      toast.error(errorMessage(error, t("Lấy model thất bại")));
     } finally {
       setFetching((prev) => ({ ...prev, [name]: false }));
     }

@@ -3581,6 +3581,63 @@ class TestWebUI(unittest.TestCase):
 
 
 
+    # -- per-chapter view --------------------------------------------------
+    def test_job_chapters_lists_the_book_with_checkpoint_progress(self):
+        """The chapter table answers "which chapter is 232" and "is it done".
+
+        Rows come from the EPUB's own chapter index, while the translated flag
+        comes from the checkpoint file -- which outlives the job record, so a
+        restarted server does not lose it.
+        """
+        job_id = self._post_job({
+            "engine": "openai",
+            "input": self.src,
+            "output": self.out,
+            "from_chapter": "1",
+            "to_chapter": "1",
+        })
+        with open(f"{self.out}.checkpoint.json", "w", encoding="utf-8") as f:
+            json.dump({
+                "input": self.src,
+                "output": self.out,
+                "last_completed_chapter": 1,
+                "to_chapter": 2,
+                "completed": False,
+            }, f)
+
+        rv = self.client.get(f"/api/jobs/{job_id}/chapters")
+        self.assertEqual(rv.status_code, 200)
+        data = rv.get_json()
+        self.assertTrue(data["chapters"], "the test EPUB has one chapter")
+        first = data["chapters"][0]
+        self.assertEqual(first["n"], 1)
+        self.assertTrue(first["translated"])
+        self.assertGreater(first["chars"], 0)
+        self.assertEqual(data["last_completed"], 1)
+        self.assertEqual(data["total"], len(data["chapters"]))
+        self.assertIsNone(data["error"])
+
+    def test_job_chapters_unknown_job_is_404(self):
+        rv = self.client.get("/api/jobs/nope/chapters")
+        self.assertEqual(rv.status_code, 404)
+        self.assertEqual(rv.get_json()["error"], "job not found")
+
+    def test_job_chapters_survives_a_missing_book(self):
+        """A deleted or moved EPUB must not break the job page: 200, no rows."""
+        job_id = self._post_job({
+            "engine": "openai",
+            "input": self.src,
+            "output": self.out,
+            "from_chapter": "1",
+            "to_chapter": "1",
+        })
+        os.remove(self.src)
+        rv = self.client.get(f"/api/jobs/{job_id}/chapters")
+        self.assertEqual(rv.status_code, 200)
+        data = rv.get_json()
+        self.assertEqual(data["chapters"], [])
+        self.assertEqual(data["last_completed"], 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

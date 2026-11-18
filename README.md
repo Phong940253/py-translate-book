@@ -324,6 +324,28 @@ Open **http://127.0.0.1:5000/**.
 - Old links keep working: `/v2/*` redirects to the same path without the
   prefix, `/books` goes to `/library` and `/config/keys` to `/keys`.
 
+### Knowing what the app is doing
+
+- **Toasts.** Every save, delete, resume and failed request reports its result
+  in one toast stack (`lib/toast.tsx`), bottom-right on desktop and bottom-centre
+  on phones. Errors stay 9 s, successes 4 s; a failure that used to scroll out
+  of view is now on screen.
+- **Running-job pill.** `components/JobPill.tsx` reads the shared `["jobs"]`
+  query and shows `book · 42 %` next to the offline chip on *every* page, linking
+  straight to the job. The tab title shows the same percentage (`42 % · book —
+  Translate Book Manager`), so a background tab is a progress indicator.
+- **Desktop notifications.** The pill offers a bell the first time a job runs;
+  `lib/jobWatch.tsx` then posts a notification when a job reaches `done`,
+  `error` or `interrupted`, and clicking it opens that job. Permission is asked
+  once, from the "start translation" click, and never stored anywhere else.
+- **Per-chapter table.** `GET /api/jobs/<id>/chapters` lists every chapter with
+  its title, character count, whether the checkpoint says it is translated, and
+  how much cached audio it has. The job page opens on that tab and each row can
+  *read* the chapter or *re-translate from here*.
+- **Translate from the library.** A library card for a source book carries
+  **Dịch** (`/jobs/new?input=…`) and, for a half-translated output, **Tiếp
+  chương N** (`&output=…&from=N`), so a resume never starts from a typed path.
+
 ---
 
 ## Global translation rules — `*.rules.json`

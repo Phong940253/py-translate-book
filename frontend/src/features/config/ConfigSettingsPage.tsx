@@ -10,6 +10,7 @@ import {
   type ConfigGroup,
 } from "../../lib/api";
 import { t } from "../../lib/i18n";
+import { errorMessage, useToast } from "../../lib/toast";
 
 function FieldInput({ field, value, onChange }: { field: ConfigField; value: unknown; onChange: (value: unknown) => void }) {
   if (field.kind === "bool") {
@@ -68,6 +69,7 @@ function GroupCard({ group, values, onChange }: { group: ConfigGroup; values: Re
 }
 
 export function ConfigSettingsPage() {
+  const toast = useToast();
   const queryClient = useQueryClient();
   const settings = useQuery({ queryKey: ["settings-config"], queryFn: getSettingsConfig });
   const [values, setValues] = useState<Record<string, unknown>>({});
@@ -87,15 +89,24 @@ export function ConfigSettingsPage() {
     mutationFn: () => saveSettingsConfig(values),
     onSuccess: async () => {
       setSaved(true);
+      toast.success(t("Đã lưu cài đặt."));
       await queryClient.invalidateQueries({ queryKey: ["settings-config"] });
       window.setTimeout(() => setSaved(false), 2500);
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không lưu được cài đặt."))),
   });
 
   const discordTest = useMutation({
     mutationFn: testDiscord,
-    onSuccess: (data) => setDiscord(data.success ? t("Đã gửi thông báo thử.") : t("Gửi thất bại — kiểm tra webhook.")),
-    onError: (error) => setDiscord(error instanceof Error ? error.message : t("Gửi thất bại.")),
+    onSuccess: (data) => {
+      const text = data.success ? t("Đã gửi thông báo thử.") : t("Gửi thất bại — kiểm tra webhook.");
+      setDiscord(text);
+      (data.success ? toast.success : toast.error)(text);
+    },
+    onError: (error) => {
+      setDiscord(error instanceof Error ? error.message : t("Gửi thất bại."));
+      toast.error(errorMessage(error, t("Gửi thất bại.")));
+    },
   });
 
   if (settings.isLoading) {

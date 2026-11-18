@@ -1,0 +1,48 @@
+Tell the user what the app is doing: toasts, a job pill, and per-chapter chapters
+
+Five gaps from the UI review, all of the same kind: the app knew something and
+did not say it.
+
+1. Toasts (lib/toast.tsx). Every mutation reported somewhere different — a
+   paragraph under the form, a line next to a button, or nowhere — so a failed
+   save on a scrolled page looked like a success. One provider now owns a
+   bottom-right stack (bottom-centre on phones), errors stay 9 s, successes 4 s,
+   and `errorMessage()` gives the call sites one way to describe a thrown value.
+   Wired into keys, job stop/resume/delete/edit, job create, both config pages
+   (save + the Discord test) and clearing reading stats.
+
+2. A running job is visible from every page (lib/jobWatch.tsx,
+   components/JobPill.tsx). Only the dashboard and the job page knew a job was
+   running, so from /library the app looked idle — which is how a second
+   translation of the same book gets started. The pill reads the shared
+   ["jobs"] query (no extra request), shows `book · 42 %` and links to the job;
+   the tab title carries the same percentage so a background tab is a progress
+   indicator.
+
+3. Desktop notifications. The bell on the pill (permission asked once, from the
+   "start translation" click) turns on a notification when a job reaches done /
+   error / interrupted, and clicking it opens that job. Jobs that finished
+   before the page loaded are remembered and never replayed.
+
+4. Per-chapter table (GET /api/jobs/<id>/chapters, ChapterTable.tsx). The job
+   page could say "chapter 232" and nothing else: not which chapter that was,
+   how long it is, whether the checkpoint counts it as translated, or whether
+   its audio is cached. One row per chapter answers all four, windowed around
+   the current chapter with a filter and "show more", and each row links to
+   reading the chapter or re-translating from it. The endpoint reads only data
+   that already exists (the EPUB's chapter index via the cached reader parse,
+   the checkpoint, the TTS manifest) and degrades to an empty list when the book
+   is gone.
+
+5. "Translate this book" from the library. The card already had a translate
+   link, but the job form ignored everything except `?input=`: a remembered
+   output could be paired with a new book, and a half-translated output had no
+   button. The form now honours `?input/?output/?from` (and drops the stale
+   remembered output when the input comes from the URL), and a partially
+   translated group offers "Tiếp chương N" from its checkpoint.
+
+Tests: 3 in tests/test_webui.py for the chapters endpoint (rows + checkpoint
+progress, 404, missing book), 4 e2e (pill with a mocked running job + title,
+empty pill, toast on the statistics reset with dismiss, toast geometry at
+420 px). 531 python, 80 frontend unit, 22 e2e pass; the 2 failing AudioLines
+e2e tests fail on every revision (headless Chromium has no audio graph).

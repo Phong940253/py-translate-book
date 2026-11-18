@@ -5,6 +5,8 @@ import { AlertTriangle, ArrowLeft, Loader2, Play, RefreshCw, Wand2 } from "lucid
 import { createJob, fetchModels, getKeys, getLibrary, getTtsStatus } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
+import { errorMessage, useToast } from "../../lib/toast";
+import { useJobWatch } from "../../lib/jobWatch";
 
 type FormState = {
   engine: string;
@@ -81,15 +83,32 @@ function Field({
 }
 
 export function NewJobPage() {
+  const toast = useToast();
+  const jobWatch = useJobWatch();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<FormState>(() => ({
-    ...initialForm,
-    ...loadLastForm(),
-    input: searchParams.get("input") || loadLastForm().input || "",
-  }));
-  const [outputTouched, setOutputTouched] = useState(() => Boolean(loadLastForm().output));
+  const queryInput = searchParams.get("input") || "";
+  const queryOutput = searchParams.get("output") || "";
+  const queryFrom = searchParams.get("from") || "";
+  const [form, setForm] = useState<FormState>(() => {
+    const remembered = loadLastForm();
+    const seed: FormState = { ...initialForm, ...remembered };
+    if (queryInput) {
+      // A library card asked for this book: take its path over whatever the
+      // last form remembered, and let the output be derived from it (a stale
+      // remembered output would otherwise pair a new book with an old file).
+      seed.input = queryInput;
+      seed.output = queryOutput;
+    } else if (queryOutput) {
+      seed.output = queryOutput;
+    }
+    if (queryFrom) seed.fromChapter = queryFrom;
+    return seed;
+  });
+  const [outputTouched, setOutputTouched] = useState(() =>
+    Boolean(queryInput ? queryOutput : loadLastForm().output),
+  );
 
   const keys = useQuery({ queryKey: ["keys"], queryFn: getKeys });
   const library = useQuery({ queryKey: ["library"], queryFn: () => getLibrary() });
@@ -150,9 +169,16 @@ export function NewJobPage() {
   const mutation = useMutation({
     mutationFn: createJob,
     onSuccess: async ({ job }) => {
+      toast.success(t("Đã tạo job {id}. Job chạy nền trên server.", { id: job.id.slice(0, 6) }));
+      // Ask for the desktop-notification permission here: a job just started,
+      // and this click is the user gesture the browser demands for the prompt.
+      if (jobWatch.notificationsSupported && !jobWatch.notificationsEnabled) {
+        void jobWatch.enableNotifications();
+      }
       await queryClient.invalidateQueries({ queryKey: ["jobs"] });
       navigate(`/jobs/${job.id}`);
     },
+    onError: (error) => toast.error(errorMessage(error, t("Không tạo được job."))),
   });
 
   const missing = keys.data?.engine_missing || [];

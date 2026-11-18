@@ -310,6 +310,28 @@ Mở **http://127.0.0.1:5000/**.
 - Build output `webui/static/app/` bị git-ignore; chạy lại `npm run build` sau khi
   sửa frontend. Chi tiết dev ở `frontend/README.md`.
 
+### Nhìn được app đang làm gì
+
+- **Toast.** Mọi lần lưu, xoá, tiếp tục hay request lỗi đều báo kết quả trong
+  một chồng toast duy nhất (`lib/toast.tsx`): góc phải dưới trên desktop, giữa
+  dưới trên điện thoại. Lỗi ở lại 9 s, thành công 4 s — cái lỗi trước đây nằm
+  dưới đáy form (hoặc không hiện gì) nay luôn ở trong tầm mắt.
+- **Pill job đang chạy.** `components/JobPill.tsx` dùng chung query `["jobs"]`,
+  hiện `tên sách · 42 %` cạnh chip offline ở **mọi trang** và bấm vào là mở job.
+  Tiêu đề tab cũng mang phần trăm đó (`42 % · tên sách — Translate Book
+  Manager`), nên một tab nền tự nó là đồng hồ tiến độ.
+- **Thông báo desktop.** Lần đầu có job chạy, pill hiện nút chuông; sau khi cấp
+  quyền, `lib/jobWatch.tsx` bắn notification khi job tới `done`, `error` hoặc
+  `interrupted`, bấm vào là mở đúng job đó. Quyền được hỏi đúng một lần, ngay
+  trong cú click "Bắt đầu dịch".
+- **Bảng từng chương.** `GET /api/jobs/<id>/chapters` liệt kê mọi chương kèm
+  tiêu đề, số ký tự, đã dịch chưa (theo checkpoint) và đã có bao nhiêu audio
+  trong cache. Trang job mở thẳng vào tab này; mỗi dòng có nút **đọc chương**
+  hoặc **dịch lại từ đây**.
+- **Dịch từ thư viện.** Thẻ sách nguồn có nút **Dịch**
+  (`/jobs/new?input=…`), và với bản dịch dở có thêm **Tiếp chương N**
+  (`&output=…&from=N`) — không phải gõ lại đường dẫn tuyệt đối.
+
 ---
 
 ## Quy tắc dịch toàn cầu — `*.rules.json`

@@ -17,6 +17,7 @@ import {
 } from "../../lib/readingStats";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
+import { useToast } from "../../lib/toast";
 
 function dayLabel(key: string, short = false) {
   const date = new Date(`${key}T12:00:00`);
@@ -31,6 +32,7 @@ function dateTime(ms: number) {
 }
 
 export function StatisticsPage() {
+  const toast = useToast();
   const [period, setPeriod] = useState(30);
   const [revision, setRevision] = useState(0);
   const [openBook, setOpenBook] = useState<string | null>(null);
@@ -60,6 +62,7 @@ export function StatisticsPage() {
     clearReadingStats();
     setRevision((value) => value + 1);
     setOpenBook(null);
+    toast.success(t("Đã xoá thống kê đọc trên trình duyệt này."));
   };
 
   return (
