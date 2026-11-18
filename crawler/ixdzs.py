@@ -35,8 +35,25 @@ def _norm(s):
     return re.sub(r"\s+", "", s)
 
 
+def _new_transport():
+    """Return a session that gets past the mirror's bot management.
+
+    ixdzs fingerprints the TLS handshake, not the User-Agent: plain `requests`
+    and even `curl` with the same headers are answered differently (403 vs
+    200), and the block started appearing for every book at once. curl_cffi
+    impersonates Chrome's handshake, so prefer it and keep plain requests as a
+    fallback for environments where it is not installed.
+    """
+    try:
+        from curl_cffi import requests as curl_requests
+
+        return curl_requests.Session(impersonate="chrome")
+    except Exception:  # ImportError, or a broken/old curl_cffi build
+        return requests.Session()
+
+
 def new_session():
-    s = requests.Session()
+    s = _new_transport()
     s.headers.update(
         {
             "User-Agent": UA,
