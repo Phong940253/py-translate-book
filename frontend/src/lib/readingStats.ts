@@ -1,5 +1,6 @@
 // localStorage wrapper around lib/readingStatsCore.mjs (the pure logic lives
 // there so node:test can exercise it without a browser).
+import { syncReadingStats } from "./api";
 import {
   applyChapterRead,
   applyReading,
@@ -18,6 +19,7 @@ import {
 export type { ChapterStat, ReadingBook, ReadingDay, ReadingInput, ReadingStats, SessionBook };
 
 const STORAGE_KEY = "v2.readingStats";
+const DEVICE_KEY = "v2.readingDevice";
 
 function load(): ReadingStats {
   try {
@@ -36,10 +38,69 @@ function save(stats: ReadingStats) {
   }
 }
 
+let pushTimer: number | null = null;
+
 function mutate(mutator: (stats: ReadingStats, now: number) => unknown) {
   const stats = load();
   mutator(stats, Date.now());
   save(stats);
+  schedulePush(stats);
+}
+
+/**
+ * Sync is a background courtesy: the chart already renders from localStorage,
+ * so a failed or slow POST must never block reading.
+ */
+function schedulePush(stats: ReadingStats) {
+  if (pushTimer !== null) window.clearTimeout(pushTimer);
+  pushTimer = window.setTimeout(() => {
+    pushTimer = null;
+    void pushReadingStats(stats);
+  }, 2500);
+}
+
+export function readingDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_KEY);
+    if (existing) return existing;
+    const created = (globalThis.crypto?.randomUUID?.() || `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`).slice(0, 64);
+    localStorage.setItem(DEVICE_KEY, created);
+    return created;
+  } catch {
+    return "anonymous";
+  }
+}
+
+/** The per-device aggregate the server stores: totals only, no chapter maps. */
+export function readingAggregate(stats: ReadingStats = load()) {
+  const days: Record<string, number> = {};
+  for (const [key, day] of Object.entries(stats.days || {})) {
+    const seconds = Number((day as { seconds?: number }).seconds) || 0;
+    if (seconds > 0) days[key] = Math.round(seconds * 10) / 10;
+  }
+  const books: Record<string, { title: string; seconds: number; chapters: number; lastReadAt: number }> = {};
+  for (const [path, book] of Object.entries(stats.books || {})) {
+    const row = book as { title?: string; seconds?: number; chapters?: number; lastReadAt?: number };
+    const seconds = Number(row.seconds) || 0;
+    if (seconds <= 0) continue;
+    books[path] = {
+      title: row.title || path,
+      seconds: Math.round(seconds * 10) / 10,
+      chapters: Number(row.chapters) || 0,
+      lastReadAt: Number(row.lastReadAt) || 0,
+    };
+  }
+  return { device: readingDeviceId(), days, books };
+}
+
+export async function pushReadingStats(stats: ReadingStats = load()): Promise<void> {
+  const { days, books } = readingAggregate(stats);
+  if (!Object.keys(days).length) return;
+  try {
+    await syncReadingStats({ device: readingDeviceId(), days, books });
+  } catch {
+    // Offline is normal; the next tick retries.
+  }
 }
 
 export function startReadingSession(book: SessionBook) {
@@ -72,6 +133,7 @@ export function clearReadingStats() {
 
 export {
   bestDay,
+  mergeReadingStats,
   bookSummaries,
   chapterRows,
   chartScale,

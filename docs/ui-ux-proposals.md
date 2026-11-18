@@ -156,7 +156,31 @@ Hiện chỉ có `ArrowLeft`/`ArrowRight`. **Đề xuất:** `Space` (play/pause
 
 ---
 
+## Trạng thái
+
+Đã làm hết 19 mục, chia bốn commit:
+
+| Commit | Mục | Nội dung |
+|---|---|---|
+| `f885dfb` | 1, 2, 3, 9 (một phần), 17 | sheet "Khác" trên điện thoại, trang `/jobs`, token contrast + sàn 11px, skip-link |
+| `4e71396` | 4, 6, 7, 10, 13, 14, 15, 19 | thẻ thư viện 1 hành động chính + menu, `lib/dialog.tsx` thay 18 dialog native, undo cho xoá job/offline, tab tìm kiếm, empty state, skeleton |
+| `7cf2134` | 5, 11, 12 | card chương trên mobile, lazy route (670 kB → 365 kB), phím tắt + sheet công cụ reader |
+| commit này | 8, 16, 18 | Tổng quan đọc "sách gần đây" từ server, đồng bộ thống kê đọc giữa thiết bị, thống nhất động từ Dịch |
+
+Kiểm chứng: `docs/ui-ux-proposals.md` giữ nguyên số đo gốc để so sánh;
+`frontend/tests/ui-a11y.e2e.mjs` chặn tái phát contrast/nav/`/jobs`;
+`frontend/tests/reader-keys.e2e.mjs` chặn phím tắt và sheet công cụ;
+`tests/test_webui.py::test_reading_stats_sync_merges_devices_and_is_idempotent`
+và `frontend/tests/readingStats.test.mjs` chặn việc cộng trùng phút đọc.
+
+Còn lại (không nằm trong 19 mục, để sau): rà toàn bộ chuỗi chưa qua `t()`
+(mục 9 mới sửa nhãn trang, chưa quét hết dictionary), và gộp bản đồ chương
+giữa các thiết bị trong thống kê (hiện chỉ gộp ngày và sách, vì số lần đọc
+một chương không thể gộp mà không bịa dữ liệu).
+
 ## Thứ tự đề xuất
+
+
 
 | Đợt | Nội dung | Vì sao trước |
 |---|---|---|

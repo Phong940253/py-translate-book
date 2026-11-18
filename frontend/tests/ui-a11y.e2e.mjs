@@ -125,6 +125,7 @@ test("/jobs lists jobs and keeps its filter in the URL", async () => {
     assert.equal(await page.getByTestId("job-row").count(), 2);
     await page.getByRole("button", { name: /Gián đoạn/ }).click();
     await page.waitForURL("**status=interrupted**", { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="job-row"]').length === 1, null, { timeout: 5000 });
     assert.equal(await page.getByTestId("job-row").count(), 1);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId("job-row").first().waitFor({ timeout: 8000 });

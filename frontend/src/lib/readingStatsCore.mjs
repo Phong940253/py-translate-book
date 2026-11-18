@@ -244,3 +244,47 @@ export function labelIndices(count, maxLabels) {
   for (let index = count - 1; index >= 0; index -= step) out.unshift(index);
   return out;
 }
+
+/**
+ * Fold totals reported by other devices into the local stats.
+ *
+ * The server keeps one aggregate per device (idempotent to re-post), so the
+ * number it returns already includes this browser. Taking the *maximum* per day
+ * and per book therefore shows everything both devices did without ever
+ * counting the same minute twice; chapters stay per-device because a chapter map
+ * cannot be merged without double counting visits.
+ */
+export function mergeReadingStats(stats, remote) {
+  if (!remote || typeof remote !== "object") return stats;
+  const days = { ...stats.days };
+  for (const [key, value] of Object.entries(remote.days || {})) {
+    const seconds = Number(value) || 0;
+    if (seconds <= 0) continue;
+    const current = days[key];
+    if (!current) days[key] = { ...emptyDay(), seconds };
+    else if (seconds > (current.seconds || 0)) days[key] = { ...current, seconds };
+  }
+  const books = { ...stats.books };
+  for (const [path, info] of Object.entries(remote.books || {})) {
+    const seconds = Number(info?.seconds) || 0;
+    if (!path || seconds <= 0) continue;
+    const current = books[path];
+    if (!current) {
+      books[path] = {
+        path,
+        title: info.title || path,
+        author: info.author ?? null,
+        seconds,
+        sessions: 0,
+        chapters: Number(info.chapters) || 0,
+        lastChapter: 0,
+        totalChapters: 0,
+        firstReadAt: Number(info.lastReadAt) || 0,
+        lastReadAt: Number(info.lastReadAt) || 0,
+      };
+    } else if (seconds > (current.seconds || 0)) {
+      books[path] = { ...current, seconds };
+    }
+  }
+  return { ...stats, days, books };
+}

@@ -73,6 +73,14 @@ export function applySession(stats: ReadingStats, book: SessionBook, now: number
 export function applyReading(stats: ReadingStats, input: ReadingInput, now: number): ReadingStats;
 export function applyChapterRead(stats: ReadingStats, path: string, now: number): ReadingStats;
 export function markChapterVisit(stats: ReadingStats, path: string, chapter: number, now: number): ReadingStats;
+export type RemoteReadingStats = {
+  days: Record<string, number>;
+  books: Record<string, { title?: string; seconds?: number; chapters?: number; lastReadAt?: number }>;
+  devices?: number;
+  updated?: number;
+};
+
+export function mergeReadingStats(stats: ReadingStats, remote: RemoteReadingStats | null | undefined): ReadingStats;
 export function dayWindow(stats: ReadingStats, period: number, now?: number): DayEntry[];
 export function totals(days: DayEntry[]): { seconds: number; sessions: number; chapters: number };
 export function bestDay(days: DayEntry[]): DayEntry | null;

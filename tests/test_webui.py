@@ -835,6 +835,32 @@ class TestWebUI(unittest.TestCase):
         r = self.client.get("/api/reader/state?path=" + path)
         self.assertEqual(r.get_json(), {"rev": 0})
 
+    def test_reading_stats_sync_merges_devices_and_is_idempotent(self):
+        from webui import app as webui_app
+
+        path = os.path.join(self.tmp, "reading_stats.json")
+        old_path = webui_app.READING_STATS_PATH
+        webui_app.READING_STATS_PATH = path
+        self.addCleanup(lambda: setattr(webui_app, "READING_STATS_PATH", old_path))
+
+        body = {"device": "phone", "days": {"2024-05-01": 600, "2024-05-02": 60},
+                "books": {"F:/b/x.epub": {"title": "X", "seconds": 660, "chapters": 2, "lastReadAt": 5}}}
+        r = self.client.post("/api/reading/sync", json=body)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["days"]["2024-05-01"], 600)
+
+        # Re-posting the same device replaces, never adds: 600 stays 600.
+        self.client.post("/api/reading/sync", json=body)
+        self.assertEqual(self.client.get("/api/reading/stats").get_json()["days"]["2024-05-01"], 600)
+
+        r = self.client.post("/api/reading/sync", json={
+            "device": "desktop", "days": {"2024-05-01": 120}, "books": {"F:/b/y.epub": {"title": "Y", "seconds": 120}}})
+        merged = r.get_json()
+        self.assertEqual(merged["days"]["2024-05-01"], 720, "two devices add up")
+        self.assertEqual(merged["books"]["F:/b/x.epub"]["seconds"], 660)
+        self.assertEqual(merged["devices"], 2)
+        self.assertEqual(self.client.post("/api/reading/sync", json={"days": {}}).status_code, 400)
+
     def test_tts_voices_reports_engine_state(self):
         from webui import reader
         fake = {

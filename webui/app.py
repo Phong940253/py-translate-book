@@ -16,6 +16,7 @@ import os
 import re
 import struct
 import sys
+import threading
 import time
 import uuid
 
@@ -489,6 +490,117 @@ def api_library_continue():
     except (TypeError, ValueError):
         limit = 6
     return jsonify({"items": LIBRARY.continue_reading(limit)})
+
+
+READING_STATS_PATH = os.path.join(PROJECT_ROOT, "cache", "reading_stats.json")
+_READING_LOCK = threading.Lock()
+
+
+def _read_reading_stats() -> dict:
+    try:
+        with open(READING_STATS_PATH, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {"devices": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("devices"), dict):
+        return {"devices": {}}
+    return data
+
+
+def _merge_reading_devices(devices: dict) -> dict:
+    """One aggregate for the whole account, computed from per-device copies.
+
+    Each device re-posts its own totals (idempotent), so summing per-device
+    numbers cannot double count the same minute. Days are summed across devices,
+    books likewise; chapter maps stay on the device that owns them because a
+    visit count cannot be merged without inventing data.
+    """
+    days: dict[str, float] = {}
+    books: dict[str, dict] = {}
+    for device in devices.values():
+        if not isinstance(device, dict):
+            continue
+        for key, seconds in (device.get("days") or {}).items():
+            value = float(seconds or 0)
+            if value > 0:
+                days[str(key)] = round(days.get(str(key), 0.0) + value, 1)
+        for path, info in (device.get("books") or {}).items():
+            if not isinstance(info, dict):
+                continue
+            seconds = float(info.get("seconds") or 0)
+            if seconds <= 0:
+                continue
+            row = books.setdefault(str(path), {
+                "title": str(info.get("title") or path),
+                "seconds": 0.0,
+                "chapters": 0,
+                "lastReadAt": 0,
+            })
+            row["seconds"] = round(row["seconds"] + seconds, 1)
+            row["chapters"] = int(row["chapters"]) + int(info.get("chapters") or 0)
+            row["lastReadAt"] = max(int(row["lastReadAt"]), int(info.get("lastReadAt") or 0))
+            if info.get("title"):
+                row["title"] = str(info["title"])
+    return {"days": days, "books": books, "devices": len(devices)}
+
+
+@app.get("/api/reading/stats")
+def api_reading_stats():
+    """Reading time merged from every device that synced (localStorage is per browser)."""
+    with _READING_LOCK:
+        data = _read_reading_stats()
+    merged = _merge_reading_devices(data.get("devices") or {})
+    merged["updated"] = data.get("updated") or 0
+    return jsonify(merged)
+
+
+@app.post("/api/reading/sync")
+def api_reading_sync():
+    """Replace this device's totals, then answer with the merged ones."""
+    payload = request.get_json(silent=True) or {}
+    device = str(payload.get("device") or "").strip()[:64]
+    if not device:
+        return jsonify({"error": "device required"}), 400
+    days = payload.get("days") if isinstance(payload.get("days"), dict) else {}
+    books = payload.get("books") if isinstance(payload.get("books"), dict) else {}
+    clean_days = {}
+    for key, seconds in list(days.items())[:400]:
+        try:
+            value = float(seconds)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            clean_days[str(key)[:10]] = round(value, 1)
+    clean_books = {}
+    for path, info in list(books.items())[:400]:
+        if not isinstance(info, dict):
+            continue
+        try:
+            seconds = float(info.get("seconds") or 0)
+        except (TypeError, ValueError):
+            continue
+        if seconds <= 0:
+            continue
+        clean_books[str(path)] = {
+            "title": str(info.get("title") or path)[:300],
+            "seconds": round(seconds, 1),
+            "chapters": int(info.get("chapters") or 0),
+            "lastReadAt": int(info.get("lastReadAt") or 0),
+        }
+
+    with _READING_LOCK:
+        data = _read_reading_stats()
+        devices = data.get("devices") or {}
+        devices[device] = {"days": clean_days, "books": clean_books, "updated": time.time()}
+        data = {"devices": devices, "updated": int(time.time())}
+        os.makedirs(os.path.dirname(READING_STATS_PATH), exist_ok=True)
+        tmp = READING_STATS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
+        os.replace(tmp, READING_STATS_PATH)
+    merged = _merge_reading_devices(devices)
+    merged["updated"] = data["updated"]
+    return jsonify(merged)
 
 
 @app.get("/api/library/books/<book_id>")

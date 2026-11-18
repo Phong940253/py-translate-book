@@ -172,3 +172,29 @@ test("durations read as minutes and hours", () => {
   assert.equal(core.formatClock(90), "1:30");
   assert.equal(core.formatClock(3670), "1:01:10");
 });
+
+test("another device's totals are folded in without counting a minute twice", () => {
+  const stats = fresh();
+  core.applyReading(stats, { ...book, seconds: 600, chapter: 2 }, T0);
+
+  // The server aggregate already includes this browser, so the same 600 must not
+  // become 1200 when another device reports 700 for the same day.
+  const merged = core.mergeReadingStats(stats, {
+    days: { [core.dayKey(T0)]: 700, "2024-05-19": 300 },
+    books: { "a.epub": { title: "Sách A", seconds: 700, chapters: 2 }, "b.epub": { title: "Sách B", seconds: 300 } },
+  });
+
+  assert.equal(merged.days[core.dayKey(T0)].seconds, 700, "same day takes the larger total");
+  assert.equal(merged.days["2024-05-19"].seconds, 300, "a day only the other device has is added");
+  assert.equal(merged.books["a.epub"].seconds, 700);
+  assert.equal(merged.books["b.epub"].seconds, 300);
+  assert.equal(core.totals([{ key: "x", value: merged.days[core.dayKey(T0)] }]).seconds, 700);
+  // A local total larger than the remote one wins (the server lagged behind).
+  const later = { days: {}, books: {}, sessions: 0, seconds: 900 };
+  const kept = core.mergeReadingStats(
+    { ...stats, books: { ...stats.books, "a.epub": { ...stats.books["a.epub"], seconds: 900 } } },
+    { days: { [core.dayKey(T0)]: 100 }, books: { "a.epub": { seconds: 100 } } },
+  );
+  assert.equal(kept.books["a.epub"].seconds, 900);
+  void later;
+});

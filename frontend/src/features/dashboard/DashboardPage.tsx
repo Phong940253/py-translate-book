@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Activity, ArrowRight, BarChart3, BookOpen, Clock3, LibraryBig, Loader2, Music2, PlusCircle, Sparkles } from "lucide-react";
-import { getJobs, getLibrary, type JobStatus, type LibraryGroup } from "../../lib/api";
+import { Activity, ArrowRight, BarChart3, BookOpen, LibraryBig, Loader2, Music2, PlusCircle, Sparkles } from "lucide-react";
+import { getContinueReading, getJobs, getLibrary, type JobStatus, type LibraryGroup } from "../../lib/api";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
-import { recentBooks } from "../../lib/lastBook";
 import { t } from "../../lib/i18n";
 
 function statusCount(groups: LibraryGroup[], status: string) {
@@ -39,34 +38,18 @@ function fileName(path: string | null | undefined) {
   return path?.split(/[\\/]/).pop() || "";
 }
 
-function recentEntry(group: LibraryGroup, recent: ReturnType<typeof recentBooks>) {
-  return group.entries.slice().sort((a, b) => {
-    const visited = (path: string) => recent.find((item) => item.path === path)?.visitedAt ?? 0;
-    return visited(b.path) - visited(a.path)
-      || (b.modified_at ?? 0) - (a.modified_at ?? 0)
-      || statusRank(b.status) - statusRank(a.status);
-  })[0] ?? group.source;
-}
 
 function statusRank(status: string) {
   return status === "done" ? 2 : status === "partial" ? 1 : 0;
 }
 
-function formatRecentDate(timestamp: number | null | undefined) {
-  if (!timestamp) return t("Ngày sửa không rõ");
-  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" }).format(timestamp * 1000);
-}
 
-function formatVisitedDate(timestamp: number | undefined) {
-  if (!timestamp) return "";
-  return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" }).format(timestamp);
-}
 
 export function DashboardPage() {
   const library = useQuery({ queryKey: ["library"], queryFn: () => getLibrary() });
   const jobsQuery = useQuery({ queryKey: ["jobs"], queryFn: getJobs, refetchInterval: 5000 });
+  const continuation = useQuery({ queryKey: ["library-continue", 5], queryFn: () => getContinueReading(5), staleTime: 15_000 });
   const groups = library.data?.groups ?? [];
-  const recent = recentBooks();
   const jobs = jobsQuery.data?.jobs ?? [];
   const done = statusCount(groups, "done");
   const partial = statusCount(groups, "partial");
@@ -177,41 +160,40 @@ export function DashboardPage() {
             {copy.dashboard.openLibrary} <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
-        {library.isLoading ? (
+        {continuation.isLoading ? (
           <div className="flex items-center gap-3 p-6 text-sm text-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent" /> {copy.library.loading}
           </div>
-        ) : groups.length ? (
-          <ul className="divide-y divide-line">
-            {groups
-              .slice()
-              .sort((a, b) => {
-                const aRecent = Math.max(...a.entries.map((entry) => recent.find((item) => item.path === entry.path)?.visitedAt ?? 0), 0);
-                const bRecent = Math.max(...b.entries.map((entry) => recent.find((item) => item.path === entry.path)?.visitedAt ?? 0), 0);
-                return bRecent - aRecent
-                  || Math.max(...b.entries.map((entry) => entry.modified_at ?? 0), 0) - Math.max(...a.entries.map((entry) => entry.modified_at ?? 0), 0);
-              })
-              .slice(0, 5)
-              .map((group) => {
-              const entry = recentEntry(group, recent);
+        ) : (continuation.data?.items ?? []).length ? (
+          <ul className="divide-y divide-line" data-testid="continue-list">
+            {/* The server's reading positions, not this browser's localStorage:
+                a phone that read to chapter 40 must show up here too. */}
+            {(continuation.data?.items ?? []).slice(0, 5).map((card) => {
+              const reading = card.read;
+              const entry = card.preferred ?? card.source ?? null;
+              const path = reading?.path || entry?.path || "";
               return (
-                <li key={group.base_name} className="flex min-w-0 items-center gap-3 px-5 py-3">
+                <li key={card.book_id} className="flex min-w-0 items-center gap-3 px-5 py-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-faint">
                     <BookOpen className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-ink">{group.title || group.base_name}</div>
-                    <div className="truncate text-xs text-muted">{entry?.name || group.base_name}</div>
-                    <div className="mt-1 flex items-center gap-1 text-[12px] text-faint">
-                      <Clock3 className="h-3 w-3" />
-                      {recent.find((item) => item.path === entry?.path)
-                        ? `Đọc ${formatVisitedDate(recent.find((item) => item.path === entry?.path)?.visitedAt)}`
-                        : `Sửa ${formatRecentDate(entry?.modified_at)}`}
+                    <div className="truncate text-sm font-medium text-ink">{card.title || card.base_name}</div>
+                    <div className="truncate text-xs text-muted">
+                      {t("Đang đọc chương {n}", { n: reading?.chapter ?? 1 })}
+                      {reading?.pct ? ` · ${reading.pct}%` : ""}
+                      {entry?.name ? ` · ${entry.name}` : ""}
+                    </div>
+                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+                      <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(2, Math.min(100, reading?.pct ?? 0))}%` }} />
                     </div>
                   </div>
-                  {entry ? (
-                    <Link className="btn btn-ghost min-h-9 shrink-0 px-3 text-xs" to={`/read?path=${encodeURIComponent(entry.path)}`}>
-                      {copy.library.read}
+                  {path ? (
+                    <Link
+                      className="btn btn-secondary min-h-9 shrink-0 px-3 text-xs"
+                      to={`/read?path=${encodeURIComponent(path)}${(reading?.chapter ?? 1) > 1 ? `&n=${reading!.chapter}` : ""}`}
+                    >
+                      {copy.library.read} <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   ) : null}
                 </li>

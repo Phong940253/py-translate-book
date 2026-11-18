@@ -9,7 +9,6 @@ import {
   Pencil,
   Loader2,
   Play,
-  RotateCcw,
   Square,
   Terminal,
   Trash2,
@@ -432,8 +431,8 @@ export function JobPage() {
           ) : null}
           {job.status === "stopped" || job.status === "interrupted" || job.status === "error" ? (
             <button className="btn btn-primary" onClick={() => resume.mutate()} disabled={resume.isPending}>
-              {resume.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-              Tiếp tục
+              {resume.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              {t("Dịch tiếp")}
             </button>
           ) : null}
           {job.status !== "running" && job.status !== "queued" ? (

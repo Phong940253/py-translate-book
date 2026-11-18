@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { BarChart3, BookOpen, ChevronRight, Clock3, Flame, ListTree, RotateCcw, TimerReset, Trash2, TrendingUp } from "lucide-react";
 import {
   bestDay,
@@ -11,10 +12,13 @@ import {
   formatReadingDuration,
   getReadingStats,
   labelIndices,
+  mergeReadingStats,
+  pushReadingStats,
   readingDayKey,
   streakDays,
   totals,
 } from "../../lib/readingStats";
+import { getReadingStatsRemote } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
 import { confirmAction } from "../../lib/dialog";
@@ -37,7 +41,13 @@ export function StatisticsPage() {
   const [period, setPeriod] = useState(30);
   const [revision, setRevision] = useState(0);
   const [openBook, setOpenBook] = useState<string | null>(null);
-  const stats = useMemo(() => getReadingStats(), [revision]);
+  const local = useMemo(() => getReadingStats(), [revision]);
+  // Reading stats are per browser; the server keeps one copy per device so a
+  // phone and a desktop can share one chart. localhost with no sync yet just
+  // keeps the local numbers.
+  const remote = useQuery({ queryKey: ["reading-stats"], queryFn: getReadingStatsRemote, staleTime: 30_000 });
+  useEffect(() => { void pushReadingStats(local); }, [local]);
+  const stats = useMemo(() => mergeReadingStats(local, remote.data), [local, remote.data]);
   const days = useMemo(() => dayWindow(stats, period), [period, stats]);
   const sum = totals(days);
   const maxSeconds = days.reduce((max, day) => Math.max(max, day.value.seconds || 0), 0);
@@ -78,7 +88,10 @@ export function StatisticsPage() {
         <div>
           <p className="label">KOReader-style</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">{t("Thống kê đọc")}</h1>
-          <p className="mt-2 text-sm text-muted">{t("Theo dõi thói quen đọc trên thiết bị này.")}</p>
+          <p className="mt-2 text-sm text-muted">
+            {t("Thói quen đọc của bạn, gộp từ mọi thiết bị đã đồng bộ.")}
+            {(remote.data?.devices ?? 0) > 1 ? ` · ${t("{n} thiết bị", { n: remote.data!.devices })}` : ""}
+          </p>
         </div>
         <button type="button" className="btn btn-ghost text-danger" onClick={reset}><Trash2 className="h-4 w-4" /> Xóa dữ liệu</button>
       </header>

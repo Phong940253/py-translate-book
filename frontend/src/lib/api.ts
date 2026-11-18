@@ -327,6 +327,25 @@ export function scanLibrary() {
   return request<{ started: boolean; state: string }>("/api/library/scan", { method: "POST" });
 }
 
+export type ReadingStatsPayload = {
+  days: Record<string, number>;
+  books: Record<string, { title: string; seconds: number; chapters: number; lastReadAt: number }>;
+  devices: number;
+  updated: number;
+};
+
+export function getReadingStatsRemote() {
+  return request<ReadingStatsPayload>("/api/reading/stats");
+}
+
+export function syncReadingStats(body: {
+  device: string;
+  days: Record<string, number>;
+  books: Record<string, { title: string; seconds: number; chapters: number; lastReadAt: number }>;
+}) {
+  return request<ReadingStatsPayload>("/api/reading/sync", { method: "POST", body: JSON.stringify(body) });
+}
+
 export function getLibraryStatus() {
   return request<{ scanning: boolean; scanned_at: number; error: string | null; stats: Record<string, number> }>(
     "/api/library/status",

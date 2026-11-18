@@ -167,7 +167,7 @@ export function ChapterTable({ job }: { job: Job }) {
                   <div className="flex items-center justify-end gap-1">
                     {row.translated && output ? (
                       <Link
-                        className="btn btn-ghost min-h-7 px-2 text-[12px]"
+                        className="btn btn-ghost h-8 w-8 px-0"
                         to={`/read?path=${encodeURIComponent(output)}&n=${row.n}`}
                         title={t("Đọc chương này")}
                       >
@@ -176,7 +176,7 @@ export function ChapterTable({ job }: { job: Job }) {
                     ) : null}
                     {job.params.input ? (
                       <Link
-                        className="btn btn-ghost min-h-7 px-2 text-[12px]"
+                        className="btn btn-ghost h-8 w-8 px-0"
                         to={`/jobs/new?input=${encodeURIComponent(String(job.params.input))}&output=${encodeURIComponent(output)}&from=${row.n}`}
                         title={t("Dịch lại từ chương này")}
                       >
