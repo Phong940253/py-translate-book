@@ -333,16 +333,36 @@ class TestWebUI(unittest.TestCase):
             r = self.client.get(path)
             self.assertEqual(r.status_code, 200, path)
 
+    def _temp_library(self):
+        """A two-book index (one finished translation) as the app's LIBRARY."""
+        from tests.test_library_index import make_epub
+        from webui import library_db
+
+        books = os.path.join(self.tmp, "library")
+        os.makedirs(books, exist_ok=True)
+        make_epub(os.path.join(books, "Done.epub"), "Done Book", chapters=1)
+        make_epub(os.path.join(books, "Todo.epub"), "Todo Book", chapters=1)
+        out = os.path.join(books, "Done-dich.epub")
+        make_epub(out, "Done Book", chapters=1)
+        with open(out + ".checkpoint.json", "w", encoding="utf-8") as fh:
+            json.dump({"input": os.path.join(books, "Done.epub"), "output": out,
+                       "last_completed_chapter": 1, "to_chapter": 1,
+                       "completed": True}, fh)
+        index = library_db.LibraryIndex(
+            os.path.join(self.tmp, "library.sqlite3"), [books], tts_db=None)
+        index.scan()
+        real = webui_app.LIBRARY
+        webui_app.LIBRARY = index
+
+        def restore():
+            webui_app.LIBRARY = real
+            index.close()
+
+        self.addCleanup(restore)
+        return index
+
     def test_api_library_json(self):
-        real = webui_app.build_library
-
-        def fake(dirs=None, with_meta=True, with_chapters=False,
-                 use_cache=True, refresh=False):
-            return self._fake_library()
-
-        webui_app.build_library = fake
-        self.addCleanup(setattr, webui_app, "build_library", real)
-
+        self._temp_library()
         r = self.client.get("/api/library")
         self.assertEqual(r.status_code, 200)
         payload = r.get_json()
@@ -360,46 +380,41 @@ class TestWebUI(unittest.TestCase):
             for e in g["entries"]:
                 self.assertNotIn("abs", e)
 
-    def test_api_library_passes_params(self):
-        real = webui_app.build_library
-        seen = {}
+    def test_api_library_items_filters_and_pages(self):
+        self._temp_library()
+        payload = self.client.get(
+            "/api/library/items?status=done&sort=name&per_page=1").get_json()
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(len(payload["items"]), 1)
+        self.assertEqual(payload["items"][0]["rank"], "done")
+        self.assertEqual(payload["facets"]["done"], 1)
+        self.assertEqual(payload["facets"]["all"], 2)
+        self.assertIn("scanning", payload)
 
-        def fake(dirs=None, with_meta=True, with_chapters=False,
-                 use_cache=True, refresh=False):
-            seen["with_chapters"] = with_chapters
-            seen["use_cache"] = use_cache
-            seen["refresh"] = refresh
-            return self._fake_library()
+        searched = self.client.get("/api/library/items?q=todo").get_json()
+        self.assertEqual([item["title"] for item in searched["items"]],
+                         ["Todo Book"])
 
-        webui_app.build_library = fake
-        self.addCleanup(setattr, webui_app, "build_library", real)
+        bad = self.client.get("/api/library/items?collection=abc")
+        self.assertEqual(bad.status_code, 400)
 
-        self.client.get("/api/library?chapters=1")
-        self.assertIs(seen["with_chapters"], True)
-        self.assertIs(seen["use_cache"], True)
-        self.assertIs(seen["refresh"], False)
-
-        self.client.get("/api/library?refresh=1")
-        self.assertIs(seen["refresh"], True)
-        self.assertIs(seen["use_cache"], False)
+    def test_api_library_refresh_starts_a_scan(self):
+        self._temp_library()
+        r = self.client.post("/api/library/scan")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("state", r.get_json())
+        # The legacy list still answers while a scan runs.
+        self.assertEqual(self.client.get("/api/library?refresh=1").status_code, 200)
+        status = self.client.get("/api/library/status").get_json()
+        self.assertIn("stats", status)
+        self.assertEqual(status["stats"]["total"], 2)
 
     def test_api_library_json_locale(self):
-        real = webui_app.build_library
-
-        def fake(dirs=None, with_meta=True, with_chapters=False,
-                 use_cache=True, refresh=False):
-            return self._fake_library()
-
-        webui_app.build_library = fake
-        self.addCleanup(setattr, webui_app, "build_library", real)
-
+        self._temp_library()
         payload = self.client.get("/api/library?lang=en").get_json()
         self.assertEqual(payload["locale"], "en")
         done = [g for g in payload["groups"] if g["rank"] == "done"][0]
         self.assertEqual(done["rank_label"], "Done")
-        tr = [e for e in done["entries"] if e["kind"] == "translated"][0]
-        self.assertEqual(tr["label"], "Done")
-
     def test_preview_rejects_bad_path_with_json(self):
         r = self.client.get("/api/books/preview?path=/etc/passwd&chapter=1")
         self.assertEqual(r.status_code, 400)

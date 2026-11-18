@@ -346,6 +346,41 @@ Open **http://127.0.0.1:5000/**.
   **Dịch** (`/jobs/new?input=…`) and, for a half-translated output, **Tiếp
   chương N** (`&output=…&from=N`), so a resume never starts from a typed path.
 
+### A library that answers immediately
+
+The library page used to rebuild itself from disk: parse every EPUB, count its
+chapters, read every checkpoint and job record, then group the result in memory.
+On 94 books that was **33 s** cold, and because the cache key included every
+`*.checkpoint.json` mtime, a running translation invalidated it after each
+finished chapter.
+
+Now `webui/library_db.py` keeps the same facts in `cache/library.sqlite3` (WAL,
+next to the TTS manifest) and follows the rules the TTS cache already proved:
+
+- **The files are the truth, the index is disposable.** Delete the database and
+  the next scan rebuilds it; nothing in it is authoritative.
+- **Scans are incremental.** A file is re-read only when `(mtime_ns, size)`
+  changed, so a checkpoint update costs one JSON read instead of an EPUB parse.
+  Unchanged files are never parsed again (`tests/test_library_index.py` fails if
+  they are).
+- **Nothing blocks a request.** `POST /api/library/scan` starts a daemon thread
+  and returns; while the index is still empty `GET /api/library/items` answers
+  `indexing: true` and the page polls instead of waiting.
+- **Books survive renames.** `content_key` (sha1 of the size + the first
+  megabyte) names the same book after a move, and two files with equal content
+  are marked *Trùng* on both cards.
+
+What the page got from it: filtering, sorting and paging happen server-side
+(`GET /api/library/items?q=&status=&sort=&page=&per_page=`) and live in the URL,
+so a filtered library can be bookmarked and survives the back button; a card
+opens a drawer with the chapter list (`GET /api/library/books/<book_id>`) and a
+read link per chapter; **Tiếp tục đọc** (`/api/library/continue`) uses the reader
+sidecar; collections (`/api/library/collections`) hold books across pages, with
+multi-select and one request per bulk add; and `GET /api/library/search?q=`
+searches the *content* of every book in a background job that reports how many
+books it has covered. Bulk translate and bulk pre-cache are deliberately absent:
+each run costs an engine's worth of RAM.
+
 ---
 
 ## Global translation rules — `*.rules.json`

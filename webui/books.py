@@ -124,6 +124,41 @@ def get_meta(path: str) -> dict:
     return out
 
 
+def epub_facts(path: str) -> dict:
+    """Metadata **and** chapter count with a single EPUB parse.
+
+    ``get_meta`` and ``chapter_count`` each call ``epub.read_epub``, so asking
+    for both costs two full parses of the file. The library index needs both for
+    every new EPUB, and on 94 books the double parse was the bulk of the first
+    scan.
+    """
+    facts = {"title": None, "author": None, "creator": None, "language": None,
+             "chapters": None}
+    try:
+        book = epub.read_epub(path)
+    except Exception:  # noqa: BLE001
+        return facts
+
+    def first(ns: str, key: str):
+        try:
+            values = book.get_metadata(ns, key)
+            if values:
+                return values[0][0]
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    facts["title"] = first("DC", "title")
+    facts["creator"] = first("DC", "creator")
+    facts["author"] = facts["creator"]
+    facts["language"] = first("DC", "language")
+    try:
+        facts["chapters"] = len(list(iter_chapters(book)))
+    except Exception:  # noqa: BLE001
+        facts["chapters"] = None
+    return facts
+
+
 def chapter_count(path: str):
     try:
         book = epub.read_epub(path)

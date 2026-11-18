@@ -48,6 +48,7 @@ from webui.books import (
 )
 from webui.music import music_bp
 import webui.reader as reader
+import webui.library_db as library_db
 import webui.lookup as lookup
 import webui.i18n as i18n
 
@@ -69,6 +70,15 @@ ILLUSTRATION_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".svg")
 # streams off disk instead of waiting for the model; a chapter costs one
 # MP3 + one index file. See reader.TTSChapterCache.
 reader.ENGINE.enable_disk(os.path.join(PROJECT_ROOT, "cache", "tts"))
+
+# The library is an index, not a scan: cache/library.sqlite3 answers every list
+# request, and a background pass refreshes only the files whose (mtime, size)
+# changed. See webui/library_db.py for why this replaced the 33 s rebuild.
+LIBRARY = library_db.LibraryIndex(
+    db_path=os.path.join(PROJECT_ROOT, "cache", "library.sqlite3"),
+    dirs=book_store.DEFAULT_LIBRARY_DIRS,
+    tts_db=os.path.join(PROJECT_ROOT, "cache", "tts", "cache.sqlite3"),
+)
 
 # Sections users cannot overwrite with the "add provider" form (built-in
 # engines + non-engine config groups).
@@ -378,15 +388,167 @@ def _slim_library(library: dict) -> dict:
     return {"groups": groups, "stats": library["stats"], "locale": loc}
 
 
+def _library_ready() -> bool:
+    """Kick one background pass after a restart. Returns True while the index
+    is still empty (the caller answers "indexing" instead of waiting)."""
+    if not LIBRARY.status()["scanned_at"]:
+        LIBRARY.refresh_async()
+    return LIBRARY.empty()
+
+
+def _library_card_group(card: dict) -> dict:
+    """Card → the shape ``_slim_library`` already knows how to localize."""
+    return {
+        "base_name": card["base_name"],
+        "title": card["title"],
+        "rank": card["rank"],
+        "source": library_db.LibraryIndex.entry_payload(card["source"]),
+        "translations": [library_db.LibraryIndex.entry_payload(row)
+                         for row in card["translations"]],
+        "entries": [library_db.LibraryIndex.entry_payload(row)
+                    for row in card["entries"]],
+    }
+
+
 @app.route("/api/library")
 def api_library():
-    refresh = request.args.get("refresh") == "1"
-    library = build_library(
-        with_chapters=request.args.get("chapters") == "1",
-        use_cache=not refresh,
-        refresh=refresh,
+    """Legacy list: every card, from the index (kept for older clients)."""
+    if request.args.get("refresh") == "1":
+        LIBRARY.refresh_async()
+    _library_ready()
+    cards = sorted(
+        LIBRARY.groups(),
+        key=lambda card: (library_db._RANK_ORDER.get(card["rank"], 9),
+                          (card["title"] or "").casefold()),
     )
-    return jsonify(_slim_library(library))
+    return jsonify(_slim_library({
+        "groups": [_library_card_group(card) for card in cards],
+        "stats": LIBRARY.stats(),
+    }))
+
+
+@app.get("/api/library/items")
+def api_library_items():
+    """Server-side list: search, filters, sort and paging in one call.
+
+    The browser used to receive every card and filter the array itself; with
+    one card per book that is fine, with collections, full-text search and
+    paging it is not.
+    """
+    indexing = _library_ready()
+    collection = request.args.get("collection")
+    try:
+        collection_id = int(collection) if collection not in (None, "", "all") else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "collection must be an integer"}), 400
+    try:
+        page = int(request.args.get("page") or 1)
+        per_page = int(request.args.get("per_page") or 24)
+    except (TypeError, ValueError):
+        return jsonify({"error": "page/per_page must be integers"}), 400
+    result = LIBRARY.query(
+        q=request.args.get("q") or "",
+        status=request.args.get("status") or "",
+        language=request.args.get("language") or "",
+        has_audio=request.args.get("audio") == "1",
+        collection=collection_id,
+        sort=request.args.get("sort") or "added",
+        page=page,
+        per_page=per_page,
+    )
+    result["locale"] = i18n.resolve_locale(request)
+    result["indexing"] = indexing
+    return jsonify(result)
+
+
+@app.post("/api/library/scan")
+def api_library_scan():
+    """Start a background rescan; returns immediately (the page stays usable)."""
+    return jsonify(LIBRARY.refresh_async())
+
+
+@app.get("/api/library/status")
+def api_library_status():
+    status = LIBRARY.status()
+    status["stats"] = LIBRARY.stats()
+    return jsonify(status)
+
+
+@app.get("/api/library/continue")
+def api_library_continue():
+    """Cards with a reader position, most recently read first."""
+    _library_ready()
+    try:
+        limit = int(request.args.get("limit") or 6)
+    except (TypeError, ValueError):
+        limit = 6
+    return jsonify({"items": LIBRARY.continue_reading(limit)})
+
+
+@app.get("/api/library/books/<book_id>")
+def api_library_book(book_id: str):
+    _library_ready()
+    detail = LIBRARY.detail(book_id)
+    if detail is None:
+        return jsonify({"error": "book not found"}), 404
+    if not detail["chapters"]:
+        LIBRARY.ensure_chapters(book_id)
+        detail = LIBRARY.detail(book_id) or detail
+    return jsonify(detail)
+
+
+@app.get("/api/library/collections")
+def api_library_collections():
+    return jsonify({"collections": LIBRARY.collections()})
+
+
+@app.post("/api/library/collections")
+def api_library_collection_create():
+    payload = request.get_json(silent=True) or {}
+    try:
+        created = LIBRARY.create_collection(str(payload.get("name") or ""))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"collection": created, "collections": LIBRARY.collections()}), 201
+
+
+@app.delete("/api/library/collections/<int:collection_id>")
+def api_library_collection_delete(collection_id: int):
+    LIBRARY.delete_collection(collection_id)
+    return jsonify({"collections": LIBRARY.collections()})
+
+
+@app.post("/api/library/collections/<int:collection_id>/books")
+def api_library_collection_books(collection_id: int):
+    payload = request.get_json(silent=True) or {}
+    book_ids = payload.get("book_ids") or []
+    if not isinstance(book_ids, list):
+        return jsonify({"error": "book_ids must be a list"}), 400
+    changed = LIBRARY.set_collection_books(
+        collection_id, [str(value) for value in book_ids], add=payload.get("add", True) is not False
+    )
+    return jsonify({"changed": changed, "collections": LIBRARY.collections()})
+
+
+@app.get("/api/library/search")
+def api_library_search():
+    """Cross-book search: starts a background scan and reports its progress.
+
+    Parsing 94 EPUBs to look for a phrase cannot happen inside a request, so the
+    first call starts a job, later calls (the UI polls) return whatever has been
+    found so far plus a ``state`` the page can show.
+    """
+    query = (request.args.get("q") or "").strip()
+    if not query:
+        return jsonify({"error": "q is required"}), 400
+    if len(query) > 200:
+        return jsonify({"error": "q too long (max 200)"}), 400
+    _library_ready()
+    state = LIBRARY.search_state(query)
+    if state["state"] in ("unknown", "error"):
+        LIBRARY.search_start(query)
+        state = LIBRARY.search_state(query)
+    return jsonify(state)
 
 
 @app.route("/set-lang/<code>")

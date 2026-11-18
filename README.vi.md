@@ -332,6 +332,40 @@ Mở **http://127.0.0.1:5000/**.
   (`/jobs/new?input=…`), và với bản dịch dở có thêm **Tiếp chương N**
   (`&output=…&from=N`) — không phải gõ lại đường dẫn tuyệt đối.
 
+### Thư viện trả lời ngay
+
+Trước đây trang thư viện tự dựng lại từ đĩa: parse từng EPUB, đếm chương, đọc
+mọi checkpoint và file job rồi gom nhóm trong RAM. Với 94 file sách, lần đầu mất
+**33 s**; và vì khóa cache gồm mtime của mọi `*.checkpoint.json`, một job đang
+dịch xong một chương là lần vào thư viện kế tiếp lại trả giá đủ.
+
+Nay `webui/library_db.py` giữ đúng những thông tin đó trong
+`cache/library.sqlite3` (WAL, cạnh manifest TTS), theo đúng các nguyên tắc cache
+TTS đã chứng minh:
+
+- **File là sự thật, index dùng được thì dùng.** Xoá database là lần quét sau
+  dựng lại; không có gì trong đó là chuẩn.
+- **Quét tăng dần.** Một file chỉ được đọc lại khi `(mtime_ns, size)` đổi, nên
+  cập nhật checkpoint tốn một lần đọc JSON thay vì một lần parse EPUB. File
+  không đổi thì không bao giờ bị parse lại (`tests/test_library_index.py` fail
+  nếu điều đó xảy ra).
+- **Không request nào bị chặn.** `POST /api/library/scan` bật một thread nền rồi
+  trả về ngay; khi index còn rỗng, `GET /api/library/items` trả `indexing: true`
+  và trang tự poll thay vì đợi.
+- **Sách không mất khi đổi tên.** `content_key` (sha1 của size + 1 MB đầu) nhận
+  ra cùng một sách sau khi move, và hai file cùng nội dung được đánh dấu *Trùng*
+  trên cả hai thẻ.
+
+Nhờ đó trang có: lọc, sắp xếp và phân trang ở server
+(`GET /api/library/items?q=&status=&sort=&page=&per_page=`) với trạng thái nằm
+trong URL — lọc xong bookmark được, back vẫn đúng; bấm thẻ mở drawer có danh
+sách chương (`GET /api/library/books/<book_id>`) kèm link đọc từng chương;
+**Tiếp tục đọc** (`/api/library/continue`) lấy từ sidecar của reader; bộ sưu tập
+(`/api/library/collections`) gom sách qua nhiều trang, chọn nhiều và thêm một
+request; và `GET /api/library/search?q=` tìm trong *nội dung* mọi sách bằng job
+nền có báo tiến độ. Bulk dịch / bulk pre-cache cố ý không có: mỗi lượt tốn một
+engine RAM.
+
 ---
 
 ## Quy tắc dịch toàn cầu — `*.rules.json`
