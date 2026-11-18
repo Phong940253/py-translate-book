@@ -195,6 +195,30 @@ test("a manual chapter jump keeps reading the new chapter", async (t) => {
     `chapter ${n} to play after the jump`);
 });
 
+test("pressing next near the end of a chapter advances exactly one chapter", async (t) => {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"],
+  });
+  t.after(() => browser.close());
+  const { page, spoken } = await openReader(browser, t);
+
+  await pressPlay(page);
+  // One play() per paragraph: the third one is chapter 1's last paragraph, so
+  // the click lands while its audio is still running and the session ends a
+  // moment later - the race that used to skip a chapter.
+  await waitFor(async () => (await plays(page)) >= 3, 20000, "the last paragraph of chapter 1");
+  assert.equal(await chapterOf(page), 1);
+
+  await page.getByRole("button", { name: "Chương sau" }).first().click();
+  await waitFor(() => chapterOf(page).then((n) => n === 2), 15000, "chapter 2 to load");
+
+  // The old session ending must not push the reader one chapter further.
+  await new Promise((resolve) => setTimeout(resolve, 4000));
+  assert.equal(await chapterOf(page), 2, `chapters seen: ${JSON.stringify(spoken)}`);
+  await waitFor(() => spokeChapter(spoken, 2), 20000, "chapter 2 audio");
+});
+
 function buildSilentWav() {
   const rate = 48000;
   const frames = 57600;     // ~1.2 s per paragraph, so a jump can happen mid-chapter

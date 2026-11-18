@@ -360,6 +360,11 @@ export function useReaderTts({
         index = paragraphAt(index + 1);
       }
 
+      // The loop can fall out *after* stop() was called (the last audio ended
+      // as the reader turned the page). Reporting the end then makes the page
+      // advance one more chapter, so a manual "next chapter" ended up two
+      // chapters ahead: only a session that is still the current one ends.
+      if (token !== tokenRef.current) return;
       setState("idle");
       setCurrentItem(null);
       clearLook();
