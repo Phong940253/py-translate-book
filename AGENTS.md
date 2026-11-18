@@ -18,6 +18,7 @@
 | `docs/refactor-plan.md` | cấu trúc đích, 5 giai đoạn (đã xong), nợ kỹ thuật còn lại |
 | `docs/security-review.md` | F1–F7: 6 lỗi đã đóng, F7 (rate limit) chưa làm |
 | `docs/ui-ux-proposals.md` | backlog UI/UX đã đo, P0/P1/P2 |
+| `docs/ui-animations.md` | kế hoạch animation (thư viện `motion`, token, bề mặt, test) |
 | `README.md` / `README.vi.md` | cách chạy app |
 
 Nếu kiến trúc trong plan khác code hiện tại: **code là sự thật**, sửa plan trong
@@ -163,6 +164,7 @@ turn bằng mỗi kế hoạch.
 | Route/API | `webui/api/*.py` | `test_webui_*.py`, **`test_links.py`** |
 | Gọi API từ React | `frontend/src/lib/api.ts` | `test_links.py` (nó bắt được route lệch) |
 | UI/UX | `frontend/src/**`, `src/index.css` | `tsc`, `node --test frontend/tests/*.test.mjs`, `*.e2e.mjs` |
+| Animation | `frontend/src/lib/motion*.ts(x)`, `docs/ui-animations.md` | `motion-dialog.e2e.mjs`, `motion-reduced.e2e.mjs` |
 | Nơi lưu dữ liệu | **chỉ** `src/pytb/paths.py` | `test_paths.py` |
 | Bảo mật (auth, path, SSRF) | `webui/{guards,safepaths,outbound}.py` | `test_security_paths.py` |
 | Crawl nguồn mới | `crawler/<nguồn>.py` + `SOURCES` trong `crawler/crawl.py` | chạy `--limit 2` |
