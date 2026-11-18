@@ -381,6 +381,32 @@ searches the *content* of every book in a background job that reports how many
 books it has covered. Bulk translate and bulk pre-cache are deliberately absent:
 each run costs an engine's worth of RAM.
 
+### Reading on the phone and the desktop at once
+
+The reading position was already stored per book (`<book>.reader.json`, written
+through `PUT /api/reader/state`), but each page read it once and then kept saving
+its own stale copy: the desktop stayed on chapter 3 while the phone read chapter
+9, and the next desktop save — built from the copy it had loaded an hour earlier
+— pulled the phone back to 3.
+
+- **A write carries only what this reader owns.** A `PUT` sends `pos` and
+  `settings`, and `reader.update_state()` merges them into a file it reads fresh,
+  so a tab opened this morning cannot revert what the phone saved.
+- **`GET /api/reader/state` reports a `rev`** (the sidecar's `mtime_ns`), and the
+  reader polls it every 8 s plus immediately when the tab regains focus. A newer
+  revision with a **later** chapter moves this device there and says so
+  (`Đã đồng bộ vị trí đọc từ thiết bị khác: chương 9`). It never follows
+  backwards — that would undo a page this reader just opened — and never applies
+  while this device was touched in the last 30 s, so reading is not interrupted
+  mid-sentence.
+- **"Đọc tiếp chương N" is the reading position**, not the translation's
+  checkpoint: the library card and the detail drawer open the file the reader
+  actually stopped in, at that chapter. Translation progress stays separate as
+  **Tiếp chương N** (a translation resume, not a read).
+- The library rescans positions in the background at most every 15 s
+  (`LibraryIndex.maybe_refresh`), so the shelf and the cards follow a phone
+  without a server restart.
+
 ---
 
 ## Global translation rules — `*.rules.json`

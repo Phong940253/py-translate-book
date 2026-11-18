@@ -97,6 +97,8 @@ export type ReaderState = {
     item?: number;
     sc?: number;
     pg?: number;
+    /** Percentage through the book, written by the reader (chapter based). */
+    pct?: number;
   };
   settings?: Record<string, unknown>;
   [key: string]: unknown;
@@ -124,12 +126,15 @@ export function getReaderToc(path: string) {
   );
 }
 
+/** `rev` is the sidecar mtime: two devices poll it to notice each other. */
+export type ReaderStateSnapshot = ReaderState & { rev?: number };
+
 export function getReaderState(path: string) {
-  return request<ReaderState>(`/api/reader/state?${readerQuery(path)}`);
+  return request<ReaderStateSnapshot>(`/api/reader/state?${readerQuery(path)}`);
 }
 
 export function saveReaderState(path: string, state: ReaderState) {
-  return request<{ ok?: boolean }>("/api/reader/state", {
+  return request<{ ok?: boolean; rev?: number }>("/api/reader/state", {
     method: "PUT",
     body: JSON.stringify({ path, state }),
   });

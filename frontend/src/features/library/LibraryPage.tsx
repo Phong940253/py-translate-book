@@ -164,7 +164,10 @@ export function LibraryPage() {
   const continueShelf = useQuery({
     queryKey: ["library-continue"],
     queryFn: () => getContinueReading(6),
-    staleTime: 60_000,
+    // The shelf is a reading position, and reading happens on another device
+    // too — a minute-old shelf is wrong often enough to notice.
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 
   const collections = useQuery({
@@ -597,9 +600,17 @@ export function LibraryPage() {
                   <div className="mt-auto flex flex-wrap gap-2 border-t border-line bg-surface-2/40 p-3">
                     <Link
                       className="btn btn-primary min-h-9 flex-1 px-3 text-xs shadow-sm shadow-accent/10"
-                      to={`/read?path=${encodeURIComponent(entry.path)}${card.read && card.read.path === entry.path && card.read.chapter > 1 ? `&n=${card.read.chapter}` : ""}`}
+                      // The position wins over the preferred entry: opening the
+                      // translation on chapter 1 while the reader stopped at
+                      // chapter 400 is not "continue reading".
+                      to={card.read
+                        ? `/read?path=${encodeURIComponent(card.read.path || entry.path)}${card.read.chapter > 1 ? `&n=${card.read.chapter}` : ""}`
+                        : `/read?path=${encodeURIComponent(entry.path)}`}
                     >
-                      <BookOpen className="h-3.5 w-3.5" /> {copy.library.read}
+                      <BookOpen className="h-3.5 w-3.5" />
+                      {card.read?.chapter && card.read.chapter > 1
+                        ? t("Đọc tiếp chương {n}", { n: card.read.chapter })
+                        : copy.library.read}
                     </Link>
                     <button className="btn btn-secondary min-h-9 px-3 text-xs" onClick={() => openPreview(card, entry)}>
                       <Eye className="h-3.5 w-3.5" /> {t("Xem trước")}

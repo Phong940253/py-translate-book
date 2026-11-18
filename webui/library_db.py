@@ -326,6 +326,10 @@ class LibraryIndex:
                     row["pct"] = 0
                     chapter, pct, read_at = _reader_position(item["path"])
                     row["pos_chapter"] = chapter
+                    # The reader only stores a chapter, not a percentage: derive
+                    # one so "đọc tiếp" can show how far into the book it is.
+                    if not pct and chapter and row.get("chapters"):
+                        pct = max(1, min(100, round(chapter * 100 / int(row["chapters"]))))
                     row["pos_pct"] = pct
                     row["pos_at"] = read_at
                     audio_count, audio_size = audio.get(item["name"], (0, 0))
@@ -457,6 +461,20 @@ class LibraryIndex:
         finally:
             self._scanning = False
             self._scan_lock.release()
+
+    def maybe_refresh(self, min_interval: float = 15.0) -> bool:
+        """Re-scan at most every ``min_interval`` seconds.
+
+        Reading positions come from the reader sidecars, and they change while
+        the server runs — including from another device. A pass over unchanged
+        files is a handful of ``stat`` calls, so the list can afford one every
+        few seconds; the alternative was a book showing the chapter it had when
+        the server started.
+        """
+        if self._scanning or (time.time() - self._last_scan) < min_interval:
+            return False
+        self.refresh_async()
+        return True
 
     def refresh_async(self) -> dict:
         """Scan in the background; the caller returns immediately."""

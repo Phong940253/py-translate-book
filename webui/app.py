@@ -389,10 +389,16 @@ def _slim_library(library: dict) -> dict:
 
 
 def _library_ready() -> bool:
-    """Kick one background pass after a restart. Returns True while the index
-    is still empty (the caller answers "indexing" instead of waiting)."""
+    """Kick a background pass when the index is cold or older than a few seconds.
+
+    Positions (reader sidecars) and checkpoints change while the server runs —
+    from another device too — so the list refreshes itself instead of only on a
+    restart. Returns True while the index is still empty (the caller answers
+    "indexing" instead of waiting)."""
     if not LIBRARY.status()["scanned_at"]:
         LIBRARY.refresh_async()
+    else:
+        LIBRARY.maybe_refresh()
     return LIBRARY.empty()
 
 
@@ -696,19 +702,23 @@ def api_reader_state():
     """Per-book reading state (position + settings) sidecar <book>.reader.json."""
     if request.method == "GET":
         path = _reader_path()
-        return jsonify(reader.load_state(path))
+        state = reader.load_state(path)
+        # `rev` rides on top of the state (not inside a wrapper) so a cached
+        # older client still finds `pos`/`settings` where it expects them.
+        state["rev"] = reader.state_rev(path)
+        return jsonify(state)
     payload = request.get_json(silent=True) or {}
     state = payload.get("state")
     if not isinstance(state, dict):
         return jsonify({"error": "state object is required"}), 400
     path = _validate_epub_path(str(payload.get("path", "")))
     try:
-        reader.save_state(path, state)
+        rev = reader.update_state(path, state)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except OSError as e:
         return jsonify({"error": f"cannot write state: {e}"}), 500
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "rev": rev})
 
 
 @app.route("/api/reader/search")

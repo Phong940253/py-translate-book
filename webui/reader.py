@@ -1120,6 +1120,41 @@ def state_path_for(path: str) -> str:
     return os.path.splitext(path)[0] + ".reader.json"
 
 
+_STATE_LOCK = threading.Lock()
+
+
+def state_rev(path: str) -> int:
+    """Cheap change token for the state sidecar (mtime in ns, 0 when absent).
+
+    Two devices read the same sidecar; a client polls this value to notice that
+    the other one moved. It costs one ``stat``, never a read.
+    """
+    try:
+        return int(os.stat(state_path_for(path)).st_mtime_ns)
+    except OSError:
+        return 0
+
+
+def update_state(path: str, patch: dict) -> int:
+    """Merge ``patch`` into the sidecar and return the new revision.
+
+    The PUT used to write the whole blob the browser had loaded, so a device with
+    a stale copy (a phone left open for an hour) silently reverted whatever the
+    other device saved in the meantime. A PUT now carries only the keys its owner
+    actually owns — ``pos`` and ``settings`` — and everything else survives.
+    """
+    if not isinstance(patch, dict):
+        raise ValueError("state object is required")
+    with _STATE_LOCK:
+        current = load_state(path)
+        for key, value in patch.items():
+            if key == "rev":
+                continue
+            current[key] = value
+        save_state(path, current)
+        return state_rev(path)
+
+
 def load_state(path: str) -> dict:
     try:
         with open(state_path_for(path), encoding="utf-8") as f:

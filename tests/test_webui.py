@@ -810,17 +810,30 @@ class TestWebUI(unittest.TestCase):
 
         r = self.client.get("/api/reader/state?path=" + path)
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json(), state)
+        payload = r.get_json()
+        rev = payload.pop("rev")
+        self.assertEqual(payload, state)
+        self.assertGreater(rev, 0, "rev is the sidecar mtime, used to detect the other device")
+
+        # A PUT merges: a device that only knows `pos` cannot wipe `settings`
+        # saved by the other one, which is what made two-device reading fight.
+        r = self.client.put("/api/reader/state",
+                            json={"path": path, "state": {"pos": {"ch": 7}}})
+        self.assertEqual(r.status_code, 200)
+        self.assertGreater(r.get_json()["rev"], 0)
+        merged = self.client.get("/api/reader/state?path=" + path).get_json()
+        self.assertEqual(merged["pos"], {"ch": 7})
+        self.assertEqual(merged["settings"], state["settings"])
 
         self.assertEqual(
             self.client.put("/api/reader/state", json={"path": path}).status_code, 400)
         self.assertEqual(
             self.client.put("/api/reader/state",
                             json={"path": "/etc/x.epub", "state": {}}).status_code, 400)
-        # broken/absent sidecar reads as an empty object
+        # broken/absent sidecar reads as empty state with a zero revision
         os.remove(side)
         r = self.client.get("/api/reader/state?path=" + path)
-        self.assertEqual(r.get_json(), {})
+        self.assertEqual(r.get_json(), {"rev": 0})
 
     def test_tts_voices_reports_engine_state(self):
         from webui import reader

@@ -356,6 +356,28 @@ TTS đã chứng minh:
   ra cùng một sách sau khi move, và hai file cùng nội dung được đánh dấu *Trùng*
   trên cả hai thẻ.
 
+### Đọc trên điện thoại và máy tính cùng lúc
+
+Vị trí đọc vốn đã lưu theo từng sách (`<book>.reader.json`, ghi qua
+`PUT /api/reader/state`), nhưng mỗi trang chỉ đọc nó **một lần** rồi tiếp tục
+lưu bản copy cũ: máy tính đứng ở chương 3 trong khi điện thoại đọc tới chương 9,
+và lần lưu kế tiếp của máy tính (dựng từ bản copy mở từ sáng) kéo điện thoại về 3.
+
+- **Mỗi lần ghi chỉ mang phần mình sở hữu.** `PUT` gửi `pos` và `settings`, còn
+  `reader.update_state()` đọc file mới rồi merge — nên một tab mở từ sáng không
+  thể xoá thứ điện thoại vừa lưu.
+- **`GET /api/reader/state` trả thêm `rev`** (mtime của sidecar); reader poll mỗi
+  8 s và hỏi ngay khi tab được focus lại. Revision mới với chương **xa hơn** thì
+  máy này nhảy tới và báo (`Đã đồng bộ vị trí đọc từ thiết bị khác: chương 9`).
+  Không bao giờ lùi theo thiết bị kia (sẽ giật lại trang vừa mở), và không áp
+  dụng nếu máy này vừa được chạm trong 30 s — đang đọc dở thì không bị cắt.
+- **"Đọc tiếp chương N" là vị trí đọc**, không phải chương mà bản dịch đã tới:
+  thẻ sách và drawer mở đúng file reader đang đứng, đúng chương đó. Tiến độ dịch
+  vẫn hiện riêng là **Tiếp chương N** (tiếp tục dịch, không phải đọc).
+- Thư viện tự quét lại vị trí ở nền, tối đa 15 s một lần
+  (`LibraryIndex.maybe_refresh`), nên kệ "Tiếp tục đọc" và các thẻ bám theo điện
+  thoại mà không cần restart server.
+
 Nhờ đó trang có: lọc, sắp xếp và phân trang ở server
 (`GET /api/library/items?q=&status=&sort=&page=&per_page=`) với trạng thái nằm
 trong URL — lọc xong bookmark được, back vẫn đúng; bấm thẻ mở drawer có danh

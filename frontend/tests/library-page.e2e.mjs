@@ -39,7 +39,14 @@ const card = (id, title, rank) => ({
   duplicate: false,
 });
 
-const ALL = [card("a1", "Alpha", "untranslated"), card("b2", "Beta", "done")];
+const readCard = {
+  ...card("c3", "Gamma", "done"),
+  // The reader stopped at chapter 7 of the *source* while the card prefers the
+  // finished translation — "continue reading" must follow the position.
+  read: { chapter: 7, pct: 58, at: 1700000500, path: "F:/books/Gamma.epub" },
+};
+
+const ALL = [card("a1", "Alpha", "untranslated"), card("b2", "Beta", "done"), readCard];
 
 const facetPayload = (items, status) => ({
   items,
@@ -47,7 +54,7 @@ const facetPayload = (items, status) => ({
   page: 1,
   per_page: 24,
   pages: 1,
-  facets: { all: 2, done: 1, partial: 0, assumed: 0, untranslated: 1, audio: 1 },
+  facets: { all: 3, done: 2, partial: 0, assumed: 0, untranslated: 1, audio: 2 },
   stats: { total: 2, done: 1, untranslated: 1 },
   scanning: false,
   indexing: false,
@@ -110,12 +117,12 @@ test("a filter lives in the URL, so the view can be reloaded and shared", async 
 
   await page.goto(`${baseUrl}library`);
   await page.getByTestId("library-card").first().waitFor({ timeout: 20000 });
-  assert.equal(await page.getByTestId("library-card").count(), 2);
+  assert.equal(await page.getByTestId("library-card").count(), 3);
 
   await page.getByRole("button", { name: /Đã dịch/ }).first().click();
   await page.waitForFunction(() => location.search.includes("status=done"), null, { timeout: 5000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('[data-testid="library-card"]').length === 1,
+    () => document.querySelectorAll('[data-testid="library-card"]').length === 2,
     null,
     { timeout: 5000 },
   );
@@ -124,7 +131,7 @@ test("a filter lives in the URL, so the view can be reloaded and shared", async 
   await page.reload();
   await page.getByTestId("library-card").first().waitFor({ timeout: 20000 });
   assert.match(page.url(), /status=done/);
-  assert.equal(await page.getByTestId("library-card").count(), 1);
+  assert.equal(await page.getByTestId("library-card").count(), 2);
 });
 
 test("a card opens the chapter list, not just chapter 1 of the reader", async (t) => {
@@ -172,4 +179,28 @@ test("selecting cards adds them to a collection in one request", async (t) => {
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].book_ids, ["a1", "b2"]);
   assert.equal(calls[0].add, true);
+});
+
+test("continue reading follows the reading position, not the translation", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: "block" });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await mockApi(page, []);
+
+  await page.goto(`${baseUrl}library`);
+  await page.getByTestId("library-card").first().waitFor({ timeout: 20000 });
+
+  const gamma = page.getByTestId("library-card").filter({ hasText: "Gamma" }).first();
+  const read = gamma.getByRole("link", { name: /Đọc tiếp chương 7/ });
+  await read.waitFor({ timeout: 5000 });
+  const href = await read.getAttribute("href");
+  // The file the position belongs to, at the chapter it stopped in.
+  assert.match(href, /Gamma\.epub/);
+  assert.match(href, /n=7/);
+
+  // A card without a position keeps the plain "read" label.
+  const alpha = page.getByTestId("library-card").filter({ hasText: "Alpha" }).first();
+  assert.equal(await alpha.getByRole("link", { name: /Đọc tiếp/ }).count(), 0);
 });

@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 from ebooklib import epub
@@ -198,6 +199,27 @@ class LibraryIndexTest(unittest.TestCase):
         self.assertEqual(items[0]["book_id"], card["book_id"])
         self.assertEqual(items[0]["read"]["chapter"], 2)
         self.assertGreater(items[0]["read"]["at"], 0)
+
+    def test_reading_position_refreshes_without_a_restart(self):
+        from webui import reader
+
+        self.index.scan()
+        self.assertIsNone(self.index.groups()[0]["read"])
+
+        reader.save_state(self.source, {"pos": {"ch": 2}})
+        # The list must not rescan on every request...
+        self.assertFalse(self.index.maybe_refresh(min_interval=600))
+        # ...but the position a phone just wrote has to show up on its own.
+        self.assertTrue(self.index.maybe_refresh(min_interval=0))
+        for _ in range(200):
+            if not self.index.status()["scanning"]:
+                break
+            time.sleep(0.05)
+        read = self.index.continue_reading()[0]["read"]
+        self.assertEqual(read["chapter"], 2)
+        self.assertEqual(read["path"], self.source)
+        # A sidecar stores a chapter, not a percentage: derive it from the count.
+        self.assertEqual(read["pct"], 50)
 
     # -- collections ---------------------------------------------------
     def test_collections_membership(self):

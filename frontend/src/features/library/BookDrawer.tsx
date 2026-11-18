@@ -21,6 +21,8 @@ const statusLabel: Record<string, string> = {
 };
 
 export function readPathOf(card: LibraryCard, detail?: LibraryBookDetail | null) {
+  // The file the reader actually stopped in, not the file the card prefers.
+  if (card.read?.path) return card.read.path;
   const entry = (detail?.entries ?? []).find((item) => item.status === card.preferred?.status) ?? card.preferred;
   return entry?.path ?? card.preferred?.path ?? card.source?.path ?? "";
 }
