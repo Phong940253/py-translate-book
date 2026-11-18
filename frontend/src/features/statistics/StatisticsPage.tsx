@@ -17,6 +17,7 @@ import {
 } from "../../lib/readingStats";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
+import { confirmAction } from "../../lib/dialog";
 import { useToast } from "../../lib/toast";
 
 function dayLabel(key: string, short = false) {
@@ -57,8 +58,14 @@ export function StatisticsPage() {
     return rows.sort((a, b) => b.seconds - a.seconds).slice(0, 8);
   }, [books, stats]);
 
-  const reset = () => {
-    if (!window.confirm(t("Xóa toàn bộ thống kê đọc? Vị trí đọc và thư viện không bị ảnh hưởng."))) return;
+  const reset = async () => {
+    const ok = await confirmAction({
+      title: t("Xoá toàn bộ thống kê đọc?"),
+      description: t("Vị trí đọc và thư viện không bị ảnh hưởng."),
+      confirmLabel: t("Xoá thống kê"),
+      danger: true,
+    });
+    if (!ok) return;
     clearReadingStats();
     setRevision((value) => value + 1);
     setOpenBook(null);

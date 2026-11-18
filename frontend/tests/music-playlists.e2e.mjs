@@ -93,8 +93,12 @@ test("a new playlist can be created and assigned to a track", async (t) => {
   t.after(() => browser.close());
   const { page, patches } = await openMusic(browser, t);
 
-  page.once("dialog", (dialog) => dialog.accept("Chủ nhật"));
+  // Naming a playlist happens in the app's own dialog now.
   await page.getByRole("button", { name: /Playlist$/ }).click();
+  const prompt = page.getByTestId("prompt-dialog");
+  await prompt.waitFor({ timeout: 5000 });
+  await prompt.getByRole("textbox").fill("Chủ nhật");
+  await prompt.getByRole("button", { name: /Tạo/ }).click();
   await page.waitForTimeout(300);
 
   const options = await page.evaluate(() =>

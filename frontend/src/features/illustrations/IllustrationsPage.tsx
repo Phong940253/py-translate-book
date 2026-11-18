@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Image as ImageIcon, Loader2, RefreshCw, X } from "lucide-react";
+import { Image as ImageIcon, Loader2, PlusCircle, RefreshCw, Settings2, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { getIllustrations, type Illustration } from "../../lib/api";
 import { cn } from "../../lib/cn";
@@ -33,7 +34,15 @@ export function IllustrationsPage() {
         <div className="card p-12 text-center">
           <ImageIcon className="mx-auto h-10 w-10 text-faint" />
           <p className="mt-3 text-sm text-muted">{t("Chưa có ảnh minh hoạ nào.")}</p>
-          <p className="mt-1 text-xs text-faint">{t("Bật minh hoạ trong Cài đặt dịch rồi chạy một job mới.")}</p>
+          <p className="mt-1 text-sm text-faint">{t("Bật minh hoạ trong Cài đặt dịch rồi chạy một job mới.")}</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link to="/config/settings" className="btn btn-primary min-h-10">
+              <Settings2 className="h-4 w-4" /> {t("Mở Cài đặt dịch")}
+            </Link>
+            <Link to="/jobs/new" className="btn btn-secondary min-h-10">
+              <PlusCircle className="h-4 w-4" /> {t("Dịch sách mới")}
+            </Link>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">

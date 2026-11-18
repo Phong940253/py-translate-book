@@ -47,6 +47,7 @@ import {
   toggleTrackPlaylist,
 } from "./playlists.mjs";
 import { t } from "../../lib/i18n";
+import { confirmAction, promptText } from "../../lib/dialog";
 
 const ACTIVE_STATES = new Set(["queued", "fetching", "downloading", "processing", "cancelling"]);
 
@@ -164,8 +165,13 @@ export function MusicPage() {
     }
   };
 
-  const createPlaylist = () => {
-    const name = window.prompt("Tên playlist mới");
+  const createPlaylist = async () => {
+    const name = await promptText({
+      title: t("Playlist mới"),
+      label: t("Tên playlist"),
+      placeholder: t("Nhiều tên cách nhau bằng dấu phẩy"),
+      confirmLabel: t("Tạo"),
+    });
     const parsed = parsePlaylistInput(name);
     if (!parsed.length) return;
     rememberPlaylists([...customPlaylists, ...parsed]);
@@ -273,8 +279,14 @@ export function MusicPage() {
             <div className="border-b border-line px-4 py-3">
               <button
                 className="btn btn-danger"
-                onClick={() => {
-                  if (window.confirm(`Xoá ${selectedIds.length} bài đã chọn?`)) bulkDeleteMutation.mutate(selectedIds);
+                onClick={async () => {
+                  const ok = await confirmAction({
+                    title: t("Xoá {n} bài đã chọn?", { n: selectedIds.length }),
+                    description: t("File nhạc trên máy không bị xoá, chỉ bỏ khỏi thư viện."),
+                    confirmLabel: t("Xoá"),
+                    danger: true,
+                  });
+                  if (ok) bulkDeleteMutation.mutate(selectedIds);
                 }}
               >
                 <Trash2 className="h-4 w-4" /> Xoá đã chọn ({selectedIds.length})
@@ -323,12 +335,15 @@ export function MusicPage() {
                 const checked = selectedIds.includes(track.id);
                 return (
                   <li key={track.id} className={cn("group flex min-w-0 items-center gap-3 px-4 py-3 transition-colors sm:px-5", selectedTrack ? "bg-accent-soft/40" : "hover:bg-surface-2/70")}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => setSelectedIds((ids) => checked ? ids.filter((id) => id !== track.id) : [...ids, track.id])}
-                      aria-label={`Chọn ${track.title}`}
-                    />
+                    <label className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-surface-2">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-[var(--color-accent)]"
+                        checked={checked}
+                        onChange={() => setSelectedIds((ids) => checked ? ids.filter((id) => id !== track.id) : [...ids, track.id])}
+                        aria-label={`Chọn ${track.title}`}
+                      />
+                    </label>
                     <span className="hidden w-5 shrink-0 text-center text-xs tabular-nums text-faint sm:block">{index + 1}</span>
                     <button
                       className={cn(
@@ -400,8 +415,13 @@ export function MusicPage() {
                           <button
                             type="button"
                             className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs text-muted hover:bg-surface-2 hover:text-ink"
-                            onClick={() => {
-                              const name = parsePlaylistInput(window.prompt("Tên playlist mới"))[0];
+                            onClick={async () => {
+                              const answer = await promptText({
+                                title: t("Playlist mới"),
+                                label: t("Tên playlist"),
+                                confirmLabel: t("Tạo"),
+                              });
+                              const name = parsePlaylistInput(answer)[0];
                               if (!name) return;
                               rememberPlaylists([...customPlaylists, name]);
                               updateMutation.mutate({
@@ -417,17 +437,22 @@ export function MusicPage() {
                     </div>
                     <button
                       className="focus-ring rounded-lg p-2 text-faint hover:text-ink"
-                      onClick={() => {
-                        const title = window.prompt("Tiêu đề", track.title);
+                      onClick={async () => {
+                        const title = await promptText({ title: t("Sửa bài hát"), label: t("Tiêu đề"), defaultValue: track.title, confirmLabel: t("Tiếp") });
                         if (title === null) return;
-                        const artist = window.prompt("Nghệ sĩ", track.artist || "");
-                        if (artist !== null) {
-                          const moods = window.prompt("Playlist (phân cách bằng dấu phẩy)", (track.moods || []).join(", "));
-                          updateMutation.mutate({
-                            id: track.id,
-                            patch: { title, artist, moods: moods === null ? track.moods : moods.split(",").map((value) => value.trim()).filter(Boolean) },
-                          });
-                        }
+                        const artist = await promptText({ title: t("Sửa bài hát"), label: t("Nghệ sĩ"), defaultValue: track.artist || "", confirmLabel: t("Tiếp") });
+                        if (artist === null) return;
+                        const moods = await promptText({
+                          title: t("Sửa bài hát"),
+                          label: t("Playlist (phân cách bằng dấu phẩy)"),
+                          defaultValue: (track.moods || []).join(", "),
+                          confirmLabel: t("Lưu"),
+                        });
+                        if (moods === null) return;
+                        updateMutation.mutate({
+                          id: track.id,
+                          patch: { title, artist, moods: moods.split(",").map((value) => value.trim()).filter(Boolean) },
+                        });
                       }}
                       aria-label={t("Sửa metadata")}
                     >
@@ -435,8 +460,14 @@ export function MusicPage() {
                     </button>
                     <button
                       className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-faint opacity-100 hover:bg-danger/10 hover:text-danger sm:opacity-0 sm:group-hover:opacity-100"
-                      onClick={() => {
-                        if (window.confirm(`${copy.music.removeConfirm}\n\n${track.title}`)) deleteMutation.mutate(track);
+                      onClick={async () => {
+                        const ok = await confirmAction({
+                          title: copy.music.removeConfirm,
+                          description: track.title,
+                          confirmLabel: copy.music.remove,
+                          danger: true,
+                        });
+                        if (ok) deleteMutation.mutate(track);
                       }}
                       aria-label={copy.music.remove}
                     >

@@ -13,6 +13,7 @@ import {
 import { cn } from "../../lib/cn";
 import { errorMessage, useToast } from "../../lib/toast";
 import { t } from "../../lib/i18n";
+import { confirmAction } from "../../lib/dialog";
 
 type Draft = {
   name: string;
@@ -175,8 +176,14 @@ export function KeysPage() {
                   <button
                     type="button"
                     className="btn btn-ghost ml-auto min-h-8 px-2 text-xs text-danger"
-                    onClick={() => {
-                      if (window.confirm(`Xoá provider ${provider.name}?`)) remove.mutate(provider.name);
+                    onClick={async () => {
+                      const ok = await confirmAction({
+                        title: t("Xoá provider {name}?", { name: provider.name }),
+                        description: t("Key đã lưu của provider này cũng bị xoá khỏi máy."),
+                        confirmLabel: t("Xoá"),
+                        danger: true,
+                      });
+                      if (ok) remove.mutate(provider.name);
                     }}
                   >
                     <Trash2 className="h-3.5 w-3.5" /> {t("Xoá")}
@@ -237,10 +244,10 @@ export function KeysPage() {
                     >
                       <RefreshCw className={cn("h-3.5 w-3.5", fetching[provider.name] && "animate-spin")} /> Lấy model live
                     </button>
-                    <label className="flex items-center gap-2 text-xs text-muted">
+                    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-muted">
                       <input
                         type="checkbox"
-                        className="accent-[var(--color-accent)]"
+                        className="h-4 w-4 accent-[var(--color-accent)]"
                         checked={draft.clear_models}
                         onChange={(event) => updateDraft(provider.name, { clear_models: event.target.checked })}
                       />

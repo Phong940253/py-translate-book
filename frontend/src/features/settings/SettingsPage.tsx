@@ -1,4 +1,4 @@
-import { ArrowRight, BookMarked, Check, FileCode2, Image as ImageIcon, KeyRound, Languages, Palette, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, BookMarked, ChartNoAxesCombined, Check, FileCode2, Image as ImageIcon, KeyRound, Languages, ListChecks, Palette, SlidersHorizontal } from "lucide-react";
 import { Link } from "react-router-dom";
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
@@ -24,8 +24,8 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <p className="label">Tùy chọn</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{copy.settings.title}</h1>
+        <p className="label">{t("Giao diện & ngôn ngữ")}</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{t("Giao diện")}</h1>
         <p className="mt-2 text-sm leading-6 text-muted">{copy.settings.subtitle}</p>
       </div>
 
@@ -120,7 +120,7 @@ export function SettingsPage() {
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-accent"><SlidersHorizontal className="h-5 w-5" /></span>
           <div>
-            <h2 className="text-base font-semibold text-ink">Cấu hình dịch & dữ liệu</h2>
+            <h2 className="text-base font-semibold text-ink">{t("Đi tới")}</h2>
             <p className="text-sm text-muted">{t("Khoá API, cài đặt và YAML nâng cao đều nằm trong ứng dụng này.")}</p>
           </div>
         </div>
@@ -130,6 +130,8 @@ export function SettingsPage() {
             { to: "/config/settings", label: t("Cài đặt dịch"), hint: t("Chunk, minh hoạ, consistency, Discord"), icon: SlidersHorizontal },
             { to: "/config", label: t("YAML nâng cao"), hint: t("Toàn bộ config.yaml, backup tự động"), icon: FileCode2 },
             { to: "/illustrations", label: t("Minh hoạ"), hint: t("Thư viện ảnh đã tạo"), icon: ImageIcon },
+            { to: "/jobs", label: t("Tất cả job"), hint: t("Hàng đợi và lịch sử dịch"), icon: ListChecks },
+            { to: "/statistics", label: t("Thống kê đọc"), hint: t("Thời gian nghe, sách, chương"), icon: ChartNoAxesCombined },
           ].map((item) => {
             const Icon = item.icon;
             return (

@@ -4,18 +4,26 @@ import { cn } from "./cn";
 
 export type ToastKind = "success" | "error" | "info";
 
+type ToastAction = {
+  label: string;
+  onClick: () => void;
+};
+
 type ToastItem = {
   id: number;
   kind: ToastKind;
   message: string;
+  action?: ToastAction;
 };
 
 type ToastApi = {
-  show: (kind: ToastKind, message: string) => void;
-  success: (message: string) => void;
+  show: (kind: ToastKind, message: string, action?: ToastAction) => void;
+  success: (message: string, action?: ToastAction) => void;
   error: (message: string) => void;
   info: (message: string) => void;
 };
+
+const UNDO_TTL = 7000;
 
 const ToastContext = createContext<ToastApi | null>(null);
 
@@ -38,18 +46,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setItems((current) => current.filter((item) => item.id !== id));
   }, []);
 
-  const show = useCallback((kind: ToastKind, message: string) => {
+  const show = useCallback((kind: ToastKind, message: string, action?: ToastAction) => {
     const text = String(message || "").trim();
     if (!text) return;
     const id = nextId.current;
     nextId.current += 1;
-    setItems((current) => [...current.slice(-4), { id, kind, message: text }]);
-    window.setTimeout(() => dismiss(id), TTL[kind]);
+    setItems((current) => [...current.slice(-4), { id, kind, message: text, action }]);
+    window.setTimeout(() => dismiss(id), action ? UNDO_TTL : TTL[kind]);
   }, [dismiss]);
 
   const api = useMemo<ToastApi>(() => ({
     show,
-    success: (message: string) => show("success", message),
+    success: (message: string, action?: ToastAction) => show("success", message, action),
     error: (message: string) => show("error", message),
     info: (message: string) => show("info", message),
   }), [show]);
@@ -80,6 +88,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               : item.kind === "error" ? <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 : <Info className="mt-0.5 h-4 w-4 shrink-0" />}
             <p className="min-w-0 flex-1 break-words leading-snug">{item.message}</p>
+            {item.action ? (
+              <button
+                type="button"
+                onClick={() => { item.action!.onClick(); dismiss(item.id); }}
+                className="shrink-0 rounded-md border border-current/30 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide transition hover:bg-current/10"
+              >
+                {item.action.label}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => dismiss(item.id)}

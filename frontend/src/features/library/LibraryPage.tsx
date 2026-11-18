@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleCheck,
   Download,
+  Ellipsis,
   Eye,
   FolderPlus,
   HardDriveDownload,
@@ -49,6 +50,7 @@ import {
   useOfflineProgress,
 } from "../../lib/offline";
 import { t } from "../../lib/i18n";
+import { confirmAction, promptText } from "../../lib/dialog";
 import { useToast, errorMessage } from "../../lib/toast";
 import { BookDrawer } from "./BookDrawer";
 import { ContentSearch } from "./ContentSearch";
@@ -106,6 +108,7 @@ export function LibraryPage() {
   const [drawerCard, setDrawerCard] = useState<LibraryCard | null>(null);
   const [showContentSearch, setShowContentSearch] = useState(false);
   const [selecting, setSelecting] = useState(false);
+  const [menuFor, setMenuFor] = useState<{ card: LibraryCard; path: string } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [scanBusy, setScanBusy] = useState(false);
   const queryClient = useQueryClient();
@@ -253,8 +256,13 @@ export function LibraryPage() {
   };
 
   const newCollection = async () => {
-    const name = window.prompt(t("Tên bộ sưu tập mới"));
-    if (!name || !name.trim()) return;
+    const name = await promptText({
+      title: t("Bộ sưu tập mới"),
+      label: t("Tên bộ sưu tập"),
+      placeholder: t("Ví dụ: Đang đọc dở"),
+      confirmLabel: t("Tạo"),
+    });
+    if (!name) return;
     try {
       const created = await createCollection(name.trim());
       toast.success(t("Đã tạo bộ sưu tập “{name}”", { name: created.collection.name }));
@@ -266,7 +274,13 @@ export function LibraryPage() {
   };
 
   const removeCollection = async (collectionId: number) => {
-    if (!window.confirm(t("Xoá bộ sưu tập này? Sách vẫn còn trong thư viện."))) return;
+    const ok = await confirmAction({
+      title: t("Xoá bộ sưu tập này?"),
+      description: t("Sách vẫn còn trong thư viện, chỉ mất nhóm đã tạo."),
+      confirmLabel: t("Xoá"),
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await deleteCollection(collectionId);
       update({ collection: null, page: 1 });
@@ -348,6 +362,33 @@ export function LibraryPage() {
       ) : null}
 
       <div className="card space-y-3 p-4">
+        {/* Searching names and searching text are two different questions, so
+            they are two modes of one box rather than a button that silently
+            starts parsing every EPUB in the library. */}
+        <div className="flex gap-1 rounded-xl bg-surface-2 p-1 sm:w-max" role="tablist" aria-label={t("Phạm vi tìm kiếm")}>
+          {[
+            { id: "names", label: t("Tên sách") },
+            { id: "content", label: t("Trong nội dung") },
+          ].map((item) => {
+            const active = item.id === "content" ? showContentSearch : !showContentSearch;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`search-mode-${item.id}`}
+                onClick={() => setShowContentSearch(item.id === "content")}
+                className={cn(
+                  "focus-ring min-h-9 flex-1 rounded-lg px-3 text-xs font-medium sm:flex-none",
+                  active ? "bg-surface text-ink shadow-sm" : "text-muted hover:text-ink",
+                )}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
@@ -437,17 +478,6 @@ export function LibraryPage() {
             aria-pressed={selecting}
           >
             <CheckSquare className="mr-1 inline h-3.5 w-3.5" /> {t("Chọn nhiều")}
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-medium transition",
-              showContentSearch ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface-2 text-muted hover:text-ink",
-            )}
-            onClick={() => setShowContentSearch(!showContentSearch)}
-            aria-pressed={showContentSearch}
-          >
-            {t("Tìm trong nội dung")}
           </button>
         </div>
       </div>
@@ -597,9 +627,9 @@ export function LibraryPage() {
                   </div>
                 </div>
                 {entry ? (
-                  <div className="mt-auto flex flex-wrap gap-2 border-t border-line bg-surface-2/40 p-3">
+                  <div className="mt-auto flex items-center gap-2 border-t border-line bg-surface-2/40 p-3">
                     <Link
-                      className="btn btn-primary min-h-9 flex-1 px-3 text-xs shadow-sm shadow-accent/10"
+                      className="btn btn-primary min-h-9 min-w-0 flex-1 px-3 text-xs shadow-sm shadow-accent/10"
                       // The position wins over the preferred entry: opening the
                       // translation on chapter 1 while the reader stopped at
                       // chapter 400 is not "continue reading".
@@ -607,61 +637,40 @@ export function LibraryPage() {
                         ? `/read?path=${encodeURIComponent(card.read.path || entry.path)}${card.read.chapter > 1 ? `&n=${card.read.chapter}` : ""}`
                         : `/read?path=${encodeURIComponent(entry.path)}`}
                     >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      {card.read?.chapter && card.read.chapter > 1
-                        ? t("Đọc tiếp chương {n}", { n: card.read.chapter })
-                        : copy.library.read}
+                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {card.read?.chapter && card.read.chapter > 1
+                          ? t("Đọc tiếp chương {n}", { n: card.read.chapter })
+                          : copy.library.read}
+                      </span>
                     </Link>
-                    <button className="btn btn-secondary min-h-9 px-3 text-xs" onClick={() => openPreview(card, entry)}>
-                      <Eye className="h-3.5 w-3.5" /> {t("Xem trước")}
-                    </button>
                     {dl ? (
                       <button
                         type="button"
-                        className="btn btn-secondary min-h-9 px-3 text-xs"
+                        className="btn btn-ghost min-h-9 shrink-0 px-2 text-xs text-accent"
                         onClick={() => cancelOfflineDownload(entry.path)}
                         title={copy.offline.cancel}
+                        aria-label={copy.offline.cancel}
                       >
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        {dl.chaptersTotal ? `${dl.chaptersDone}/${dl.chaptersTotal} · ` : ""}
-                        {formatBytes(dl.bytes)}
                       </button>
                     ) : saved?.complete ? (
                       <span
-                        className="flex min-h-9 items-center gap-1.5 rounded-lg border border-ok/25 bg-ok/10 px-3 text-xs font-medium text-ok"
+                        className="flex min-h-9 shrink-0 items-center gap-1 rounded-lg border border-ok/25 bg-ok/10 px-2 text-xs font-medium text-ok"
                         title={`${copy.offline.done} · ${formatBytes(saved.bytes)}`}
                       >
-                        <CircleCheck className="h-3.5 w-3.5" /> {copy.offline.done}
+                        <CircleCheck className="h-3.5 w-3.5" />
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-ghost min-h-9 px-3 text-xs"
-                        onClick={() => startOffline(entry.path, card.title || entry.name)}
-                        title={saved ? copy.offline.incomplete : undefined}
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        {saved ? copy.offline.resume : copy.offline.download}
-                      </button>
-                    )}
-                    {card.source ? (
-                      <Link
-                        className="btn btn-ghost min-h-9 w-fit flex-none px-3 text-xs text-muted hover:text-accent"
-                        to={`/jobs/new?input=${encodeURIComponent(card.source.path)}`}
-                        title={t("Tạo job dịch từ bản gốc")}
-                      >
-                        <Languages className="h-3.5 w-3.5" /> {t("Dịch")}
-                      </Link>
                     ) : null}
-                    {card.source && resumeTarget ? (
-                      <Link
-                        className="btn btn-secondary min-h-9 w-fit flex-none px-3 text-xs"
-                        to={`/jobs/new?input=${encodeURIComponent(card.source.path)}&output=${encodeURIComponent(resumeTarget.path)}&from=${resumeTarget.progress!.chapter + 1}`}
-                        title={t("Tiếp tục bản dịch dở từ checkpoint")}
-                      >
-                        <Play className="h-3.5 w-3.5" /> {t("Tiếp chương {n}", { n: resumeTarget.progress!.chapter + 1 })}
-                      </Link>
-                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-secondary min-h-9 shrink-0 px-2.5"
+                      onClick={() => setMenuFor({ card, path: entry.path })}
+                      aria-label={t("Thao tác khác cho {name}", { name: card.title || card.base_name })}
+                      data-testid="card-menu-button"
+                    >
+                      <Ellipsis className="h-4 w-4" />
+                    </button>
                   </div>
                 ) : null}
               </article>
@@ -695,6 +704,143 @@ export function LibraryPage() {
       ) : null}
 
       {drawerCard ? <BookDrawer card={drawerCard} onClose={() => setDrawerCard(null)} /> : null}
+
+      <Dialog.Root open={Boolean(menuFor)} onOpenChange={(open) => { if (!open) setMenuFor(null); }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />
+          <Dialog.Content
+            data-testid="card-menu"
+            className="fixed inset-x-3 bottom-3 z-50 max-h-[85dvh] overflow-y-auto rounded-2xl border border-line bg-surface p-4 shadow-2xl outline-none sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[26rem] sm:-translate-x-1/2 sm:-translate-y-1/2"
+          >
+            {(() => {
+              if (!menuFor) return null;
+              const { card } = menuFor;
+              const entry = chosen(card, versions);
+              const saved = entry ? offlineBooks.find((book) => book.path === entry.path) : undefined;
+              const dl = entry ? offlineProgress[entry.path] : undefined;
+              const resumeTarget = card.source
+                ? (card.translations ?? [])
+                  .filter((item) => (item.progress?.chapter || 0) > 0 && item.status !== "done")
+                  .sort((a, b) => (b.progress?.chapter || 0) - (a.progress?.chapter || 0))[0]
+                : undefined;
+              const close = () => setMenuFor(null);
+              return (
+                <>
+                  <div className="mb-3 flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <Dialog.Title className="line-clamp-2 text-sm font-semibold text-ink">
+                        {card.title || card.base_name}
+                      </Dialog.Title>
+                      <Dialog.Description className="mt-0.5 truncate text-xs text-muted">
+                        {entry?.name || card.base_name}
+                      </Dialog.Description>
+                    </div>
+                    <Dialog.Close asChild>
+                      <button type="button" className="focus-ring -mr-1 -mt-1 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2" aria-label={t("Đóng")}>
+                        <X className="h-4 w-4" />
+                      </button>
+                    </Dialog.Close>
+                  </div>
+
+                  {(card.entries?.length ?? 0) > 1 ? (
+                    <div className="mb-3">
+                      <p className="mb-1.5 text-[12px] font-medium text-muted">{t("Phiên bản")}</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(card.entries ?? []).map((item) => {
+                          const active = item.path === (entry?.path || "");
+                          return (
+                            <button
+                              key={item.path}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => { setVersions((prev) => ({ ...prev, [card.book_id]: item.path })); setMenuFor({ card, path: item.path }); }}
+                              className={cn(
+                                "focus-ring rounded-full border px-2.5 py-1 text-[12px] font-medium",
+                                active ? "border-accent/50 bg-accent-soft text-accent" : "border-line text-muted hover:bg-surface-2 hover:text-ink",
+                              )}
+                              title={item.name}
+                            >
+                              {statusLabel[item.status] || item.status}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
+                    <button
+                      type="button"
+                      className="focus-ring flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
+                      onClick={() => { close(); openDrawer(card); }}
+                    >
+                      <LibraryBig className="h-4 w-4 shrink-0 text-muted" /> {t("Xem chi tiết & mục lục")}
+                    </button>
+                    {entry ? (
+                      <button
+                        type="button"
+                        className="focus-ring flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
+                        onClick={() => { close(); openPreview(card, entry); }}
+                      >
+                        <Eye className="h-4 w-4 shrink-0 text-muted" /> {t("Xem trước")}
+                      </button>
+                    ) : null}
+                    {entry && !dl && !saved?.complete ? (
+                      <button
+                        type="button"
+                        className="focus-ring flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
+                        onClick={() => { close(); startOffline(entry.path, card.title || entry.name); }}
+                      >
+                        <Download className="h-4 w-4 shrink-0 text-muted" />
+                        {saved ? copy.offline.resume : t("Tải offline")}
+                      </button>
+                    ) : null}
+                    {entry && dl ? (
+                      <button
+                        type="button"
+                        className="focus-ring flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
+                        onClick={() => { close(); cancelOfflineDownload(entry.path); }}
+                      >
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
+                        {dl.chaptersTotal ? `${dl.chaptersDone}/${dl.chaptersTotal} · ` : ""}{formatBytes(dl.bytes)} · {copy.offline.cancel}
+                      </button>
+                    ) : null}
+                    {saved?.complete ? (
+                      <p className="flex min-h-11 items-center gap-3 px-3 text-sm text-ok">
+                        <CircleCheck className="h-4 w-4 shrink-0" /> {copy.offline.done} · {formatBytes(saved.bytes)}
+                      </p>
+                    ) : null}
+                    {card.source ? (
+                      <Link
+                        to={`/jobs/new?input=${encodeURIComponent(card.source.path)}`}
+                        onClick={close}
+                        className="focus-ring flex min-h-11 items-center gap-3 px-3 text-sm text-ink hover:bg-surface-2"
+                      >
+                        <Languages className="h-4 w-4 shrink-0 text-muted" />
+                        {t("Dịch từ đầu")}
+                      </Link>
+                    ) : null}
+                    {card.source && resumeTarget ? (
+                      <Link
+                        to={`/jobs/new?input=${encodeURIComponent(card.source.path)}&output=${encodeURIComponent(resumeTarget.path)}&from=${resumeTarget.progress!.chapter + 1}`}
+                        onClick={close}
+                        className="focus-ring flex min-h-11 flex-wrap items-center gap-3 px-3 py-2 text-sm text-ink hover:bg-surface-2"
+                      >
+                        <Play className="h-4 w-4 shrink-0 text-muted" />
+                        <span>{t("Dịch tiếp từ chương {n}", { n: resumeTarget.progress!.chapter + 1 })}</span>
+                        <span className="text-[12px] text-faint">{t("theo checkpoint bản dịch")}</span>
+                      </Link>
+                    ) : null}
+                  </div>
+                  <p className="mt-3 text-[12px] leading-5 text-muted">
+                    {t("Đọc tiếp tính theo vị trí đọc; dịch tiếp tính theo chương đã dịch xong.")}
+                  </p>
+                </>
+              );
+            })()}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <Dialog.Root open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(null); }}>
         <Dialog.Portal>
@@ -784,9 +930,13 @@ export function LibraryPage() {
                         aria-label={copy.offline.remove}
                         title={copy.offline.remove}
                         onClick={() => {
-                          if (window.confirm(`${copy.offline.removeConfirm}\n${book.name}`)) {
-                            void removeOfflineBook(book.path);
-                          }
+                          // Removing an offline copy is local and cheap to redo,
+                          // so it gets an undo window instead of a dialog.
+                          const timer = window.setTimeout(() => { void removeOfflineBook(book.path); }, 6000);
+                          toast.success(`${copy.offline.removeConfirm} ${book.name}`, {
+                            label: t("Hoàn tác"),
+                            onClick: () => window.clearTimeout(timer),
+                          });
                         }}
                       >
                         <X className="h-4 w-4" />

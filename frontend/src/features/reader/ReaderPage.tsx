@@ -72,6 +72,7 @@ import {
 } from "./readerDom";
 import { useReaderTts } from "./useReaderTts";
 import { t } from "../../lib/i18n";
+import { confirmAction, promptText } from "../../lib/dialog";
 import { useToast } from "../../lib/toast";
 
 type ReaderSettings = {
@@ -987,7 +988,7 @@ export function ReaderPage() {
         chapters: [],
       });
       setSearchBusy(false);
-      window.alert(error instanceof Error ? error.message : t("Tìm kiếm thất bại."));
+      toast.error(error instanceof Error ? error.message : t("Tìm kiếm thất bại."));
       return;
     }
     setSearchBusy(false);
@@ -1468,9 +1469,14 @@ export function ReaderPage() {
                             title={`Xoá cache chương ${item.n}`}
                             aria-label={`Xoá cache chương ${item.n}`}
                             disabled={deleteCacheChapter.isPending}
-                            onClick={() => {
-                              if (!window.confirm(`Xoá cache TTS của chương ${item.n}?`)) return;
-                              deleteCacheChapter.mutate(item.n);
+                            onClick={async () => {
+                              const ok = await confirmAction({
+                                title: t("Xoá cache TTS của chương {n}?", { n: item.n }),
+                                description: t("Audio sẽ được tạo lại khi nghe chương này."),
+                                confirmLabel: t("Xoá"),
+                                danger: true,
+                              });
+                              if (ok) deleteCacheChapter.mutate(item.n);
                             }}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1530,7 +1536,15 @@ export function ReaderPage() {
                   </label>
                   <button className="btn btn-secondary min-h-8 px-2 text-xs" onClick={() => startCache.mutate()} disabled={startCache.isPending || cacheJob?.state === "running"}>Pre-render</button>
                   <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>
-                  <button className="btn btn-ghost min-h-8 px-2 text-xs text-danger" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>{t("Xoá")}</button>
+                  <button className="btn btn-ghost min-h-8 px-2 text-xs text-danger" onClick={async () => {
+                    const ok = await confirmAction({
+                      title: t("Xoá toàn bộ cache TTS?"),
+                      description: t("Mọi chương sẽ phải tạo audio lại từ đầu."),
+                      confirmLabel: t("Xoá tất cả"),
+                      danger: true,
+                    });
+                    if (ok) clearCache.mutate();
+                  }}>{t("Xoá")}</button>
                 </div>
                 {cacheJob?.skipped_chapters?.length ? (
                   <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>
@@ -1653,8 +1667,27 @@ export function ReaderPage() {
                           <p className="line-clamp-3 text-xs leading-5 text-ink">{ann.quote}</p>
                           <p className="mt-1 text-[12px] text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
                         </button>
-                        <button className="text-faint hover:text-ink" onClick={() => { if (ann.id) { const note = window.prompt("Ghi chú", ann.note || ""); if (note !== null) editAnn.mutate({ ...ann, note }); } }} aria-label="Sửa ghi chú"><Highlighter className="h-3.5 w-3.5" /></button>
-                        <button className="text-faint hover:text-danger" onClick={() => { if (ann.id && window.confirm("Xoá đánh dấu này?")) deleteAnn.mutate(ann.id); }} aria-label={t("Xoá")}><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button className="text-faint hover:text-ink" onClick={async () => {
+                          if (!ann.id) return;
+                          const note = await promptText({
+                            title: t("Ghi chú cho đánh dấu"),
+                            label: t("Ghi chú"),
+                            defaultValue: ann.note || "",
+                            multiline: true,
+                            confirmLabel: t("Lưu"),
+                          });
+                          if (note !== null) editAnn.mutate({ ...ann, note });
+                        }} aria-label="Sửa ghi chú"><Highlighter className="h-3.5 w-3.5" /></button>
+                        <button className="text-faint hover:text-danger" onClick={async () => {
+                          if (!ann.id) return;
+                          const ok = await confirmAction({
+                            title: t("Xoá đánh dấu này?"),
+                            description: ann.quote,
+                            confirmLabel: t("Xoá"),
+                            danger: true,
+                          });
+                          if (ok) deleteAnn.mutate(ann.id);
+                        }} aria-label={t("Xoá")}><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                       {ann.note ? <p className="mt-2 whitespace-pre-wrap border-t border-line pt-2 text-xs leading-5 text-muted">{ann.note}</p> : null}
                     </article>

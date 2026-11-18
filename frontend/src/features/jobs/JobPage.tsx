@@ -332,15 +332,30 @@ export function JobPage() {
       void queryClient.invalidateQueries({ queryKey: ["job", id] });
     },
   });
+  /**
+   * Delete is deferred by the undo window rather than confirmed up front.
+   *
+   * The job record is a bookmark: the translated file stays on disk either way,
+   * so a mis-click is cheap to undo and expensive to re-create. The toast is
+   * the confirmation — pressing "Hoàn tác" cancels the request entirely, so
+   * nothing has to be restored on the server.
+   */
+  const UNDO_WINDOW_MS = 6000;
   const remove = useMutation({
     mutationFn: () => deleteJob(id),
     onSuccess: async () => {
-      toast.success(t("Đã xoá job khỏi danh sách; file sách vẫn được giữ."));
       await queryClient.invalidateQueries({ queryKey: ["jobs"] });
       navigate("/");
     },
     onError: (error) => toast.error(errorMessage(error, t("Không xoá được job."))),
   });
+  const removeWithUndo = () => {
+    const timer = window.setTimeout(() => remove.mutate(), UNDO_WINDOW_MS);
+    toast.success(t("Đã xoá job khỏi danh sách; file sách vẫn được giữ."), {
+      label: t("Hoàn tác"),
+      onClick: () => window.clearTimeout(timer),
+    });
+  };
   const edit = useMutation({
     mutationFn: () => updateJob(id, pickEditableParams(editParams)),
     onSuccess: ({ job: next }) => {
@@ -424,10 +439,7 @@ export function JobPage() {
           {job.status !== "running" && job.status !== "queued" ? (
             <button
               className="btn btn-ghost"
-              onClick={() => {
-                if (!window.confirm(t("Xoá job này khỏi danh sách? File sách đã dịch vẫn được giữ."))) return;
-                remove.mutate();
-              }}
+              onClick={removeWithUndo}
               disabled={remove.isPending}
               title={t("Xoá job (giữ file sách)")}
             >

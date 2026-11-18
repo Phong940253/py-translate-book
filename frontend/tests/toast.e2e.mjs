@@ -16,14 +16,15 @@ test("clearing reading stats confirms with a toast, and the toast can be dismiss
   t.after(() => context.close());
   const page = await context.newPage();
   // Reading stats are local-only, so the flow needs no API at all.
-  await page.addInitScript(() => {
-    window.confirm = () => true;
-  });
 
   await page.goto(`${baseUrl}statistics`);
   const reset = page.getByRole("button", { name: /Xóa dữ liệu|Clear data|Xoá/ });
   await reset.waitFor({ timeout: 20000 });
   await reset.click();
+  // Clearing stats asks in the app's own dialog now, not with window.confirm.
+  const dialog = page.getByTestId("confirm-dialog");
+  await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole("button", { name: /Xoá thống kê|Delete/i }).click();
 
   const toast = page.getByTestId("toast").first();
   await toast.waitFor({ timeout: 5000 });
@@ -41,14 +42,14 @@ test("a toast stack never hides the page it reports on", async (t) => {
   const context = await browser.newContext({ viewport: { width: 420, height: 850 }, serviceWorkers: "block" });
   t.after(() => context.close());
   const page = await context.newPage();
-  await page.addInitScript(() => {
-    window.confirm = () => true;
-  });
 
   await page.goto(`${baseUrl}statistics`);
   const reset = page.getByRole("button", { name: /Xóa dữ liệu|Clear data|Xoá/ });
   await reset.waitFor({ timeout: 20000 });
   await reset.click();
+  const dialog = page.getByTestId("confirm-dialog");
+  await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole("button", { name: /Xoá thống kê|Delete/i }).click();
   const toast = page.getByTestId("toast").first();
   await toast.waitFor({ timeout: 5000 });
 

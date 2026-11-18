@@ -109,7 +109,11 @@ export function DashboardPage() {
           <div key={label} className="card flex items-center justify-between gap-3 p-4 sm:p-5">
             <div className="min-w-0">
               <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint sm:text-xs">{label}</p>
-              <p className="mt-2 text-2xl font-bold tabular-nums text-ink sm:text-3xl">{library.isLoading ? "—" : value}</p>
+              {library.isLoading ? (
+                <span className="mt-2 block h-8 w-14 animate-pulse rounded-md bg-surface-2 sm:h-9" aria-label={t("Đang tải")} />
+              ) : (
+                <p className="mt-2 text-2xl font-bold tabular-nums text-ink sm:text-3xl">{value}</p>
+              )}
             </div>
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-accent sm:h-11 sm:w-11">
               <Icon className="h-5 w-5" />
