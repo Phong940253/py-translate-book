@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, Loader2, Play, RefreshCw, Wand2 } from "lucide-react";
 import { createJob, fetchModels, getKeys, getLibrary, getTtsStatus } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { t } from "../../lib/i18n";
 
 type FormState = {
   engine: string;
@@ -187,20 +188,20 @@ export function NewJobPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="label">Dịch sách</p>
+          <p className="label">{t("Dịch sách")}</p>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Job dịch mới</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Chọn sách, engine và khoảng chương. Job chạy nền, có thể theo dõi log, dừng và tiếp tục.
+            {t("Chọn sách, engine và khoảng chương. Job chạy nền, có thể theo dõi log, dừng và tiếp tục.")}
           </p>
         </div>
         <button className="btn btn-ghost shrink-0" onClick={() => navigate(-1)}>
-          <ArrowLeft className="h-4 w-4" /> Quay lại
+          <ArrowLeft className="h-4 w-4" /> {t("Quay lại")}
         </button>
       </div>
 
       <form className="card space-y-6 p-5 sm:p-7" onSubmit={submit}>
         <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Engine" hint={missing.length ? `Chưa có key: ${missing.join(", ")}` : "Engine lấy từ config.yaml."}>
+          <Field label="Engine" hint={missing.length ? `${t("Chưa có key: ")}${missing.join(", ")}` : t("Engine lấy từ config.yaml.")}>
             <select
               className="input"
               value={form.engine}
@@ -210,28 +211,28 @@ export function NewJobPage() {
               <option value="">Chọn engine…</option>
               {keys.data?.providers.map((provider) => (
                 <option key={provider.name} value={provider.name}>
-                  {provider.name}{provider.ready ? "" : " (thiếu key)"}
+                  {provider.name}{provider.ready ? "" : t(" (thiếu key)")}
                 </option>
               ))}
             </select>
           </Field>
 
-          <Field label="Model" hint="Để trống để dùng model mặc định của engine.">
+          <Field label="Model" hint={t("Để trống để dùng model mặc định của engine.")}>
             <div className="flex gap-2">
               <input
                 className="input"
                 list="job-models"
                 value={form.model}
                 onChange={(event) => update("model", event.target.value)}
-                placeholder="Mặc định"
+                placeholder={t("Mặc định")}
               />
               <button
                 type="button"
                 className="btn btn-secondary shrink-0 px-3"
                 onClick={() => void models.refetch()}
                 disabled={!form.engine || models.isFetching}
-                aria-label="Tải lại danh sách model"
-                title="Tải lại danh sách model"
+                aria-label={t("Tải lại danh sách model")}
+                title={t("Tải lại danh sách model")}
               >
                 <RefreshCw className={cn("h-4 w-4", models.isFetching && "animate-spin")} />
               </button>
@@ -239,19 +240,19 @@ export function NewJobPage() {
             <datalist id="job-models">
               {suggestions.map((model) => <option key={model} value={model} />)}
             </datalist>
-            {models.isError ? <span className="block text-xs text-warning">Không lấy được model live; dùng gợi ý trong config.</span> : null}
+            {models.isError ? <span className="block text-xs text-warning">{t("Không lấy được model live; dùng gợi ý trong config.")}</span> : null}
           </Field>
 
-          <Field label="Giọng TTS" hint="Voice này được dùng cho disk cache; reader vẫn có thể chọn voice riêng.">
+          <Field label={t("Giọng TTS")} hint={t("Voice này được dùng cho disk cache; reader vẫn có thể chọn voice riêng.")}>
             <select className="input" value={form.ttsVoice} onChange={(event) => update("ttsVoice", event.target.value)}>
-              <option value="">Mặc định của TTS</option>
+              <option value="">{t("Mặc định của TTS")}</option>
               {tts.data?.voices.map((voice) => (
                 <option key={voice.id} value={voice.id}>{voice.label || voice.id}</option>
               ))}
             </select>
           </Field>
 
-          <Field label="Sách nguồn" hint="Đường dẫn tuyệt đối tới file EPUB." className="sm:col-span-2">
+          <Field label={t("Sách nguồn")} hint={t("Đường dẫn tuyệt đối tới file EPUB.")} className="sm:col-span-2">
             <input
               className="input font-mono text-xs"
               list="job-books"
@@ -265,7 +266,7 @@ export function NewJobPage() {
             </datalist>
           </Field>
 
-          <Field label="File đầu ra" className="sm:col-span-2">
+          <Field label={t("File đầu ra")} className="sm:col-span-2">
             <input
               className="input font-mono text-xs"
               value={form.output}
@@ -273,11 +274,11 @@ export function NewJobPage() {
                 setOutputTouched(true);
                 update("output", event.target.value);
               }}
-              placeholder="Mặc định: <input>.translated.epub"
+              placeholder={t("Mặc định: <input>.translated.epub")}
             />
           </Field>
 
-          <Field label="Chương bắt đầu">
+          <Field label={t("Chương bắt đầu")}>
             <input
               className="input"
               type="number"
@@ -287,27 +288,27 @@ export function NewJobPage() {
               placeholder="1"
             />
           </Field>
-          <Field label="Chương kết thúc">
+          <Field label={t("Chương kết thúc")}>
             <input
               className="input"
               type="number"
               min={1}
               value={form.toChapter}
               onChange={(event) => update("toChapter", event.target.value)}
-              placeholder="Đến hết sách"
+              placeholder={t("Đến hết sách")}
             />
           </Field>
 
-          <Field label="Ngôn ngữ nguồn">
+          <Field label={t("Ngôn ngữ nguồn")}>
             <input className="input" value={form.fromLang} onChange={(event) => update("fromLang", event.target.value)} />
           </Field>
-          <Field label="Ngôn ngữ đích">
+          <Field label={t("Ngôn ngữ đích")}>
             <input className="input" value={form.toLang} onChange={(event) => update("toLang", event.target.value)} />
           </Field>
 
           <Field
-            label="Kích thước mỗi request (ký tự)"
-            hint="Số ký tự text gửi model mỗi lần. Để trống = dùng config (2000). Nhỏ hơn = JSON ít lỗi hơn, nhiều request hơn."
+            label={t("Kích thước mỗi request (ký tự)")}
+            hint={t("Số ký tự text gửi model mỗi lần. Để trống = dùng config (2000). Nhỏ hơn = JSON ít lỗi hơn, nhiều request hơn.")}
           >
             <input
               className="input"
@@ -320,16 +321,16 @@ export function NewJobPage() {
             />
           </Field>
 
-          <Field label="Mô tả / ghi chú" className="sm:col-span-2">
+          <Field label={t("Mô tả / ghi chú")} className="sm:col-span-2">
             <input
               className="input"
               value={form.description}
               onChange={(event) => update("description", event.target.value)}
-              placeholder="Ví dụ: truyện đô thị, giữ xưng hô thân mật…"
+              placeholder={t("Ví dụ: truyện đô thị, giữ xưng hô thân mật…")}
             />
           </Field>
 
-          <Field label="Config path" hint="Thường để mặc định config.yaml ở thư mục dự án." className="sm:col-span-2">
+          <Field label="Config path" hint={t("Thường để mặc định config.yaml ở thư mục dự án.")} className="sm:col-span-2">
             <input
               className="input font-mono text-xs"
               value={form.configPath}
@@ -340,10 +341,10 @@ export function NewJobPage() {
 
         <div className="grid gap-2 rounded-xl border border-line bg-surface-2/60 p-4 text-sm">
           {[
-            ["openaiBatch", "Dùng OpenAI Batch API", "Chỉ có tác dụng với engine hỗ trợ batch."],
-            ["resetCheckpoint", "Xoá checkpoint trước khi chạy", "Bắt đầu lại từ chương đầu, không nối checkpoint cũ."],
-            ["disableResume", "Không tự động resume", "Bỏ qua checkpoint hiện có."],
-            ["ttsDiskCache", "Tạo disk cache cho TTS", "Sau khi dịch xong, pre-render audio toàn bộ EPUB vào cache/tts để đọc ngay."],
+            ["openaiBatch", t("Dùng OpenAI Batch API"), t("Chỉ có tác dụng với engine hỗ trợ batch.")],
+            ["resetCheckpoint", t("Xoá checkpoint trước khi chạy"), t("Bắt đầu lại từ chương đầu, không nối checkpoint cũ.")],
+            ["disableResume", t("Không tự động resume"), t("Bỏ qua checkpoint hiện có.")],
+            ["ttsDiskCache", t("Tạo disk cache cho TTS"), t("Sau khi dịch xong, pre-render audio toàn bộ EPUB vào cache/tts để đọc ngay.")],
           ].map(([key, label, hint]) => (
             <label key={key} className="flex items-start gap-3">
               <input
@@ -363,8 +364,8 @@ export function NewJobPage() {
         {form.ttsDiskCache ? (
           <div className="grid gap-5 rounded-xl border border-line bg-surface-2/60 p-4 sm:grid-cols-2">
             <Field
-              label="Pre-cache từ chương"
-              hint="Để trống = từ chương 1."
+              label={t("Pre-cache từ chương")}
+              hint={t("Để trống = từ chương 1.")}
             >
               <input
                 className="input"
@@ -377,15 +378,15 @@ export function NewJobPage() {
               />
             </Field>
             <Field
-              label="Pre-cache đến chương"
-              hint="Để trống = đến hết sách."
+              label={t("Pre-cache đến chương")}
+              hint={t("Để trống = đến hết sách.")}
             >
               <input
                 className="input"
                 type="number"
                 min={1}
                 inputMode="numeric"
-                placeholder="hết sách"
+                placeholder={t("hết sách")}
                 value={form.precacheTo}
                 onChange={(event) => update("precacheTo", event.target.value)}
               />
@@ -399,13 +400,13 @@ export function NewJobPage() {
         {mutation.isError ? (
           <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{mutation.error instanceof Error ? mutation.error.message : "Không tạo được job."}</span>
+            <span>{mutation.error instanceof Error ? mutation.error.message : t("Không tạo được job.")}</span>
           </div>
         ) : null}
 
         <div className="flex flex-col-reverse gap-3 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
           <span className="text-xs text-faint">
-            Job sẽ chạy nền trên server; đóng tab không làm dừng job.
+            {t("Job sẽ chạy nền trên server; đóng tab không làm dừng job.")}
           </span>
           <button
             className="btn btn-primary"
@@ -413,7 +414,7 @@ export function NewJobPage() {
             disabled={mutation.isPending || !form.engine || !form.input.trim()}
           >
             {mutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            Bắt đầu dịch
+            {t("Bắt đầu dịch")}
           </button>
         </div>
       </form>
@@ -422,7 +423,7 @@ export function NewJobPage() {
         <Wand2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
         <p>
           Cần cấu hình engine? Mở <Link className="text-accent hover:underline" to="/keys">API Keys</Link> hoặc{" "}
-          <Link className="text-accent hover:underline" to="/config">YAML nâng cao</Link>.
+          <Link className="text-accent hover:underline" to="/config">{t("YAML nâng cao")}</Link>.
         </p>
       </div>
     </div>

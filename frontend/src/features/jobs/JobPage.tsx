@@ -32,16 +32,17 @@ import {
 import { cn } from "../../lib/cn";
 import { pickEditableParams } from "./editParams.mjs";
 import { jobErrorText } from "./jobErrors.mjs";
+import { t } from "../../lib/i18n";
 
 const terminal = new Set<JobStatus>(["done", "error", "stopped", "interrupted"]);
 
 const statusLabel: Record<JobStatus, string> = {
-  queued: "Đang chờ",
-  running: "Đang dịch",
-  done: "Hoàn tất",
-  error: "Lỗi",
-  stopped: "Đã dừng",
-  interrupted: "Bị gián đoạn",
+  queued: t("Đang chờ"),
+  running: t("Đang dịch"),
+  done: t("Hoàn tất"),
+  error: t("Lỗi"),
+  stopped: t("Đã dừng"),
+  interrupted: t("Bị gián đoạn"),
 };
 
 const statusStyle: Record<JobStatus, string> = {
@@ -124,14 +125,14 @@ function RulesView({ job }: { job: Job }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-2">
         <label className="min-w-32 flex-1 space-y-1 sm:max-w-44">
-          <span className="label">Lọc theo chương</span>
-          <input className="input min-h-9 py-1.5 text-xs" type="number" min={1} value={chapter} onChange={(event) => setChapter(event.target.value)} placeholder="Tất cả" />
+          <span className="label">{t("Lọc theo chương")}</span>
+          <input className="input min-h-9 py-1.5 text-xs" type="number" min={1} value={chapter} onChange={(event) => setChapter(event.target.value)} placeholder={t("Tất cả")} />
         </label>
         <button className="btn btn-secondary min-h-9 px-3 text-xs" onClick={() => setScope(chapter ? Number(chapter) : null)}>
           Áp dụng
         </button>
         <button className="btn btn-ghost min-h-9 px-3 text-xs" onClick={() => { setChapter(""); setScope(null); }}>
-          Tất cả
+          {t("Tất cả")}
         </button>
         {rules.isFetching ? <Loader2 className="mb-2 h-4 w-4 animate-spin text-accent" /> : null}
         <span className="mb-2 text-xs text-faint">
@@ -325,7 +326,7 @@ export function JobPage() {
     },
     onSuccess: ({ job: next }) => {
       setJob(next);
-      setLogs((prev) => [...prev, "— Job được tiếp tục —"]);
+      setLogs((prev) => [...prev, t("— Job được tiếp tục —")]);
       setConnection("connecting");
       setStreamEpoch((value) => value + 1);
       void queryClient.invalidateQueries({ queryKey: ["job", id] });
@@ -356,13 +357,13 @@ export function JobPage() {
   const canEdit = job ? ["stopped", "interrupted", "error"].includes(job.status) : false;
 
   const chapterText = useMemo(() => {
-    if (!progress.total_chapters) return "Chưa bắt đầu";
+    if (!progress.total_chapters) return t("Chưa bắt đầu");
     const current = progress.current_chapter || progress.last_completed || "?";
     return `Chương ${current} / ${progress.total_chapters}${progress.current_title ? ` — ${progress.current_title}` : ""}`;
   }, [progress.current_chapter, progress.current_title, progress.last_completed, progress.total_chapters]);
 
   if (jobQuery.isLoading && !job) {
-    return <div className="flex items-center gap-3 p-8 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> Đang tải job…</div>;
+    return <div className="flex items-center gap-3 p-8 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang tải job…")}</div>;
   }
   if (!job) {
     return (
@@ -378,7 +379,7 @@ export function JobPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <button className="btn btn-ghost -ml-2 mb-2 min-h-9 px-2 text-xs" onClick={() => navigate(-1)}>
-            <ArrowLeft className="h-4 w-4" /> Quay lại
+            <ArrowLeft className="h-4 w-4" /> {t("Quay lại")}
           </button>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold tracking-tight text-ink">Job dịch</h1>
@@ -387,7 +388,7 @@ export function JobPage() {
               {statusLabel[job.status] || job.status}
             </span>
             <span className="text-[11px] text-faint">
-              {connection === "live" ? "SSE trực tiếp" : connection === "polling" ? "Đang đồng bộ định kỳ" : "Đang kết nối…"}
+              {connection === "live" ? t("SSE trực tiếp") : connection === "polling" ? t("Đang đồng bộ định kỳ") : t("Đang kết nối…")}
             </span>
           </div>
           <p className="mt-2 text-sm text-muted">{chapterText}</p>
@@ -420,11 +421,11 @@ export function JobPage() {
             <button
               className="btn btn-ghost"
               onClick={() => {
-                if (!window.confirm("Xoá job này khỏi danh sách? File sách đã dịch vẫn được giữ.")) return;
+                if (!window.confirm(t("Xoá job này khỏi danh sách? File sách đã dịch vẫn được giữ."))) return;
                 remove.mutate();
               }}
               disabled={remove.isPending}
-              title="Xoá job (giữ file sách)"
+              title={t("Xoá job (giữ file sách)")}
             >
               {remove.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               Xoá job
@@ -459,24 +460,24 @@ export function JobPage() {
         <section className="card space-y-4 p-5">
           <div>
             <h2 className="text-sm font-semibold text-ink">Chỉnh thuộc tính job</h2>
-            <p className="mt-1 text-xs text-faint">Chỉ áp dụng khi bấm “Tiếp tục”; job đang chạy không thể chỉnh.</p>
+            <p className="mt-1 text-xs text-faint">{t("Chỉ áp dụng khi bấm “Tiếp tục”; job đang chạy không thể chỉnh.")}</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {([
-              ["input", "EPUB nguồn"],
-              ["output", "EPUB đầu ra"],
+              ["input", t("EPUB nguồn")],
+              ["output", t("EPUB đầu ra")],
               ["config_path", "Config path"],
               ["engine", "AI / Engine"],
               ["model", "Model"],
-              ["description", "Mô tả"],
-              ["from_lang", "Ngôn ngữ nguồn"],
-              ["to_lang", "Ngôn ngữ đích"],
-              ["from_chapter", "Chương bắt đầu"],
-              ["to_chapter", "Chương kết thúc"],
-              ["segment_max_chars", "Tối đa ký tự mỗi request"],
-              ["segment_max_segments", "Tối đa segment mỗi request"],
-              ["tts_precache_from", "Pre-cache TTS từ chương"],
-              ["tts_precache_to", "Pre-cache TTS đến chương"],
+              ["description", t("Mô tả")],
+              ["from_lang", t("Ngôn ngữ nguồn")],
+              ["to_lang", t("Ngôn ngữ đích")],
+              ["from_chapter", t("Chương bắt đầu")],
+              ["to_chapter", t("Chương kết thúc")],
+              ["segment_max_chars", t("Tối đa ký tự mỗi request")],
+              ["segment_max_segments", t("Tối đa segment mỗi request")],
+              ["tts_precache_from", t("Pre-cache TTS từ chương")],
+              ["tts_precache_to", t("Pre-cache TTS đến chương")],
             ] as const).map(([key, label]) => (
               <label key={key} className="space-y-1">
                 <span className="label">{label}</span>
@@ -508,7 +509,7 @@ export function JobPage() {
               checked={Boolean(editParams.tts_disk_cache)}
               onChange={(event) => setEditParams((prev) => ({ ...prev, tts_disk_cache: event.target.checked }))}
             />
-            <span><span className="font-medium text-ink">Tạo disk cache TTS theo từng chapter</span><span className="mt-0.5 block text-xs text-faint">Chapter nào dịch xong sẽ cache chapter đó, trong khoảng pre-cache ở trên (trống = cả sách).</span></span>
+            <span><span className="font-medium text-ink">{t("Tạo disk cache TTS theo từng chapter")}</span><span className="mt-0.5 block text-xs text-faint">{t("Chapter nào dịch xong sẽ cache chapter đó, trong khoảng pre-cache ở trên (trống = cả sách).")}</span></span>
           </label>
           <label className="space-y-1">
             <span className="label">Giọng TTS</span>
@@ -520,7 +521,7 @@ export function JobPage() {
                 tts_voice: event.target.value || null,
               }))}
             >
-              <option value="">Mặc định của TTS</option>
+              <option value="">{t("Mặc định của TTS")}</option>
               {tts.data?.voices.map((voice) => (
                 <option key={voice.id} value={voice.id}>{voice.label || voice.id}</option>
               ))}
@@ -529,8 +530,8 @@ export function JobPage() {
           <div className="grid gap-2 sm:grid-cols-3">
             {([
               ["openai_batch", "OpenAI Batch API"],
-              ["reset_checkpoint", "Xoá checkpoint khi chạy lại"],
-              ["disable_resume", "Tắt resume tự động"],
+              ["reset_checkpoint", t("Xoá checkpoint khi chạy lại")],
+              ["disable_resume", t("Tắt resume tự động")],
             ] as const).map(([key, label]) => (
               <label key={key} className="flex items-start gap-2 text-xs text-muted">
                 <input
@@ -555,7 +556,7 @@ export function JobPage() {
 
       <section className="card p-5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-ink">Tiến độ</h2>
+          <h2 className="text-sm font-semibold text-ink">{t("Tiến độ")}</h2>
           <span className="text-xs tabular-nums text-muted">{pct}%</span>
         </div>
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
@@ -564,7 +565,7 @@ export function JobPage() {
         <div className="mt-4 grid gap-3 text-xs text-muted sm:grid-cols-3">
           <div><span className="label block">API</span>{progress.api ? `${progress.api.calls || 0} call · ${((progress.api.total_ms || 0) / 1000).toFixed(1)}s` : "—"}</div>
           <div><span className="label block">Chunk</span>{progress.chunk_total ? `${progress.chunk_index || "?"} / ${progress.chunk_total}` : "—"}</div>
-          <div><span className="label block">Chương đã xong</span>{progress.last_completed || 0} / {progress.total_chapters || "—"}</div>
+          <div><span className="label block">{t("Chương đã xong")}</span>{progress.last_completed || 0} / {progress.total_chapters || "—"}</div>
         </div>
         {progress.error ? <p className="mt-3 text-xs text-danger">{String(progress.error)}</p> : null}
       </section>
@@ -572,7 +573,7 @@ export function JobPage() {
       <section className="card p-5">
         <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
           {[
-            ["struct", "Cấu trúc"],
+            ["struct", t("Cấu trúc")],
             ["diff", "Diff"],
             ["side", "Song song"],
             ["rules", "Rules"],
@@ -592,7 +593,7 @@ export function JobPage() {
         <div className="pt-4">
           {tab === "rules" ? <RulesView job={job} /> : null}
           {tab === "struct" ? (
-            Object.keys(structure).length ? <JsonBlock value={structure} /> : <p className="text-sm text-muted">Chưa có dữ liệu cấu trúc của chunk hiện tại.</p>
+            Object.keys(structure).length ? <JsonBlock value={structure} /> : <p className="text-sm text-muted">{t("Chưa có dữ liệu cấu trúc của chunk hiện tại.")}</p>
           ) : null}
           {tab === "diff" ? (
             diff?.lines?.length ? (
@@ -604,26 +605,26 @@ export function JobPage() {
                   </div>
                 ))}
               </div>
-            ) : <p className="text-sm text-muted">Chưa có diff của chunk hiện tại.</p>
+            ) : <p className="text-sm text-muted">{t("Chưa có diff của chunk hiện tại.")}</p>
           ) : null}
           {tab === "side" ? (
             <div className="space-y-3">
               <p className="text-[11px] text-faint">
                 Nguồn/Bản dịch bên dưới là <strong>markup trong file</strong> (để so
-                tag, koboSpan). Model <strong>không</strong> nhận phần này — nó chỉ
+                tag, koboSpan). Model <strong>{t("không")}</strong> nhận phần này — nó chỉ
                 nhận text đã đánh số, xem ô “Đã gửi model”.
               </p>
               <div className="grid gap-3 lg:grid-cols-2">
                 <div><p className="label mb-2">Nguồn (markup)</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.source || "—"}</pre></div>
-                <div><p className="label mb-2">Bản dịch (markup)</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.translated || "—"}</pre></div>
+                <div><p className="label mb-2">{t("Bản dịch (markup)")}</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-muted">{currentChunk?.translated || "—"}</pre></div>
               </div>
               <div className="grid gap-3 lg:grid-cols-2">
                 <div>
-                  <p className="label mb-2">Đã gửi model</p>
+                  <p className="label mb-2">{t("Đã gửi model")}</p>
                   <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-emerald-200">{currentChunk?.payload || "—"}</pre>
                 </div>
                 <div>
-                  <p className="label mb-2">Model trả về</p>
+                  <p className="label mb-2">{t("Model trả về")}</p>
                   <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface-2 p-3 text-xs leading-5 text-sky-200">{currentChunk?.answer || "—"}</pre>
                 </div>
               </div>
@@ -639,22 +640,22 @@ export function JobPage() {
           <span className="ml-auto text-[11px] text-faint">{logs.length} dòng gần nhất</span>
         </div>
         <pre ref={logRef} className="h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-4 font-mono text-[11px] leading-5 text-muted">
-          {logs.length ? logs.join("\n") : "Đang chờ log…"}
+          {logs.length ? logs.join("\n") : t("Đang chờ log…")}
         </pre>
       </section>
 
       <section className="card p-5">
-        <h2 className="mb-3 text-sm font-semibold text-ink">Thông số job</h2>
+        <h2 className="mb-3 text-sm font-semibold text-ink">{t("Thông số job")}</h2>
         <dl className="grid gap-x-6 gap-y-3 text-xs sm:grid-cols-2">
           {[
             ["Engine", job.params.engine],
-            ["Model", job.params.model || "mặc định"],
+            ["Model", job.params.model || t("mặc định")],
             ["Input", job.params.input],
             ["Output", job.params.output],
-            ["Khoảng chương", `${job.params.from_chapter || 1} – ${job.params.to_chapter || "hết"}`],
-            ["Ngôn ngữ", `${job.params.from_lang || "EN"} → ${job.params.to_lang || "VI"}`],
+            [t("Khoảng chương"), `${job.params.from_chapter || 1} – ${job.params.to_chapter || t("hết")}`],
+            [t("Ngôn ngữ"), `${job.params.from_lang || "EN"} → ${job.params.to_lang || "VI"}`],
             ["Config", job.params.config_path],
-            ["Tạo lúc", job.created_at ? new Date(job.created_at * 1000).toLocaleString("vi-VN") : "—"],
+            [t("Tạo lúc"), job.created_at ? new Date(job.created_at * 1000).toLocaleString("vi-VN") : "—"],
           ].map(([label, value]) => (
             <div key={label} className="min-w-0">
               <dt className="label">{label}</dt>
@@ -662,7 +663,7 @@ export function JobPage() {
             </div>
           ))}
         </dl>
-        {job.result ? <div className="mt-4 border-t border-line pt-4"><p className="label mb-2">Kết quả</p><JsonBlock value={job.result} /></div> : null}
+        {job.result ? <div className="mt-4 border-t border-line pt-4"><p className="label mb-2">{t("Kết quả")}</p><JsonBlock value={job.result} /></div> : null}
         {job.error ? <p className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300">{job.error}</p> : null}
       </section>
 

@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Download, Loader2, X } from "lucide-react";
 import { cancelImport, getImport, startImport, type ImportJob } from "../../lib/api";
 import { copy, formatEta } from "../../lib/copy";
 import { cn } from "../../lib/cn";
+import { t } from "../../lib/i18n";
 
 type Props = {
   open: boolean;
@@ -77,7 +78,7 @@ export function ImportDialog({ open, onOpenChange, onImported, onStarted }: Prop
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!valid || submitting) {
-      setError("Link chưa đúng. Chỉ nhận link YouTube / YouTube Music / youtu.be.");
+      setError(t("Link chưa đúng. Chỉ nhận link YouTube / YouTube Music / youtu.be."));
       return;
     }
     setSubmitting(true);
@@ -116,14 +117,14 @@ export function ImportDialog({ open, onOpenChange, onImported, onStarted }: Prop
 
   const progress = Math.max(0, Math.min(100, job?.progress ?? 0));
   const stateLabel: Record<string, string> = {
-    queued: "Đang chờ…",
-    fetching: "Đang lấy thông tin video…",
-    downloading: "Đang tải audio…",
-    processing: "Đang chuyển sang MP3…",
-    cancelling: "Đang huỷ…",
-    done: "Đã tải xong",
-    error: "Tải thất bại",
-    cancelled: "Đã huỷ",
+    queued: t("Đang chờ…"),
+    fetching: t("Đang lấy thông tin video…"),
+    downloading: t("Đang tải audio…"),
+    processing: t("Đang chuyển sang MP3…"),
+    cancelling: t("Đang huỷ…"),
+    done: t("Đã tải xong"),
+    error: t("Tải thất bại"),
+    cancelled: t("Đã huỷ"),
   };
 
   return (

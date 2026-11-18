@@ -18,6 +18,7 @@ import { cn } from "../lib/cn";
 import { copy } from "../lib/copy";
 import { readerHref } from "../lib/lastBook";
 import { useTheme } from "../lib/theme";
+import { t } from "../lib/i18n";
 
 type NavItemDef = {
   to: string;
@@ -28,26 +29,26 @@ type NavItemDef = {
 
 const primaryNav: NavItemDef[] = [
   { to: "/", label: copy.nav.dashboard, icon: LayoutDashboard, end: true },
-  { to: "/jobs/new", label: "Dịch mới", icon: PlusCircle },
+  { to: "/jobs/new", label: copy.nav.newJob, icon: PlusCircle },
   { to: "/library", label: copy.nav.library, icon: LibraryBig },
-  { to: "/illustrations", label: "Minh hoạ", icon: ImageIcon },
+  { to: "/illustrations", label: copy.nav.illustrations, icon: ImageIcon },
   { to: "/music", label: copy.nav.music, icon: Music2 },
-  { to: "/statistics", label: "Thống kê đọc", icon: ChartNoAxesCombined },
+  { to: "/statistics", label: copy.nav.statistics, icon: ChartNoAxesCombined },
 ];
 
 const configNav: NavItemDef[] = [
-  { to: "/keys", label: "API Keys", icon: KeyRound },
-  { to: "/config/settings", label: "Cài đặt dịch", icon: Settings2 },
-  { to: "/config", label: "YAML nâng cao", icon: FileCode2 },
-  { to: "/settings", label: "Giao diện", icon: Settings2 },
+  { to: "/keys", label: copy.nav.keys, icon: KeyRound },
+  { to: "/config/settings", label: copy.nav.translationSettings, icon: Settings2 },
+  { to: "/config", label: copy.nav.advancedYaml, icon: FileCode2 },
+  { to: "/settings", label: copy.nav.appearance, icon: Settings2 },
 ];
 
 const mobileNav: NavItemDef[] = [
-  { to: "/", label: "Tổng quan", icon: LayoutDashboard, end: true },
-  { to: "/jobs/new", label: "Dịch", icon: PlusCircle },
-  { to: "/library", label: "Thư viện", icon: LibraryBig },
-  { to: "/music", label: "Nhạc", icon: Music2 },
-  { to: "/settings", label: "Cài đặt", icon: Settings2 },
+  { to: "/", label: copy.nav.dashboard, icon: LayoutDashboard, end: true },
+  { to: "/jobs/new", label: copy.nav.newJobShort, icon: PlusCircle },
+  { to: "/library", label: copy.nav.library, icon: LibraryBig },
+  { to: "/music", label: copy.nav.music, icon: Music2 },
+  { to: "/settings", label: copy.nav.settings, icon: Settings2 },
 ];
 
 function NavItem({ item, compact = false }: { item: NavItemDef; compact?: boolean }) {
@@ -88,7 +89,7 @@ export function AppShell() {
           </div>
         </div>
 
-        <nav className="mt-7 space-y-1" aria-label="Điều hướng chính">
+        <nav className="mt-7 space-y-1" aria-label={t("Điều hướng chính")}>
           {primaryNav.map((item) => <NavItem key={item.to} item={item} />)}
         </nav>
 
@@ -146,7 +147,7 @@ export function AppShell() {
         </div>
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Điều hướng di động">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label={t("Điều hướng di động")}>
         <div className="grid grid-cols-5 gap-0.5 px-1.5 py-1.5">
           {mobileNav.map((item) => <NavItem key={item.to} item={item} compact />)}
         </div>

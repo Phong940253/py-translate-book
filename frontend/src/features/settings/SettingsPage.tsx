@@ -5,15 +5,16 @@ import { cn } from "../../lib/cn";
 import { readerHref } from "../../lib/lastBook";
 import { useLanguage } from "../../lib/language";
 import { useTheme, type Theme } from "../../lib/theme";
+import { t } from "../../lib/i18n";
 
 const themes: { id: Theme; label: string; swatch: string }[] = [
-  { id: "light", label: "Sáng", swatch: "bg-[#f3f5f8]" },
+  { id: "light", label: t("Sáng"), swatch: "bg-[#f3f5f8]" },
   { id: "sepia", label: "Sepia", swatch: "bg-[#f3ead9]" },
-  { id: "dark", label: "Tối", swatch: "bg-[#151a22]" },
-  { id: "dark-sepia", label: "Tối · Sepia", swatch: "bg-[linear-gradient(135deg,#11100d_55%,#d3a66a_55%)]" },
-  { id: "black", label: "Đen", swatch: "bg-black" },
-  { id: "system", label: "Theo hệ thống", swatch: "bg-[linear-gradient(135deg,#f3f5f8_50%,#151a22_50%)]" },
-  { id: "custom", label: "Tự chọn", swatch: "bg-[linear-gradient(135deg,#f7f3e8_50%,#312b22_50%)]" },
+  { id: "dark", label: t("Tối"), swatch: "bg-[#151a22]" },
+  { id: "dark-sepia", label: t("Tối · Sepia"), swatch: "bg-[linear-gradient(135deg,#11100d_55%,#d3a66a_55%)]" },
+  { id: "black", label: t("Đen"), swatch: "bg-black" },
+  { id: "system", label: t("Theo hệ thống"), swatch: "bg-[linear-gradient(135deg,#f3f5f8_50%,#151a22_50%)]" },
+  { id: "custom", label: t("Tự chọn"), swatch: "bg-[linear-gradient(135deg,#f7f3e8_50%,#312b22_50%)]" },
 ];
 
 export function SettingsPage() {
@@ -56,7 +57,7 @@ export function SettingsPage() {
         {theme === "custom" ? (
           <div className="mt-5 grid gap-4 rounded-xl border border-line bg-surface-2/50 p-4 sm:grid-cols-2">
             <label className="space-y-2 text-sm">
-              <span className="block font-medium text-ink">Màu nền</span>
+              <span className="block font-medium text-ink">{t("Màu nền")}</span>
               <span className="flex items-center gap-3">
                 <input
                   type="color"
@@ -68,7 +69,7 @@ export function SettingsPage() {
               </span>
             </label>
             <label className="space-y-2 text-sm">
-              <span className="block font-medium text-ink">Màu chữ</span>
+              <span className="block font-medium text-ink">{t("Màu chữ")}</span>
               <span className="flex items-center gap-3">
                 <input
                   type="color"
@@ -100,7 +101,7 @@ export function SettingsPage() {
           </button>
         </div>
         <p className="mt-3 text-xs text-faint">
-          Chọn ngôn ngữ cho toàn bộ giao diện v2; tiêu đề sách và nội dung chương giữ nguyên theo nguồn.
+          {t("Chọn ngôn ngữ cho toàn bộ giao diện v2; tiêu đề sách và nội dung chương giữ nguyên theo nguồn.")}
         </p>
       </section>
 
@@ -120,15 +121,15 @@ export function SettingsPage() {
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface-2 text-accent"><SlidersHorizontal className="h-5 w-5" /></span>
           <div>
             <h2 className="text-base font-semibold text-ink">Cấu hình dịch & dữ liệu</h2>
-            <p className="text-sm text-muted">Khoá API, cài đặt và YAML nâng cao đều nằm trong ứng dụng này.</p>
+            <p className="text-sm text-muted">{t("Khoá API, cài đặt và YAML nâng cao đều nằm trong ứng dụng này.")}</p>
           </div>
         </div>
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           {[
             { to: "/keys", label: "API Keys", hint: "Provider, model, base URL", icon: KeyRound },
-            { to: "/config/settings", label: "Cài đặt dịch", hint: "Chunk, minh hoạ, consistency, Discord", icon: SlidersHorizontal },
-            { to: "/config", label: "YAML nâng cao", hint: "Toàn bộ config.yaml, backup tự động", icon: FileCode2 },
-            { to: "/illustrations", label: "Minh hoạ", hint: "Thư viện ảnh đã tạo", icon: ImageIcon },
+            { to: "/config/settings", label: t("Cài đặt dịch"), hint: t("Chunk, minh hoạ, consistency, Discord"), icon: SlidersHorizontal },
+            { to: "/config", label: t("YAML nâng cao"), hint: t("Toàn bộ config.yaml, backup tự động"), icon: FileCode2 },
+            { to: "/illustrations", label: t("Minh hoạ"), hint: t("Thư viện ảnh đã tạo"), icon: ImageIcon },
           ].map((item) => {
             const Icon = item.icon;
             return (

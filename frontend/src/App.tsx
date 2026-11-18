@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { OfflinePill } from "./components/OfflinePill";
 import { AdvancedConfigPage } from "./features/config/AdvancedConfigPage";
@@ -17,8 +17,7 @@ import { ReaderPage } from "./features/reader/ReaderPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
 import { StatisticsPage } from "./features/statistics/StatisticsPage";
 import { ThemeProvider } from "./lib/theme";
-import { LanguageProvider, useLanguage } from "./lib/language";
-import { translateDocument } from "./lib/copy";
+import { LanguageProvider } from "./lib/language";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -39,30 +38,12 @@ function NotFound() {
   );
 }
 
-function RouteTranslation() {
-  const location = useLocation();
-  const { locale } = useLanguage();
-
-  // Translate static inline strings whenever the language/route changes. copy.ts
-  // strings are already language-aware through the `copy` proxy.
-  useEffect(() => {
-    if (locale !== "en") return;
-    translateDocument();
-    const observer = new MutationObserver(() => translateDocument());
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
-  }, [location.pathname, locale]);
-
-  return null;
-}
-
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <LanguageProvider>
         <ThemeProvider>
           <BrowserRouter>
-            <RouteTranslation />
             <OfflinePill />
             <Routes>
               <Route element={<AppShell />}>

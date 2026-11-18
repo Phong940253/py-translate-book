@@ -9,6 +9,7 @@ import { currentTrack, usePlayerStore } from "./playerStore";
 import { clampVolume, createPlaybackSession, playbackEndAction, shouldResetPendingPlayback } from "./audioPlayback.mjs";
 import { installMediaToggle, registerMediaSource } from "../mediaController.mjs";
 import { createBackgroundAudioRouter } from "./backgroundAudio.mjs";
+import { t } from "../../lib/i18n";
 
 export function MusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -77,7 +78,7 @@ export function MusicPlayer() {
       const enabled = (event as CustomEvent<{ enabled: boolean }>).detail?.enabled;
       if (typeof enabled !== "boolean") return;
       void syncBackgroundMode(enabled, usePlayerStore.getState().volume).catch((error) => {
-        console.error("Không thể bật chế độ phát nền tương thích:", error);
+        console.error(t("Không thể bật chế độ phát nền tương thích:"), error);
         usePlayerStore.getState().setBackgroundMode(false);
         usePlayerStore.getState().setPlaying(false);
       });
@@ -90,7 +91,7 @@ export function MusicPlayer() {
     if (!backgroundMode) return;
     const activate = () => {
       void syncBackgroundMode(true, usePlayerStore.getState().volume).catch((error) => {
-        console.error("Không thể kích hoạt chế độ phát nền:", error);
+        console.error(t("Không thể kích hoạt chế độ phát nền:"), error);
       });
     };
     document.addEventListener("pointerdown", activate, true);
@@ -200,7 +201,7 @@ export function MusicPlayer() {
   useEffect(() => {
     if (backgroundMode) return;
     void syncBackgroundMode(false, volume).catch((error) => {
-      console.error("Không thể tắt chế độ phát nền tương thích:", error);
+      console.error(t("Không thể tắt chế độ phát nền tương thích:"), error);
     });
   }, [backgroundMode, syncBackgroundMode, volume]);
 
@@ -225,7 +226,7 @@ export function MusicPlayer() {
           playbackSession.current.play(track.id);
         } catch (error) {
           if (cancelled) return;
-          console.error("Không thể bắt đầu phát BGM:", error);
+          console.error(t("Không thể bắt đầu phát BGM:"), error);
           setPlaying(false);
         }
       };
@@ -257,7 +258,7 @@ export function MusicPlayer() {
     }
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title,
-      artist: track.artist || "Nhạc nền",
+      artist: track.artist || t("Nhạc nền"),
       album: "Translate Book",
     });
     navigator.mediaSession.setActionHandler("nexttrack", crossfadeNext);
@@ -332,7 +333,7 @@ export function MusicPlayer() {
             <Link
               to="/music"
               className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-accent/80 to-cyan-700 text-accent-ink"
-              aria-label="Mở nhạc nền"
+              aria-label={t("Mở nhạc nền")}
             >
               <ListMusic className="h-5 w-5" />
             </Link>
@@ -342,23 +343,23 @@ export function MusicPlayer() {
                 {track.title}
               </Link>
               <div className="truncate text-xs text-muted">
-                {track.artist || "Nhạc nền"} · {formatDuration(track.duration || duration)}
+                {track.artist || t("Nhạc nền")} · {formatDuration(track.duration || duration)}
               </div>
 
             </div>
 
             <div className="hidden items-center gap-1 sm:flex">
-              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={crossfadePrev} aria-label="Bài trước">
+              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={crossfadePrev} aria-label={t("Bài trước")}>
                 <SkipBack className="h-4 w-4" />
               </button>
               <button
                 className="focus-ring flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink hover:brightness-110"
                 onClick={toggle}
-                aria-label={playing ? "Tạm dừng" : "Phát"}
+                aria-label={playing ? t("Tạm dừng") : t("Phát")}
               >
                 {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
               </button>
-              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={crossfadeNext} aria-label="Bài tiếp">
+              <button className="focus-ring rounded-lg p-2 text-muted hover:bg-surface-2 hover:text-ink" onClick={crossfadeNext} aria-label={t("Bài tiếp")}>
                 <SkipForward className="h-4 w-4" />
               </button>
             </div>
@@ -366,7 +367,7 @@ export function MusicPlayer() {
             <button
               className="focus-ring flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink sm:hidden"
               onClick={toggle}
-              aria-label={playing ? "Tạm dừng" : "Phát"}
+              aria-label={playing ? t("Tạm dừng") : t("Phát")}
             >
               {playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
             </button>
@@ -374,7 +375,7 @@ export function MusicPlayer() {
               <button
                 className={cn("focus-ring rounded-lg p-2 text-faint hover:text-ink", shuffle && "bg-accent-soft text-accent")}
                 onClick={() => setShuffle(!shuffle)}
-                aria-label="Phát ngẫu nhiên"
+                aria-label={t("Phát ngẫu nhiên")}
                 aria-pressed={shuffle}
               >
                 <Shuffle className="h-4 w-4" />
@@ -394,7 +395,7 @@ export function MusicPlayer() {
                 max="100"
                 value={Math.round(volume * 100)}
                 onChange={(event) => setVolume(Number(event.target.value) / 100)}
-                aria-label="Âm lượng nhạc"
+                aria-label={t("Âm lượng nhạc")}
               />
             </div>
             <button
@@ -404,7 +405,7 @@ export function MusicPlayer() {
               )}
               onClick={() => setLoop(loop === "off" ? "one" : loop === "one" ? "all" : "off")}
               aria-pressed={loop !== "off"}
-              title={loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
+              title={loop === "one" ? t("Lặp bài") : loop === "all" ? t("Lặp tất cả") : t("Tắt lặp")}
             >
               {loop === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
             </button>
@@ -419,13 +420,13 @@ export function MusicPlayer() {
               max="100"
               value={Math.round(volume * 100)}
               onChange={(event) => setVolume(Number(event.target.value) / 100)}
-              aria-label="Âm lượng nhạc"
+              aria-label={t("Âm lượng nhạc")}
             />
             <span className="w-8 shrink-0 text-right text-[11px] tabular-nums text-muted">{Math.round(volume * 100)}%</span>
             <button
               className={cn("focus-ring rounded-lg p-2 text-faint", shuffle && "bg-accent-soft text-accent")}
               onClick={() => setShuffle(!shuffle)}
-              aria-label="Phát ngẫu nhiên"
+              aria-label={t("Phát ngẫu nhiên")}
               aria-pressed={shuffle}
             >
               <Shuffle className="h-4 w-4" />
@@ -438,8 +439,8 @@ export function MusicPlayer() {
             <button
               className={cn("focus-ring rounded-lg p-2 text-faint", loop !== "off" && "bg-accent-soft text-accent")}
               onClick={() => setLoop(loop === "off" ? "one" : loop === "one" ? "all" : "off")}
-              aria-label={loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
-              title={loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
+              aria-label={loop === "one" ? t("Lặp bài") : loop === "all" ? t("Lặp tất cả") : t("Tắt lặp")}
+              title={loop === "one" ? t("Lặp bài") : loop === "all" ? t("Lặp tất cả") : t("Tắt lặp")}
             >
               {loop === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
             </button>
@@ -447,7 +448,7 @@ export function MusicPlayer() {
 
           <div
             className="mt-1 h-0.5 w-full overflow-hidden rounded-full bg-surface-3"
-            aria-label="Tiến trình phát"
+            aria-label={t("Tiến trình phát")}
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={duration || track.duration || 0}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Timer, X } from "lucide-react";
 import { SLEEP_OPTIONS, sleepLabel, sleepRemaining } from "./playlists.mjs";
 import { cn } from "../../lib/cn";
+import { t } from "../../lib/i18n";
 
 type Props = {
   minutes: number | null;
@@ -60,8 +61,8 @@ export function SleepTimerButton({ minutes, onChange, className, compact }: Prop
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={minutes ? `Hẹn giờ ngủ ${minutes} phút` : "Hẹn giờ ngủ"}
-        title={minutes ? `Hẹn giờ ngủ: còn ${remaining} (${minutes} phút)` : "Hẹn giờ ngủ"}
+        aria-label={minutes ? `Hẹn giờ ngủ ${minutes} phút` : t("Hẹn giờ ngủ")}
+        title={minutes ? `Hẹn giờ ngủ: còn ${remaining} (${minutes} phút)` : t("Hẹn giờ ngủ")}
       >
         <Timer className="h-4 w-4" />
         {label && !compact ? <span className="text-[11px] font-semibold tabular-nums">{label}</span> : null}
@@ -71,7 +72,7 @@ export function SleepTimerButton({ minutes, onChange, className, compact }: Prop
           role="menu"
           className="absolute bottom-full right-0 z-50 mb-2 w-44 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-2xl"
         >
-          <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">Hẹn giờ tắt nhạc</p>
+          <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">{t("Hẹn giờ tắt nhạc")}</p>
           {SLEEP_OPTIONS.map((value) => (
             <button
               key={value}

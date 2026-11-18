@@ -11,6 +11,7 @@ import {
   type ProviderInfo,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { t } from "../../lib/i18n";
 
 type Draft = {
   name: string;
@@ -94,13 +95,13 @@ export function KeysPage() {
       setNewProvider({ name: "", base_url: "", api_key: "", model: "" });
       setAddError("");
     },
-    onError: (error) => setAddError(error instanceof Error ? error.message : "Không thêm được provider."),
+    onError: (error) => setAddError(error instanceof Error ? error.message : t("Không thêm được provider.")),
   });
 
   const [fetching, setFetching] = useState<Record<string, boolean>>({});
   const liveModels = async (name: string) => {
     setFetching((prev) => ({ ...prev, [name]: true }));
-    setStatus((prev) => ({ ...prev, [name]: "Đang lấy model…" }));
+    setStatus((prev) => ({ ...prev, [name]: t("Đang lấy model…") }));
     try {
       const data = await fetchModels(name);
       const current = (drafts[name]?.models || "").split("\n").map((line) => line.trim()).filter(Boolean);
@@ -114,9 +115,9 @@ export function KeysPage() {
         }
       }
       updateDraft(name, { models: current.join("\n"), clear_models: false });
-      setStatus((prev) => ({ ...prev, [name]: added ? `Đã thêm ${added} model` : "Không có model mới" }));
+      setStatus((prev) => ({ ...prev, [name]: added ? `Đã thêm ${added} model` : t("Không có model mới") }));
     } catch (error) {
-      setStatus((prev) => ({ ...prev, [name]: error instanceof Error ? error.message : "Lấy model thất bại" }));
+      setStatus((prev) => ({ ...prev, [name]: error instanceof Error ? error.message : t("Lấy model thất bại") }));
     } finally {
       setFetching((prev) => ({ ...prev, [name]: false }));
     }
@@ -140,11 +141,11 @@ export function KeysPage() {
         <p className="label">Cấu hình</p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">API Keys</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-          Key được lưu trong <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">config.yaml</code>. Để trống để giữ key hiện có.
+          {t("Key được lưu trong")} <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">config.yaml</code>{t(". Để trống để giữ key hiện có.")}
         </p>
       </div>
 
-      {saved ? <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">Đã lưu cấu hình.</div> : null}
+      {saved ? <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">{t("Đã lưu cấu hình.")}</div> : null}
       {keys.isError ? <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{keys.error instanceof Error ? keys.error.message : "Không tải được cấu hình."}</div> : null}
 
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
@@ -157,7 +158,7 @@ export function KeysPage() {
                 <h2 className="font-semibold text-ink">{provider.name}</h2>
                 <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted">{provider.type}</span>
                 <span className={cn("text-xs", provider.ready ? "text-emerald-300" : "text-warning")}>
-                  {provider.ready ? (provider.needs_key ? "Đã có key" : "Local") : "Thiếu key"}
+                  {provider.ready ? (provider.needs_key ? t("Đã có key") : "Local") : t("Thiếu key")}
                 </span>
                 {provider.removable ? (
                   <button
@@ -167,7 +168,7 @@ export function KeysPage() {
                       if (window.confirm(`Xoá provider ${provider.name}?`)) remove.mutate(provider.name);
                     }}
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> Xoá
+                    <Trash2 className="h-3.5 w-3.5" /> {t("Xoá")}
                   </button>
                 ) : null}
               </div>
@@ -181,7 +182,7 @@ export function KeysPage() {
                     autoComplete="off"
                     value={draft.api_key}
                     onChange={(event) => updateDraft(provider.name, { api_key: event.target.value })}
-                    placeholder={provider.has_key ? "Đã đặt key — để trống để giữ" : "Nhập API key"}
+                    placeholder={provider.has_key ? t("Đã đặt key — để trống để giữ") : t("Nhập API key")}
                   />
                 </label>
                 {provider.show_base ? (
@@ -196,25 +197,25 @@ export function KeysPage() {
                   </label>
                 ) : null}
                 <label className="space-y-2">
-                  <span className="label">Model mặc định</span>
+                  <span className="label">{t("Model mặc định")}</span>
                   <input
                     className="input font-mono text-xs"
                     value={draft.model}
                     onChange={(event) => updateDraft(provider.name, { model: event.target.value })}
-                    placeholder="Để trống dùng mặc định"
+                    placeholder={t("Để trống dùng mặc định")}
                   />
                 </label>
               </div>
 
               <details className="mt-4 rounded-xl border border-line bg-surface-2/40 p-3">
-                <summary className="cursor-pointer text-xs font-medium text-muted">Danh sách model gợi ý</summary>
+                <summary className="cursor-pointer text-xs font-medium text-muted">{t("Danh sách model gợi ý")}</summary>
                 <div className="mt-3 space-y-2">
                   <textarea
                     className="input min-h-24 font-mono text-xs"
                     rows={4}
                     value={draft.models}
                     onChange={(event) => updateDraft(provider.name, { models: event.target.value, clear_models: false })}
-                    placeholder="Mỗi dòng một model"
+                    placeholder={t("Mỗi dòng một model")}
                   />
                   <div className="flex flex-wrap items-center gap-3">
                     <button
@@ -232,7 +233,7 @@ export function KeysPage() {
                         checked={draft.clear_models}
                         onChange={(event) => updateDraft(provider.name, { clear_models: event.target.checked })}
                       />
-                      Xoá danh sách
+                      {t("Xoá danh sách")}
                     </label>
                     <span className="text-xs text-faint">{status[provider.name] || ""}</span>
                   </div>
@@ -245,20 +246,20 @@ export function KeysPage() {
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn btn-primary" type="submit" disabled={save.isPending || !dirty}>
             {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            Lưu tất cả
+            {t("Lưu tất cả")}
           </button>
-          <Link to="/config/settings" className="btn btn-secondary">Cài đặt GUI</Link>
-          <Link to="/config" className="btn btn-ghost">YAML nâng cao</Link>
+          <Link to="/config/settings" className="btn btn-secondary">{t("Cài đặt GUI")}</Link>
+          <Link to="/config" className="btn btn-ghost">{t("YAML nâng cao")}</Link>
         </div>
       </form>
 
       <section className="card p-5">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><Plus className="h-4 w-4 text-accent" /> Thêm provider OpenAI-compatible</h2>
-        <p className="mt-1 text-xs leading-5 text-muted">Dùng cho endpoint tương thích OpenAI như Ollama, LM Studio, proxy nội bộ…</p>
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-ink"><Plus className="h-4 w-4 text-accent" /> {t("Thêm provider OpenAI-compatible")}</h2>
+        <p className="mt-1 text-xs leading-5 text-muted">{t("Dùng cho endpoint tương thích OpenAI như Ollama, LM Studio, proxy nội bộ…")}</p>
         {addError ? <p className="mt-3 text-xs text-danger">{addError}</p> : null}
         <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); add.mutate(); }}>
           <label className="space-y-2">
-            <span className="label">Tên</span>
+            <span className="label">{t("Tên")}</span>
             <input className="input" value={newProvider.name} onChange={(event) => setNewProvider((prev) => ({ ...prev, name: event.target.value }))} pattern="[A-Za-z0-9_\-]+" required placeholder="my-provider" />
           </label>
           <label className="space-y-2">
@@ -276,13 +277,13 @@ export function KeysPage() {
           <div className="sm:col-span-2">
             <button className="btn btn-secondary" type="submit" disabled={add.isPending}>
               {add.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              Thêm provider
+              {t("Thêm provider")}
             </button>
           </div>
         </form>
       </section>
 
-      <p className="flex items-center gap-2 text-xs text-faint"><X className="h-3.5 w-3.5" /> Key không bao giờ được gửi xuống trình duyệt sau khi lưu.</p>
+      <p className="flex items-center gap-2 text-xs text-faint"><X className="h-3.5 w-3.5" /> {t("Key không bao giờ được gửi xuống trình duyệt sau khi lưu.")}</p>
     </div>
   );
 }

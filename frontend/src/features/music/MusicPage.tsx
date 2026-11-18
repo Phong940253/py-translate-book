@@ -46,6 +46,7 @@ import {
   parsePlaylistInput,
   toggleTrackPlaylist,
 } from "./playlists.mjs";
+import { t } from "../../lib/i18n";
 
 const ACTIVE_STATES = new Set(["queued", "fetching", "downloading", "processing", "cancelling"]);
 
@@ -101,7 +102,7 @@ export function MusicPage() {
     mutationFn: uploadMusic,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["music"] });
-      setNotice("Đã thêm file vào thư viện nhạc.");
+      setNotice(t("Đã thêm file vào thư viện nhạc."));
     },
     onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
   });
@@ -129,7 +130,7 @@ export function MusicPage() {
     mutationFn: (jobId: string) => cancelImport(jobId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["music"] });
-      setNotice("Đã yêu cầu huỷ.");
+      setNotice(t("Đã yêu cầu huỷ."));
     },
     onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
   });
@@ -139,7 +140,7 @@ export function MusicPage() {
     onSuccess: (_data, track) => {
       removeFromPlayer(track.id);
       void queryClient.invalidateQueries({ queryKey: ["music"] });
-      setNotice("Đã xoá khỏi thư viện nhạc.");
+      setNotice(t("Đã xoá khỏi thư viện nhạc."));
     },
     onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
   });
@@ -193,10 +194,10 @@ export function MusicPage() {
             className={cn("btn btn-secondary shrink-0", backgroundMode && "border-accent text-accent")}
             onClick={toggleBackgroundMode}
             aria-pressed={backgroundMode}
-            title={backgroundMode ? "Tắt chế độ phát nền tương thích YouTube" : "Bật chế độ phát nền tương thích YouTube"}
+            title={backgroundMode ? t("Tắt chế độ phát nền tương thích YouTube") : t("Bật chế độ phát nền tương thích YouTube")}
           >
             <AudioLines className="h-4 w-4" />
-            {backgroundMode ? "Phát nền tương thích: bật" : "Phát nền tương thích"}
+            {backgroundMode ? t("Phát nền tương thích: bật") : t("Phát nền tương thích")}
           </button>
           <label className="btn btn-secondary shrink-0 cursor-pointer">
             <Plus className="h-4 w-4" /> Thêm file
@@ -243,9 +244,9 @@ export function MusicPage() {
             </div>
             <select className="input w-full sm:w-auto" value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sắp xếp">
               <option value="added">Mới nhất</option>
-              <option value="title">Tiêu đề</option>
-              <option value="duration">Thời lượng</option>
-              <option value="favorites">Yêu thích</option>
+              <option value="title">{t("Tiêu đề")}</option>
+              <option value="duration">{t("Thời lượng")}</option>
+              <option value="favorites">{t("Yêu thích")}</option>
             </select>
             <div className="flex w-full items-center gap-2 sm:w-auto">
               <select
@@ -256,7 +257,7 @@ export function MusicPage() {
               >
                 {playlists.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.label} ({item.count})
+                    {t(item.label)} ({item.count})
                   </option>
                 ))}
                 {playlist !== ALL && !playlists.some((item) => item.id === playlist) ? (
@@ -303,7 +304,7 @@ export function MusicPage() {
             </div>
           ) : musicQuery.isError ? (
             <div className="p-8 text-sm text-danger">
-              {musicQuery.error instanceof Error ? musicQuery.error.message : "Không tải được thư viện nhạc."}
+              {musicQuery.error instanceof Error ? musicQuery.error.message : t("Không tải được thư viện nhạc.")}
             </div>
           ) : !tracks.length ? (
             <div className="p-8 text-center">
@@ -347,7 +348,7 @@ export function MusicPage() {
                     <button
                       className={cn("focus-ring rounded-lg p-2", track.favorite ? "text-red-500" : "text-faint hover:text-red-500")}
                       onClick={() => updateMutation.mutate({ id: track.id, patch: { favorite: !track.favorite } })}
-                      aria-label={track.favorite ? "Bỏ yêu thích" : "Yêu thích"}
+                      aria-label={track.favorite ? t("Bỏ yêu thích") : t("Yêu thích")}
                     >
                       <Heart className="h-4 w-4" fill={track.favorite ? "currentColor" : "none"} />
                     </button>
@@ -357,14 +358,14 @@ export function MusicPage() {
                         onClick={() => setPlaylistFor(playlistFor === track.id ? null : track.id)}
                         aria-haspopup="menu"
                         aria-expanded={playlistFor === track.id}
-                        title="Thêm vào playlist"
+                        title={t("Thêm vào playlist")}
                         aria-label={`Playlist của ${track.title}`}
                       >
                         <ListPlus className="h-4 w-4" />
                       </button>
                       {playlistFor === track.id ? (
                         <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-line bg-surface p-1 shadow-2xl">
-                          <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">Playlist của bài này</p>
+                          <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">{t("Playlist của bài này")}</p>
                           {playlists.filter((item) => item.id !== ALL && item.id !== FAVORITES).length ? (
                             playlists
                               .filter((item) => item.id !== ALL && item.id !== FAVORITES)
@@ -388,13 +389,13 @@ export function MusicPage() {
                                       });
                                     }}
                                   >
-                                    <span className="truncate">{item.label}</span>
+                                    <span className="truncate">{t(item.label)}</span>
                                     <span className="text-[10px]">{member ? "✓" : item.count}</span>
                                   </button>
                                 );
                               })
                           ) : (
-                            <p className="px-2 py-2 text-[11px] text-faint">Chưa có playlist nào.</p>
+                            <p className="px-2 py-2 text-[11px] text-faint">{t("Chưa có playlist nào.")}</p>
                           )}
                           <button
                             type="button"
@@ -428,7 +429,7 @@ export function MusicPage() {
                           });
                         }
                       }}
-                      aria-label="Sửa metadata"
+                      aria-label={t("Sửa metadata")}
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -500,7 +501,7 @@ export function MusicPage() {
                 >
                   <span className="flex items-center gap-2">
                     {loop === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
-                    {loop === "one" ? "Lặp bài" : loop === "all" ? "Lặp tất cả" : "Tắt lặp"}
+                    {loop === "one" ? t("Lặp bài") : loop === "all" ? t("Lặp tất cả") : t("Tắt lặp")}
                   </span>
                   <span className={cn("h-2.5 w-2.5 rounded-full", loop !== "off" ? "bg-accent" : "bg-faint")} />
                 </button>
@@ -548,13 +549,13 @@ function ImportProgress({
             {job.title || job.url}
           </p>
           <p className="mt-0.5 text-xs text-muted">
-            {job.state === "processing" ? "Đang chuyển sang MP3…" : "Đang tải từ YouTube…"}
+            {job.state === "processing" ? t("Đang chuyển sang MP3…") : t("Đang tải từ YouTube…")}
             {job.eta ? ` · còn ${formatEta(job.eta)}` : ""}
           </p>
         </div>
         <span className="text-xs tabular-nums text-accent">{Math.round(job.progress)}%</span>
         <button className="btn btn-danger min-h-9 px-3 text-xs" onClick={onCancel} disabled={canceling || job.state === "cancelling"}>
-          {canceling ? "Đang huỷ…" : copy.music.cancel}
+          {canceling ? t("Đang huỷ…") : copy.music.cancel}
         </button>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-3">

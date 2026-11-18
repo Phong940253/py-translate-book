@@ -3,6 +3,7 @@ import { formatBytes } from "../lib/api";
 import { cn } from "../lib/cn";
 import { copy } from "../lib/copy";
 import { useOfflineProgress, useOnline } from "../lib/offline";
+import { t } from "../lib/i18n";
 
 /* Global status chip: shows an active book download anywhere in the app (the
    reader route sits outside AppShell) and announces offline mode. */

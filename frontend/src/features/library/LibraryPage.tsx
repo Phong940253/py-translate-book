@@ -37,6 +37,7 @@ import {
   useOfflineBooks,
   useOfflineProgress,
 } from "../../lib/offline";
+import { t } from "../../lib/i18n";
 
 const statusStyle: Record<string, string> = {
   done: "bg-emerald-500/12 text-emerald-300 border-emerald-500/25",
@@ -46,27 +47,27 @@ const statusStyle: Record<string, string> = {
 };
 
 const statusLabel: Record<string, string> = {
-  done: "Đã dịch",
-  partial: "Đang dịch",
-  assumed: "Bản dịch cũ",
-  untranslated: "Bản gốc",
+  done: t("Đã dịch"),
+  partial: t("Đang dịch"),
+  assumed: t("Bản dịch cũ"),
+  untranslated: t("Bản gốc"),
 };
 
 const filters = [
-  { id: "all", label: "Tất cả" },
-  { id: "done", label: "Đã dịch" },
-  { id: "partial", label: "Đang dịch" },
-  { id: "assumed", label: "Bản dịch cũ" },
-  { id: "untranslated", label: "Bản gốc" },
+  { id: "all", label: t("Tất cả") },
+  { id: "done", label: t("Đã dịch") },
+  { id: "partial", label: t("Đang dịch") },
+  { id: "assumed", label: t("Bản dịch cũ") },
+  { id: "untranslated", label: t("Bản gốc") },
 ];
 
 type LibrarySort = "added" | "name" | "chapters" | "edited";
 
 const sortOptions: Array<{ id: LibrarySort; label: string }> = [
-  { id: "added", label: "Ngày thêm" },
-  { id: "name", label: "Tên" },
-  { id: "chapters", label: "Số chương" },
-  { id: "edited", label: "Sửa lần cuối" },
+  { id: "added", label: t("Ngày thêm") },
+  { id: "name", label: t("Tên") },
+  { id: "chapters", label: t("Số chương") },
+  { id: "edited", label: t("Sửa lần cuối") },
 ];
 
 function primaryEntry(group: LibraryGroup): LibraryEntry | null {
@@ -86,7 +87,7 @@ function groupTimestamp(group: LibraryGroup, field: "created_at" | "modified_at"
 }
 
 function formatFileDate(timestamp: number | null | undefined) {
-  if (!timestamp) return "Không rõ ngày";
+  if (!timestamp) return t("Không rõ ngày");
   return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" }).format(timestamp * 1000);
 }
 
@@ -175,7 +176,7 @@ export function LibraryPage() {
       const data = await getLibrary(true, true);
       queryClient.setQueryData(["library", { chapters: true }], data);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Không thể làm mới thư viện.");
+      window.alert(error instanceof Error ? error.message : t("Không thể làm mới thư viện."));
     } finally {
       setRefreshBusy(false);
     }
@@ -191,7 +192,7 @@ export function LibraryPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Link to="/jobs/new" className="btn btn-primary">
-            <Plus className="h-4 w-4" /> Dịch sách mới
+            <Plus className="h-4 w-4" /> {t("Dịch sách mới")}
           </Link>
           <button type="button" className="btn btn-secondary shrink-0" onClick={() => setManageOpen(true)}>
             <HardDriveDownload className="h-4 w-4" />
@@ -210,7 +211,7 @@ export function LibraryPage() {
         <label className="flex items-center gap-2 text-xs text-muted">
           <span className="shrink-0">Sắp xếp</span>
           <select className="input min-h-8 flex-1 py-1 text-xs sm:max-w-xs" value={sort} onChange={(event) => setSort(event.target.value as LibrarySort)}>
-            {sortOptions.map((option) => <option key={option.id} value={option.id}>{option.label}{option.id === "added" ? " mới nhất trước" : ""}</option>)}
+            {sortOptions.map((option) => <option key={option.id} value={option.id}>{option.label}{option.id === "added" ? " " + t("mới nhất trước") : ""}</option>)}
           </select>
         </label>
       </div>
@@ -253,7 +254,7 @@ export function LibraryPage() {
         </div>
       ) : library.isError ? (
         <div className="card p-8 text-sm text-danger">
-          {library.error instanceof Error ? library.error.message : "Không tải được thư viện."}
+          {library.error instanceof Error ? library.error.message : t("Không tải được thư viện.")}
         </div>
       ) : !groups.length ? (
         <div className="card p-10 text-center">
@@ -292,7 +293,7 @@ export function LibraryPage() {
                       <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", statusStyle[status])}>
                         {statusLabel[status] || status}
                       </span>
-                      {entry?.chapters ? <span className="rounded-full bg-surface-3/70 px-2 py-0.5 text-[11px] text-faint">{entry.chapters} chương</span> : null}
+                      {entry?.chapters ? <span className="rounded-full bg-surface-3/70 px-2 py-0.5 text-[11px] text-faint">{entry.chapters} {t("chương")}</span> : null}
                     </div>
                     <div className="mt-2 space-y-1 text-[10px] text-faint">
                       <p className="flex items-center gap-1.5"><Clock3 className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.modified_at)}</p>
@@ -300,7 +301,7 @@ export function LibraryPage() {
                     </div>
                     {showVersion ? (
                       <label className="mt-2 block">
-                        <span className="sr-only">Chọn phiên bản</span>
+                        <span className="sr-only">{t("Chọn phiên bản")}</span>
                         <select
                           className="input min-h-8 rounded-lg border-line-strong bg-surface-2/80 py-1 text-[11px]"
                           value={entry?.path || ""}
@@ -325,7 +326,7 @@ export function LibraryPage() {
                       <BookOpen className="h-3.5 w-3.5" /> {copy.library.read}
                     </Link>
                     <button className="btn btn-secondary min-h-9 px-3 text-xs" onClick={() => openPreview(group, entry)}>
-                      <Eye className="h-3.5 w-3.5" /> Xem trước
+                      <Eye className="h-3.5 w-3.5" /> {t("Xem trước")}
                     </button>
                     {dl ? (
                       <button
@@ -360,7 +361,7 @@ export function LibraryPage() {
                       <Link
                         className="btn btn-ghost min-h-9 w-fit flex-none px-3 text-xs text-muted hover:text-accent"
                         to={`/jobs/new?input=${encodeURIComponent(group.source.path)}`}
-                        title="Tạo job dịch từ bản gốc"
+                        title={t("Tạo job dịch từ bản gốc")}
                       >
                         <Languages className="h-3.5 w-3.5" /> Dịch
                       </Link>
@@ -383,14 +384,14 @@ export function LibraryPage() {
                 <p className="mt-1 truncate font-mono text-[11px] text-muted">{preview?.name}</p>
               </div>
               <Dialog.Close asChild>
-                <button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng">
+                <button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}>
                   <X className="h-4 w-4" />
                 </button>
               </Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 overflow-auto p-5">
               {previewQuery.isLoading ? (
-                <div className="flex items-center gap-3 py-12 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> Đang tải chương…</div>
+                <div className="flex items-center gap-3 py-12 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang tải chương…")}</div>
               ) : previewQuery.isError ? (
                 <p className="text-sm text-danger">{previewQuery.error instanceof Error ? previewQuery.error.message : "Không tải được chương."}</p>
               ) : (
@@ -435,7 +436,7 @@ export function LibraryPage() {
                 </p>
               </div>
               <Dialog.Close asChild>
-                <button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng">
+                <button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}>
                   <X className="h-4 w-4" />
                 </button>
               </Dialog.Close>

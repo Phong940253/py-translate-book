@@ -5,18 +5,19 @@ import { getJobs, getLibrary, type JobStatus, type LibraryGroup } from "../../li
 import { copy } from "../../lib/copy";
 import { cn } from "../../lib/cn";
 import { recentBooks } from "../../lib/lastBook";
+import { t } from "../../lib/i18n";
 
 function statusCount(groups: LibraryGroup[], status: string) {
   return groups.filter((group) => (group.translations[0] ?? group.source)?.status === status).length;
 }
 
 const jobLabel: Record<JobStatus, string> = {
-  queued: "Đang chờ",
-  running: "Đang dịch",
-  done: "Hoàn tất",
-  error: "Lỗi",
-  stopped: "Đã dừng",
-  interrupted: "Gián đoạn",
+  queued: t("Đang chờ"),
+  running: t("Đang dịch"),
+  done: t("Hoàn tất"),
+  error: t("Lỗi"),
+  stopped: t("Đã dừng"),
+  interrupted: t("Gián đoạn"),
 };
 
 const jobTone: Record<JobStatus, string> = {
@@ -52,7 +53,7 @@ function statusRank(status: string) {
 }
 
 function formatRecentDate(timestamp: number | null | undefined) {
-  if (!timestamp) return "Ngày sửa không rõ";
+  if (!timestamp) return t("Ngày sửa không rõ");
   return new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" }).format(timestamp * 1000);
 }
 
@@ -83,7 +84,7 @@ export function DashboardPage() {
           <p className="mt-3 text-sm leading-6 text-muted sm:text-base">{copy.dashboard.subtitle}</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link to="/jobs/new" className="btn btn-primary">
-              <PlusCircle className="h-4 w-4" /> Dịch sách mới
+              <PlusCircle className="h-4 w-4" /> {t("Dịch sách mới")}
             </Link>
             <Link to="/library" className="btn btn-secondary">
               <LibraryBig className="h-4 w-4" /> {copy.dashboard.openLibrary}
@@ -92,7 +93,7 @@ export function DashboardPage() {
               <Music2 className="h-4 w-4" /> {copy.dashboard.openMusic}
             </Link>
             <Link to="/statistics" className="btn btn-ghost">
-              <BarChart3 className="h-4 w-4" /> Thống kê đọc
+              <BarChart3 className="h-4 w-4" /> {t("Thống kê đọc")}
             </Link>
           </div>
         </div>
@@ -103,7 +104,7 @@ export function DashboardPage() {
           { label: copy.dashboard.books, value: groups.length, icon: LibraryBig },
           { label: copy.dashboard.done, value: done, icon: BookOpen },
           { label: copy.dashboard.partial, value: partial, icon: Loader2 },
-          { label: "Job đang chạy", value: active, icon: Activity },
+          { label: t("Job đang chạy"), value: active, icon: Activity },
         ].map(({ label, value, icon: Icon }) => (
           <div key={label} className="card flex items-center justify-between gap-3 p-4 sm:p-5">
             <div className="min-w-0">
@@ -119,13 +120,13 @@ export function DashboardPage() {
 
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line p-5">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-ink"><Activity className="h-4 w-4 text-accent" /> Job gần đây</h2>
+          <h2 className="flex items-center gap-2 text-base font-semibold text-ink"><Activity className="h-4 w-4 text-accent" /> {t("Job gần đây")}</h2>
           <Link to="/jobs/new" className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
-            Tạo job <PlusCircle className="h-4 w-4" />
+            {t("Tạo job")} <PlusCircle className="h-4 w-4" />
           </Link>
         </div>
         {jobsQuery.isLoading ? (
-          <div className="flex items-center gap-3 p-6 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> Đang tải job…</div>
+          <div className="flex items-center gap-3 p-6 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang tải job…")}</div>
         ) : jobs.length ? (
           <ul className="divide-y divide-line">
             {jobs.slice(0, 6).map((job) => {
@@ -156,7 +157,7 @@ export function DashboardPage() {
             })}
           </ul>
         ) : (
-          <div className="p-6 text-sm text-muted">Chưa có job nào. <Link className="text-accent hover:underline" to="/jobs/new">Tạo job đầu tiên</Link>.</div>
+          <div className="p-6 text-sm text-muted">{t("Chưa có job nào.")} <Link className="text-accent hover:underline" to="/jobs/new">{t("Tạo job đầu tiên")}</Link>.</div>
         )}
       </section>
 

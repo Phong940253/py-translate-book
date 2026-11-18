@@ -71,6 +71,7 @@ import {
   type BlockMap,
 } from "./readerDom";
 import { useReaderTts } from "./useReaderTts";
+import { t } from "../../lib/i18n";
 
 type ReaderSettings = {
   size: number;
@@ -128,19 +129,19 @@ function chapterTitle(meta: ReaderMeta | undefined, n: number) {
 
 const pageThemes: Array<{ id: ReaderSettings["pageTheme"]; label: string; swatch: string; bg?: string; fg?: string }> = [
   { id: "app", label: "Theo WebUI", swatch: "bg-gradient-to-br from-[#151a22] to-[#f3f5f8]" },
-  { id: "light", label: "Sáng", swatch: "bg-[#f5f6fa]", bg: "#f5f6fa", fg: "#202633" },
+  { id: "light", label: t("Sáng"), swatch: "bg-[#f5f6fa]", bg: "#f5f6fa", fg: "#202633" },
   { id: "sepia", label: "Sepia", swatch: "bg-[#f3ead9]", bg: "#f3ead9", fg: "#3d3225" },
-  { id: "dark", label: "Tối", swatch: "bg-[#151a22]", bg: "#151a22", fg: "#e7e9ee" },
-  { id: "black", label: "Đen", swatch: "bg-black", bg: "#000000", fg: "#d8d8d8" },
-  { id: "deep-yellow", label: "Đậm vàng", swatch: "bg-[#FFB300]", bg: "#FFB300", fg: "#000000" },
-  { id: "custom", label: "Tùy chỉnh", swatch: "bg-gradient-to-br from-amber-200 to-sky-300" },
+  { id: "dark", label: t("Tối"), swatch: "bg-[#151a22]", bg: "#151a22", fg: "#e7e9ee" },
+  { id: "black", label: t("Đen"), swatch: "bg-black", bg: "#000000", fg: "#d8d8d8" },
+  { id: "deep-yellow", label: t("Đậm vàng"), swatch: "bg-[#FFB300]", bg: "#FFB300", fg: "#000000" },
+  { id: "custom", label: t("Tùy chỉnh"), swatch: "bg-gradient-to-br from-amber-200 to-sky-300" },
 ];
 
 const annotationColors: Array<{ id: Annotation["color"]; label: string; className: string }> = [
-  { id: "yellow", label: "Vàng", className: "bg-yellow-400" },
-  { id: "green", label: "Xanh lá", className: "bg-emerald-400" },
-  { id: "blue", label: "Xanh dương", className: "bg-sky-400" },
-  { id: "pink", label: "Hồng", className: "bg-pink-400" },
+  { id: "yellow", label: t("Vàng"), className: "bg-yellow-400" },
+  { id: "green", label: t("Xanh lá"), className: "bg-emerald-400" },
+  { id: "blue", label: t("Xanh dương"), className: "bg-sky-400" },
+  { id: "pink", label: t("Hồng"), className: "bg-pink-400" },
 ];
 
 function formatEta(seconds?: number | null) {
@@ -380,7 +381,7 @@ export function ReaderPage() {
 
   const createAnn = useMutation({
     mutationFn: (color: Annotation["color"]) => {
-      if (!selection || !chapter) throw new Error("Chưa chọn đoạn văn.");
+      if (!selection || !chapter) throw new Error(t("Chưa chọn đoạn văn."));
       return createAnnotation(path, {
         ch: chapter,
         item: selection.item,
@@ -903,7 +904,7 @@ export function ReaderPage() {
         chapters: [],
       });
       setSearchBusy(false);
-      window.alert(error instanceof Error ? error.message : "Tìm kiếm thất bại.");
+      window.alert(error instanceof Error ? error.message : t("Tìm kiếm thất bại."));
       return;
     }
     setSearchBusy(false);
@@ -937,9 +938,9 @@ export function ReaderPage() {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-bg p-6">
         <div className="card max-w-md p-8 text-center">
-          <h1 className="text-xl font-bold text-ink">Thiếu đường dẫn sách</h1>
-          <p className="mt-2 text-sm text-muted">Mở một sách từ thư viện để bắt đầu đọc.</p>
-          <Link to="/library" className="btn btn-primary mt-5">Mở thư viện</Link>
+          <h1 className="text-xl font-bold text-ink">{t("Thiếu đường dẫn sách")}</h1>
+          <p className="mt-2 text-sm text-muted">{t("Mở một sách từ thư viện để bắt đầu đọc.")}</p>
+          <Link to="/library" className="btn btn-primary mt-5">{t("Mở thư viện")}</Link>
         </div>
       </div>
     );
@@ -957,11 +958,11 @@ export function ReaderPage() {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-bg p-6">
         <div className="card max-w-md p-8">
-          <h1 className="text-xl font-bold text-ink">Không mở được sách</h1>
+          <h1 className="text-xl font-bold text-ink">{t("Không mở được sách")}</h1>
           <p className="mt-2 text-sm text-danger">
-            {metaQuery.error instanceof Error ? metaQuery.error.message : "Đường dẫn không hợp lệ."}
+            {metaQuery.error instanceof Error ? metaQuery.error.message : t("Đường dẫn không hợp lệ.")}
           </p>
-          <Link to="/library" className="btn btn-primary mt-5">Về thư viện</Link>
+          <Link to="/library" className="btn btn-primary mt-5">{t("Về thư viện")}</Link>
         </div>
       </div>
     );
@@ -971,9 +972,9 @@ export function ReaderPage() {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-bg p-6">
         <div className="card max-w-md p-8 text-center">
-          <h1 className="text-xl font-bold text-ink">Sách không có chương</h1>
-          <p className="mt-2 text-sm text-muted">Không tìm thấy nội dung có thể đọc trong file EPUB này.</p>
-          <Link to="/library" className="btn btn-primary mt-5">Về thư viện</Link>
+          <h1 className="text-xl font-bold text-ink">{t("Sách không có chương")}</h1>
+          <p className="mt-2 text-sm text-muted">{t("Không tìm thấy nội dung có thể đọc trong file EPUB này.")}</p>
+          <Link to="/library" className="btn btn-primary mt-5">{t("Về thư viện")}</Link>
         </div>
       </div>
     );
@@ -993,7 +994,7 @@ export function ReaderPage() {
         <button
           className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
           onClick={() => navigate("/library")}
-          aria-label="Về thư viện"
+          aria-label={t("Về thư viện")}
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
@@ -1008,7 +1009,7 @@ export function ReaderPage() {
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35 sm:flex"
             onClick={() => goChapter(chapter - 1)}
             disabled={chapter <= 1}
-            aria-label="Chương trước"
+            aria-label={t("Chương trước")}
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
@@ -1016,15 +1017,15 @@ export function ReaderPage() {
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35 sm:flex"
             onClick={() => goChapter(chapter + 1)}
             disabled={chapter >= total}
-            aria-label="Chương sau"
+            aria-label={t("Chương sau")}
           >
             <ChevronRight className="h-5 w-5" />
           </button>
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
             onClick={() => openPanel("search")}
-            aria-label="Tìm trong sách"
-            title="Tìm trong sách"
+            aria-label={t("Tìm trong sách")}
+            title={t("Tìm trong sách")}
           >
             <Search className="h-5 w-5" />
           </button>
@@ -1034,40 +1035,40 @@ export function ReaderPage() {
               tts.state === "idle" ? "text-muted" : "bg-accent-soft text-accent",
             )}
             onClick={() => openPanel("tts")}
-            aria-label="Đọc aloud / TTS"
-            title="Đọc aloud / TTS"
+            aria-label={t("Đọc aloud / TTS")}
+            title={t("Đọc aloud / TTS")}
           >
             <Headphones className="h-5 w-5" />
           </button>
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
             onClick={() => openPanel("annotations")}
-            aria-label="Ghi chú & đánh dấu"
-            title="Ghi chú & đánh dấu"
+            aria-label={t("Ghi chú & đánh dấu")}
+            title={t("Ghi chú & đánh dấu")}
           >
             <StickyNote className="h-5 w-5" />
           </button>
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
             onClick={() => openPanel("toc")}
-            aria-label="Mục lục"
-            title="Mục lục"
+            aria-label={t("Mục lục")}
+            title={t("Mục lục")}
           >
             <ListTree className="h-5 w-5" />
           </button>
           <button
             className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
             onClick={() => openPanel("settings")}
-            aria-label="Cài đặt đọc"
-            title="Cài đặt đọc"
+            aria-label={t("Cài đặt đọc")}
+            title={t("Cài đặt đọc")}
           >
             <Settings2 className="h-5 w-5" />
           </button>
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
             onClick={() => void toggleFullscreen()}
-            aria-label={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
-            title={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
+            aria-label={fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình")}
+            title={fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình")}
           >
             {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
           </button>
@@ -1079,28 +1080,28 @@ export function ReaderPage() {
           className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter - 1)}
           disabled={chapter <= 1}
-          aria-label="Chương trước"
+          aria-label={t("Chương trước")}
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
         <div className="min-w-0 flex-1 truncate text-center text-[11px] text-muted">
           {chapterTitle(meta, chapter)} · {chapter}/{total}
         </div>
-        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("search")} aria-label="Tìm trong sách"><Search className="h-4 w-4" /></button>
+        <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("search")} aria-label={t("Tìm trong sách")}><Search className="h-4 w-4" /></button>
         <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("annotations")} aria-label="Ghi chú"><StickyNote className="h-4 w-4" /></button>
         <button className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("toc")} aria-label="Mục lục"><ListTree className="h-4 w-4" /></button>
         <button
           className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter + 1)}
           disabled={chapter >= total}
-          aria-label="Chương sau"
+          aria-label={t("Chương sau")}
         >
           <ChevronRight className="h-4 w-4" />
         </button>
         <button
           className="focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
           onClick={() => void toggleFullscreen()}
-          aria-label={fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
+          aria-label={fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình")}
         >
           {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
         </button>
@@ -1123,7 +1124,7 @@ export function ReaderPage() {
             "pointer-events-none absolute inset-x-0 z-10 flex justify-between px-3",
             track || tts.state !== "idle" ? "bottom-24" : "bottom-4",
           )}>
-            <button className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface/90 text-muted shadow-lg backdrop-blur hover:text-ink" onClick={() => turnPage(-1)} aria-label="Trang trước">
+            <button className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface/90 text-muted shadow-lg backdrop-blur hover:text-ink" onClick={() => turnPage(-1)} aria-label={t("Trang trước")}>
               <ChevronLeft className="h-5 w-5" />
             </button>
             <button className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface/90 text-muted shadow-lg backdrop-blur hover:text-ink" onClick={() => turnPage(1)} aria-label="Trang sau">
@@ -1149,7 +1150,7 @@ export function ReaderPage() {
                   tts.speakFrom(selection.item!);
                   clearSelection();
                 }}
-                aria-label="Đọc từ đây"
+                aria-label={t("Đọc từ đây")}
               >
                 <Play className="h-3.5 w-3.5" /> Đọc từ đây
               </button>
@@ -1157,7 +1158,7 @@ export function ReaderPage() {
             <button className="focus-ring flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-2 hover:text-ink" onClick={clearSelection} aria-label="Bỏ chọn"><X className="h-4 w-4" /></button>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-1 text-xs text-faint"><Highlighter className="h-3.5 w-3.5" /> Đánh dấu</span>
+            <span className="flex items-center gap-1 text-xs text-faint"><Highlighter className="h-3.5 w-3.5" /> {t("Đánh dấu")}</span>
             {annotationColors.map((color) => (
               <button
                 key={color.id}
@@ -1176,7 +1177,7 @@ export function ReaderPage() {
               className="input min-h-8 min-w-36 flex-1 py-1 text-xs"
               value={selectionNote}
               onChange={(event) => setSelectionNote(event.target.value)}
-              placeholder="Ghi chú (không bắt buộc)…"
+              placeholder={t("Ghi chú (không bắt buộc)…")}
             />
           </div>
           {createAnn.isError ? <p className="mt-2 text-xs text-danger">{createAnn.error instanceof Error ? createAnn.error.message : "Không lưu được đánh dấu."}</p> : null}
@@ -1194,18 +1195,18 @@ export function ReaderPage() {
           <button className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={tts.toggle} aria-label={tts.state === "playing" ? "Tạm dừng đọc" : "Tiếp tục đọc"}>
             {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="ml-0.5 h-4 w-4" />}
           </button>
-          <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => tts.seek(-1)} aria-label="Đoạn trước" title="Đoạn trước">
+          <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => tts.seek(-1)} aria-label={t("Đoạn trước")} title={t("Đoạn trước")}>
             <ChevronLeft className="h-4 w-4" />
           </button>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-ink">{tts.state === "paused" ? "Đã tạm dừng" : tts.state === "loading" ? "Đang chuẩn bị audio…" : "Đang đọc aloud"}</p>
             <p className="truncate text-[11px] text-muted">Đoạn {currentParagraph || "…"} / {totalParagraphs || "…"} · {chapterTitle(meta, chapter)}</p>
           </div>
-          <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => tts.seek(1)} aria-label="Đoạn sau" title="Đoạn sau">
+          <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => tts.seek(1)} aria-label={t("Đoạn sau")} title={t("Đoạn sau")}>
             <ChevronRight className="h-4 w-4" />
           </button>
-          <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={tts.stop} aria-label="Dừng đọc"><Square className="h-4 w-4" /></button>
-          <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("tts")} aria-label="Mở điều khiển TTS"><Headphones className="h-4 w-4" /></button>
+          <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={tts.stop} aria-label={t("Dừng đọc")}><Square className="h-4 w-4" /></button>
+          <button className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => openPanel("tts")} aria-label={t("Mở điều khiển TTS")}><Headphones className="h-4 w-4" /></button>
         </div>
       ) : null}
 
@@ -1220,13 +1221,13 @@ export function ReaderPage() {
                 <Dialog.Description className="mt-0.5 text-xs text-muted">{total} chương · {meta.title}</Dialog.Description>
               </div>
               <Dialog.Close asChild>
-                <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-ink" aria-label="Đóng mục lục"><X className="h-5 w-5" /></button>
+                <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng mục lục")}><X className="h-5 w-5" /></button>
               </Dialog.Close>
             </div>
             <div className="border-b border-line p-4">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-                <input className="input pl-9" type="search" placeholder="Tìm chương…" value={tocQuery} onChange={(event) => setTocQuery(event.target.value)} autoFocus />
+                <input className="input pl-9" type="search" placeholder={t("Tìm chương…")} value={tocQuery} onChange={(event) => setTocQuery(event.target.value)} autoFocus />
               </div>
               <button className="btn btn-ghost mt-2 w-full justify-start text-xs" onClick={() => openPanel("search")}>
                 <Search className="h-3.5 w-3.5" /> Tìm trong toàn bộ sách
@@ -1253,7 +1254,7 @@ export function ReaderPage() {
                     </li>
                   ))}
                 </ol>
-              ) : <p className="p-6 text-center text-sm text-muted">Không có chương phù hợp.</p>}
+              ) : <p className="p-6 text-center text-sm text-muted">{t("Không có chương phù hợp.")}</p>}
             </div>
           </Dialog.Content>
         </Dialog.Portal>
@@ -1272,7 +1273,7 @@ export function ReaderPage() {
                 <Dialog.Description className="mt-0.5 text-xs text-muted">Nội dung chú thích trong sách · #{footnote?.id}</Dialog.Description>
               </div>
               <Dialog.Close asChild>
-                <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng chú thích"><X className="h-4 w-4" /></button>
+                <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng chú thích")}><X className="h-4 w-4" /></button>
               </Dialog.Close>
             </div>
             <p className="mt-4 whitespace-pre-line text-sm leading-7 text-ink">{footnote?.text || "Không có nội dung chú thích."}</p>
@@ -1287,23 +1288,23 @@ export function ReaderPage() {
           <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
               <div>
-                <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Headphones className="h-4 w-4 text-accent" /> Đọc aloud</Dialog.Title>
-                <Dialog.Description className="mt-0.5 text-xs text-muted">TTS cục bộ · lưu cache theo chương</Dialog.Description>
+                <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Headphones className="h-4 w-4 text-accent" /> {t("Đọc aloud")}</Dialog.Title>
+                <Dialog.Description className="mt-0.5 text-xs text-muted">{t("TTS cục bộ · lưu cache theo chương")}</Dialog.Description>
               </div>
               <Dialog.Close asChild>
-                <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng TTS"><X className="h-5 w-5" /></button>
+                <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng TTS")}><X className="h-5 w-5" /></button>
               </Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="label">Giọng đọc</span>
+                  <span className="label">{t("Giọng đọc")}</span>
                   <span className={cn("text-[11px]", tts.status?.state === "ready" ? "text-emerald-300" : "text-warning")}>
-                    {tts.status?.state === "ready" ? "Sẵn sàng" : tts.status?.state === "loading" ? "Đang nạp model…" : tts.status?.state === "error" ? "Lỗi model" : "Chưa nạp"}
+                    {tts.status?.state === "ready" ? t("Sẵn sàng") : tts.status?.state === "loading" ? t("Đang nạp model…") : tts.status?.state === "error" ? t("Lỗi model") : t("Chưa nạp")}
                   </span>
                 </div>
                 <select className="input" value={tts.voice} onChange={(event) => tts.setVoice(event.target.value)} disabled={!tts.voices.length}>
-                  {!tts.voices.length ? <option value="">Đang tải giọng…</option> : null}
+                  {!tts.voices.length ? <option value="">{t("Đang tải giọng…")}</option> : null}
                   {tts.voices.map((voice) => (
                     <option key={voice.id} value={voice.id}>
                       {voice.label || voice.id}{voice.gender ? ` · ${voice.gender}` : ""}{voice.region ? ` · ${voice.region}` : ""}
@@ -1315,28 +1316,28 @@ export function ReaderPage() {
                 <div className="flex flex-wrap gap-2">
                   <button className="btn btn-primary flex-1" onClick={tts.toggle}>
                     {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                    {tts.state === "playing" ? "Tạm dừng" : tts.state === "paused" ? "Tiếp tục" : "Đọc chương"}
+                    {tts.state === "playing" ? t("Tạm dừng") : tts.state === "paused" ? t("Tiếp tục") : t("Đọc chương")}
                   </button>
                   <button className="btn btn-secondary" onClick={tts.stop} disabled={tts.state === "idle"} aria-label="Dừng"><Square className="h-4 w-4" /></button>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <button className="btn btn-secondary min-h-9 px-2 text-xs" onClick={() => tts.seek(-1)} disabled={tts.state === "idle"} aria-label="Đoạn trước">
+                  <button className="btn btn-secondary min-h-9 px-2 text-xs" onClick={() => tts.seek(-1)} disabled={tts.state === "idle"} aria-label={t("Đoạn trước")}>
                     <ChevronLeft className="h-4 w-4" /> Đoạn trước
                   </button>
-                  <button className="btn btn-secondary min-h-9 px-2 text-xs" onClick={() => tts.seek(1)} disabled={tts.state === "idle"} aria-label="Đoạn sau">
+                  <button className="btn btn-secondary min-h-9 px-2 text-xs" onClick={() => tts.seek(1)} disabled={tts.state === "idle"} aria-label={t("Đoạn sau")}>
                     Đoạn sau <ChevronRight className="h-4 w-4" />
                   </button>
                 </div>
                 <button className="btn btn-ghost min-h-9 w-full text-xs" onClick={() => void tts.test()} disabled={tts.state !== "idle" || tts.testing || tts.status?.state !== "ready"}>
                   {tts.testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Headphones className="h-4 w-4" />}
-                  {tts.testing ? "Đang nghe thử…" : "Nghe thử giọng đọc"}
+                  {tts.testing ? t("Đang nghe thử…") : t("Nghe thử giọng đọc")}
                 </button>
                 <p className="text-xs text-faint">Đoạn {currentParagraph || "—"} / {totalParagraphs || "—"} · {chapterTitle(meta, chapter)}</p>
               </section>
 
               <section>
                 <div className="flex items-center justify-between">
-                  <label className="label" htmlFor="tts-rate">Tốc độ đọc</label>
+                  <label className="label" htmlFor="tts-rate">{t("Tốc độ đọc")}</label>
                   <span className="text-xs tabular-nums text-muted">{tts.rate.toFixed(2)}×</span>
                 </div>
                 <input id="tts-rate" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="0.6" max="2" step="0.05" value={tts.rate} onChange={(event) => tts.setRate(Number(event.target.value))} />
@@ -1358,10 +1359,10 @@ export function ReaderPage() {
                   className="btn btn-ghost mt-3 min-h-8 w-full px-2 text-xs"
                   onClick={() => setShowCachedChapters((value) => !value)}
                 >
-                  {showCachedChapters ? "Ẩn chapter đã cache" : "Xem chapter đã cache"}
+                  {showCachedChapters ? t("Ẩn chapter đã cache") : t("Xem chapter đã cache")}
                 </button>
                 {showCachedChapters && chapterCacheQuery.isLoading ? (
-                  <p className="mt-2 text-xs text-muted">Đang tải danh sách chapter cache…</p>
+                  <p className="mt-2 text-xs text-muted">{t("Đang tải danh sách chapter cache…")}</p>
                 ) : null}
                 {showCachedChapters && chapterCacheQuery.data?.chapters?.length ? (
                   <div className="mt-3 max-h-52 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
@@ -1397,9 +1398,9 @@ export function ReaderPage() {
                   </div>
                 ) : null}
                 {showCachedChapters && !chapterCacheQuery.isLoading && chapterCacheQuery.data && !chapterCacheQuery.data.chapters.length ? (
-                  <p className="mt-2 text-xs text-muted">Chưa có chapter cache cho voice này.</p>
+                  <p className="mt-2 text-xs text-muted">{t("Chưa có chapter cache cho voice này.")}</p>
                 ) : null}
-                {showCachedChapters && chapterCacheQuery.isError ? <p className="mt-2 text-xs text-danger">Không tải được danh sách chapter cache.</p> : null}
+                {showCachedChapters && chapterCacheQuery.isError ? <p className="mt-2 text-xs text-danger">{t("Không tải được danh sách chapter cache.")}</p> : null}
                 {cacheJob ? (
                   <div className="mt-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-muted">
@@ -1407,7 +1408,7 @@ export function ReaderPage() {
                         {cacheJob.state === "running"
                           ? (cacheJob.waiting_chapter
                               ? `Chờ dịch chương ${cacheJob.waiting_chapter}…`
-                              : `Đang render chương ${cacheJob.ch_now || "…"} · ${cacheJob.workers || 1} engine${cacheJob.auto_workers ? " (tự động)" : ""}`)
+                              : `Đang render chương ${cacheJob.ch_now || "…"} · ${cacheJob.workers || 1} engine${cacheJob.auto_workers ? t(" (tự động)") : ""}`)
                           : cacheJob.state}
                       </span>
                       <span>{cacheJob.ch_done || 0}/{cacheJob.chapters || 0} ch · ETA {formatEta(cacheJob.eta)}</span>
@@ -1426,10 +1427,10 @@ export function ReaderPage() {
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-end gap-2">
                   <label className="min-w-20 flex-1 space-y-1">
-                    <span className="text-[10px] uppercase tracking-wide text-faint">Số chương</span>
+                    <span className="text-[10px] uppercase tracking-wide text-faint">{t("Số chương")}</span>
                     <input className="input min-h-8 py-1 text-xs" type="number" min={1} max={999} value={cacheChapters} onChange={(event) => setCacheChapters(clamp(Number(event.target.value) || 1, 1, 999))} />
                   </label>
-                  <label className="min-w-20 flex-1 space-y-1" title="0 = tự động theo độ dài chương (tối đa 3)">
+                  <label className="min-w-20 flex-1 space-y-1" title={t("0 = tự động theo độ dài chương (tối đa 3)")}>
                     <span className="text-[10px] uppercase tracking-wide text-faint">Số engine</span>
                     <input
                       className="input min-h-8 py-1 text-xs"
@@ -1446,7 +1447,7 @@ export function ReaderPage() {
                   </label>
                   <button className="btn btn-secondary min-h-8 px-2 text-xs" onClick={() => startCache.mutate()} disabled={startCache.isPending || cacheJob?.state === "running"}>Pre-render</button>
                   <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>
-                  <button className="btn btn-ghost min-h-8 px-2 text-xs text-red-300" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>Xoá</button>
+                  <button className="btn btn-ghost min-h-8 px-2 text-xs text-red-300" onClick={() => { if (window.confirm("Xoá toàn bộ cache TTS?")) clearCache.mutate(); }}>{t("Xoá")}</button>
                 </div>
                 {cacheJob?.skipped_chapters?.length ? (
                   <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>
@@ -1456,7 +1457,7 @@ export function ReaderPage() {
 
               <section>
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> Nhạc nền</h3>
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> {t("Nhạc nền")}</h3>
                   <div className="flex items-center gap-3">
                     <button
                       className={cn(
@@ -1464,13 +1465,13 @@ export function ReaderPage() {
                         backgroundMode && "bg-accent-soft text-accent",
                       )}
                       onClick={toggleBackgroundMode}
-                      aria-label={backgroundMode ? "Tắt chế độ phát nền tương thích" : "Bật chế độ phát nền tương thích"}
+                      aria-label={backgroundMode ? t("Tắt chế độ phát nền tương thích") : t("Bật chế độ phát nền tương thích")}
                       aria-pressed={backgroundMode}
-                      title={backgroundMode ? "Tắt chế độ phát nền tương thích YouTube" : "Bật chế độ phát nền tương thích YouTube"}
+                      title={backgroundMode ? t("Tắt chế độ phát nền tương thích YouTube") : t("Bật chế độ phát nền tương thích YouTube")}
                     >
                       <AudioLines className="h-4 w-4" />
                     </button>
-                    <Link to="/music" className="text-xs text-accent hover:underline">Quản lý</Link>
+                    <Link to="/music" className="text-xs text-accent hover:underline">{t("Quản lý")}</Link>
                   </div>
                 </div>
                 {track ? (
@@ -1478,7 +1479,7 @@ export function ReaderPage() {
                     <button className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button>
                     <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-ink">{track.title}</p><p className="truncate text-[10px] text-faint">{track.artist || "Nhạc nền"}</p></div>
                   </div>
-                ) : <p className="mt-2 text-xs text-muted">Chưa chọn bài. Mở thư viện nhạc để phát dưới giọng đọc.</p>}
+                ) : <p className="mt-2 text-xs text-muted">{t("Chưa chọn bài. Mở thư viện nhạc để phát dưới giọng đọc.")}</p>}
                 {tracks.length ? (
                   <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
                     {tracks.slice(0, 8).map((item) => (
@@ -1500,26 +1501,26 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
           <Dialog.Content className="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none animate-scale-in sm:top-[8vh] sm:max-h-[84dvh]">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <div><Dialog.Title className="text-base font-semibold text-ink">Tìm trong sách</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{meta.title}</Dialog.Description></div>
-              <Dialog.Close asChild><button className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-4 w-4" /></button></Dialog.Close>
+              <div><Dialog.Title className="text-base font-semibold text-ink">{t("Tìm trong sách")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{meta.title}</Dialog.Description></div>
+              <Dialog.Close asChild><button className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-4 w-4" /></button></Dialog.Close>
             </div>
             <form className="space-y-3 border-b border-line p-4" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-                <input className="input pl-9" autoFocus type="search" placeholder="Nhập từ hoặc câu…" value={searchQ} onChange={(event) => setSearchQ(event.target.value)} />
+                <input className="input pl-9" autoFocus type="search" placeholder={t("Nhập từ hoặc câu…")} value={searchQ} onChange={(event) => setSearchQ(event.target.value)} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "book" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("book")}>Toàn sách</button>
-                <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "chapter" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("chapter")}>Chương này</button>
+                <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "book" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("book")}>{t("Toàn sách")}</button>
+                <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "chapter" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("chapter")}>{t("Chương này")}</button>
                 <button className="btn btn-secondary ml-auto min-h-8 px-3 text-xs" type="submit" disabled={searchBusy || !searchQ.trim()}>{searchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Tìm</button>
-                {chapterHits.length ? <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => { clearQueryMarks(frameRef.current?.contentDocument); setChapterHits([]); setSearchResult(null); }}>Xoá dấu</button> : null}
+                {chapterHits.length ? <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => { clearQueryMarks(frameRef.current?.contentDocument); setChapterHits([]); setSearchResult(null); }}>{t("Xoá dấu")}</button> : null}
               </div>
             </form>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {searchScope === "chapter" && chapterHits.length ? (
                 <div className="mb-3 flex items-center gap-2 text-xs text-muted">
                   <span>{hitIndex + 1}/{chapterHits.length} kết quả trong chương</span>
-                  <button className="btn btn-ghost min-h-7 px-2 text-xs" onClick={() => { const next = (hitIndex - 1 + chapterHits.length) % chapterHits.length; setHitIndex(next); focusQueryHit(chapterHits[next]); }}>Trước</button>
+                  <button className="btn btn-ghost min-h-7 px-2 text-xs" onClick={() => { const next = (hitIndex - 1 + chapterHits.length) % chapterHits.length; setHitIndex(next); focusQueryHit(chapterHits[next]); }}>{t("Trước")}</button>
                   <button className="btn btn-ghost min-h-7 px-2 text-xs" onClick={() => { const next = (hitIndex + 1) % chapterHits.length; setHitIndex(next); focusQueryHit(chapterHits[next]); }}>Sau</button>
                 </div>
               ) : null}
@@ -1541,9 +1542,9 @@ export function ReaderPage() {
                       </section>
                     ))}
                   </div>
-                ) : <p className="p-3 text-sm text-muted">Không tìm thấy kết quả.</p>
+                ) : <p className="p-3 text-sm text-muted">{t("Không tìm thấy kết quả.")}</p>
               ) : null}
-              {!searchResult ? <p className="p-4 text-center text-sm text-muted">Tìm theo từ hoặc câu trong toàn bộ sách hoặc chương hiện tại.</p> : null}
+              {!searchResult ? <p className="p-4 text-center text-sm text-muted">{t("Tìm theo từ hoặc câu trong toàn bộ sách hoặc chương hiện tại.")}</p> : null}
             </div>
           </Dialog.Content>
         </Dialog.Portal>
@@ -1555,11 +1556,11 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
           <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><StickyNote className="h-4 w-4 text-accent" /> Ghi chú & đánh dấu</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{anns.length} mục · bôi đen chữ để thêm mới</Dialog.Description></div>
-              <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-5 w-5" /></button></Dialog.Close>
+              <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><StickyNote className="h-4 w-4 text-accent" /> {t("Ghi chú & đánh dấu")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{anns.length} mục · bôi đen chữ để thêm mới</Dialog.Description></div>
+              <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-5 w-5" /></button></Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              {!anns.length ? <p className="p-6 text-center text-sm text-muted">Chưa có ghi chú. Bôi đen một đoạn trong chương để đánh dấu.</p> : (
+              {!anns.length ? <p className="p-6 text-center text-sm text-muted">{t("Chưa có ghi chú. Bôi đen một đoạn trong chương để đánh dấu.")}</p> : (
                 <div className="space-y-2">
                   {anns.slice().sort((a, b) => (a.ch - b.ch) || String(a.id).localeCompare(String(b.id))).map((ann) => (
                     <article key={ann.id || `${ann.ch}-${ann.quote}`} className="rounded-xl border border-line bg-surface-2/50 p-3">
@@ -1570,7 +1571,7 @@ export function ReaderPage() {
                           <p className="mt-1 text-[10px] text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
                         </button>
                         <button className="text-faint hover:text-ink" onClick={() => { if (ann.id) { const note = window.prompt("Ghi chú", ann.note || ""); if (note !== null) editAnn.mutate({ ...ann, note }); } }} aria-label="Sửa ghi chú"><Highlighter className="h-3.5 w-3.5" /></button>
-                        <button className="text-faint hover:text-red-300" onClick={() => { if (ann.id && window.confirm("Xoá đánh dấu này?")) deleteAnn.mutate(ann.id); }} aria-label="Xoá"><Trash2 className="h-3.5 w-3.5" /></button>
+                        <button className="text-faint hover:text-red-300" onClick={() => { if (ann.id && window.confirm("Xoá đánh dấu này?")) deleteAnn.mutate(ann.id); }} aria-label={t("Xoá")}><Trash2 className="h-3.5 w-3.5" /></button>
                       </div>
                       {ann.note ? <p className="mt-2 whitespace-pre-wrap border-t border-line pt-2 text-xs leading-5 text-muted">{ann.note}</p> : null}
                     </article>
@@ -1588,11 +1589,11 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
           <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none">
             <div className="flex items-start justify-between gap-3">
-              <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Bot className="h-4 w-4 text-accent" /> Giải thích</Dialog.Title><Dialog.Description className="mt-1 line-clamp-2 text-xs text-muted">{selection?.quote}</Dialog.Description></div>
-              <Dialog.Close asChild><button className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng"><X className="h-4 w-4" /></button></Dialog.Close>
+              <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Bot className="h-4 w-4 text-accent" /> {t("Giải thích")}</Dialog.Title><Dialog.Description className="mt-1 line-clamp-2 text-xs text-muted">{selection?.quote}</Dialog.Description></div>
+              <Dialog.Close asChild><button className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-4 w-4" /></button></Dialog.Close>
             </div>
             <div className="mt-4">
-              {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> Đang hỏi AI…</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
+              {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang hỏi AI…")}</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
               {lookup.data?.engine ? <p className="mt-3 text-[11px] text-faint">Provider: {lookup.data.engine}</p> : null}
             </div>
           </Dialog.Content>
@@ -1605,12 +1606,12 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm animate-fade-in sm:top-14" />
           <Dialog.Content className="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none animate-slide-in-right sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0">
             <div className="flex items-center justify-between border-b border-line px-5 py-4">
-              <div><Dialog.Title className="text-base font-semibold text-ink">Cài đặt đọc</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">Chỉ áp dụng cho trình đọc này.</Dialog.Description></div>
-              <Dialog.Close asChild><button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label="Đóng cài đặt"><X className="h-5 w-5" /></button></Dialog.Close>
+              <div><Dialog.Title className="text-base font-semibold text-ink">{t("Cài đặt đọc")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{t("Chỉ áp dụng cho trình đọc này.")}</Dialog.Description></div>
+              <Dialog.Close asChild><button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng cài đặt")}><X className="h-5 w-5" /></button></Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
               <section>
-                <div className="flex items-center justify-between"><span className="label">Chế độ đọc</span><span className="text-xs text-muted">{settings.mode === "page" ? `${settings.columns} cột` : "Cuộn"}</span></div>
+                <div className="flex items-center justify-between"><span className="label">{t("Chế độ đọc")}</span><span className="text-xs text-muted">{settings.mode === "page" ? `${settings.columns} cột` : "Cuộn"}</span></div>
                 <div className="mt-3 flex gap-2">
                   <button className={cn("btn flex-1", settings.mode === "scroll" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, mode: "scroll" }))}>Cuộn</button>
                   <button className={cn("btn flex-1", settings.mode === "page" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, mode: "page" }))}>Trang</button>
@@ -1627,15 +1628,15 @@ export function ReaderPage() {
                 <input id="reader-size" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="15" max="32" step="1" value={settings.size} onChange={(event) => setSettings((prev) => ({ ...prev, size: Number(event.target.value) }))} />
               </section>
               <section>
-                <div className="flex items-center justify-between"><label className="label" htmlFor="reader-lh">Giãn dòng</label><span className="text-xs tabular-nums text-muted">{settings.lh.toFixed(2)}</span></div>
+                <div className="flex items-center justify-between"><label className="label" htmlFor="reader-lh">{t("Giãn dòng")}</label><span className="text-xs tabular-nums text-muted">{settings.lh.toFixed(2)}</span></div>
                 <input id="reader-lh" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="1.35" max="2.2" step="0.05" value={settings.lh} onChange={(event) => setSettings((prev) => ({ ...prev, lh: Number(event.target.value) }))} />
               </section>
               <section>
-                <div className="flex items-center justify-between"><label className="label" htmlFor="reader-width">Độ rộng cột chữ</label><span className="text-xs tabular-nums text-muted">{settings.width}px</span></div>
+                <div className="flex items-center justify-between"><label className="label" htmlFor="reader-width">{t("Độ rộng cột chữ")}</label><span className="text-xs tabular-nums text-muted">{settings.width}px</span></div>
                 <input id="reader-width" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="520" max="1120" step="20" value={settings.width} onChange={(event) => setSettings((prev) => ({ ...prev, width: Number(event.target.value) }))} />
               </section>
               <section>
-                <div className="flex items-center justify-between"><label className="label" htmlFor="reader-ls">Giãn chữ</label><span className="text-xs tabular-nums text-muted">{settings.ls}px</span></div>
+                <div className="flex items-center justify-between"><label className="label" htmlFor="reader-ls">{t("Giãn chữ")}</label><span className="text-xs tabular-nums text-muted">{settings.ls}px</span></div>
                 <input id="reader-ls" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="0" max="4" step="0.5" value={settings.ls} onChange={(event) => setSettings((prev) => ({ ...prev, ls: Number(event.target.value) }))} />
               </section>
               <section>
@@ -1652,20 +1653,20 @@ export function ReaderPage() {
                     </button>
                   ))}
                 </div>
-                <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.overrideFont} onChange={(event) => setSettings((prev) => ({ ...prev, overrideFont: event.target.checked }))} /> Luôn dùng font đã chọn</label>
+                <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.overrideFont} onChange={(event) => setSettings((prev) => ({ ...prev, overrideFont: event.target.checked }))} /> {t("Luôn dùng font đã chọn")}</label>
               </section>
 
               <section>
-                <span className="label">Căn chữ</span>
+                <span className="label">{t("Căn chữ")}</span>
                 <div className="mt-3 flex gap-2">
-                  <button className={cn("btn flex-1", settings.align === "left" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, align: "left" }))}><AlignLeft className="h-4 w-4" /> Trái</button>
-                  <button className={cn("btn flex-1", settings.align === "justify" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, align: "justify" }))}><AlignJustify className="h-4 w-4" /> Đều</button>
+                  <button className={cn("btn flex-1", settings.align === "left" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, align: "left" }))}><AlignLeft className="h-4 w-4" /> {t("Trái")}</button>
+                  <button className={cn("btn flex-1", settings.align === "justify" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, align: "justify" }))}><AlignJustify className="h-4 w-4" /> {t("Đều")}</button>
                 </div>
-                <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.breakWords} onChange={(event) => setSettings((prev) => ({ ...prev, breakWords: event.target.checked }))} /> Ngắt từ dài</label>
+                <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.breakWords} onChange={(event) => setSettings((prev) => ({ ...prev, breakWords: event.target.checked }))} /> {t("Ngắt từ dài")}</label>
               </section>
 
               <section>
-                <span className="label">Nền trang đọc</span>
+                <span className="label">{t("Nền trang đọc")}</span>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   {pageThemes.map((item) => (
                     <button key={item.id} className={cn("flex items-center gap-2 rounded-xl border p-2 text-left text-xs transition-colors duration-150", settings.pageTheme === item.id ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface-2 text-muted hover:border-accent/40")} onClick={() => setSettings((prev) => ({ ...prev, pageTheme: item.id }))}>
@@ -1685,7 +1686,7 @@ export function ReaderPage() {
                 <button className="btn btn-secondary flex-1" onClick={() => setSettings((prev) => ({ ...prev, size: clamp(prev.size - 1, 15, 32) }))}><Minus className="h-4 w-4" /> Nhỏ</button>
                 <button className="btn btn-secondary flex-1" onClick={() => setSettings((prev) => ({ ...prev, size: clamp(prev.size + 1, 15, 32) }))}><Plus className="h-4 w-4" /> Lớn</button>
               </div>
-              <button className="btn btn-ghost w-full text-xs" onClick={() => setSettings(defaultSettings)}><RotateCcw className="h-3.5 w-3.5" /> Khôi phục mặc định</button>
+              <button className="btn btn-ghost w-full text-xs" onClick={() => setSettings(defaultSettings)}><RotateCcw className="h-3.5 w-3.5" /> {t("Khôi phục mặc định")}</button>
             </div>
           </Dialog.Content>
         </Dialog.Portal>

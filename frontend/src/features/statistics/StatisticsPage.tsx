@@ -16,6 +16,7 @@ import {
   totals,
 } from "../../lib/readingStats";
 import { cn } from "../../lib/cn";
+import { t } from "../../lib/i18n";
 
 function dayLabel(key: string, short = false) {
   const date = new Date(`${key}T12:00:00`);
@@ -55,7 +56,7 @@ export function StatisticsPage() {
   }, [books, stats]);
 
   const reset = () => {
-    if (!window.confirm("Xóa toàn bộ thống kê đọc? Vị trí đọc và thư viện không bị ảnh hưởng.")) return;
+    if (!window.confirm(t("Xóa toàn bộ thống kê đọc? Vị trí đọc và thư viện không bị ảnh hưởng."))) return;
     clearReadingStats();
     setRevision((value) => value + 1);
     setOpenBook(null);
@@ -66,8 +67,8 @@ export function StatisticsPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="label">KOReader-style</p>
-          <h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">Thống kê đọc</h1>
-          <p className="mt-2 text-sm text-muted">Theo dõi thói quen đọc trên thiết bị này.</p>
+          <h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">{t("Thống kê đọc")}</h1>
+          <p className="mt-2 text-sm text-muted">{t("Theo dõi thói quen đọc trên thiết bị này.")}</p>
         </div>
         <button type="button" className="btn btn-ghost text-red-400" onClick={reset}><Trash2 className="h-4 w-4" /> Xóa dữ liệu</button>
       </header>
@@ -75,9 +76,9 @@ export function StatisticsPage() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           { label: `${period} ngày qua`, value: formatReadingDuration(sum.seconds), icon: Clock3, note: `${formatClock(sum.seconds)} tổng cộng` },
-          { label: "Trung bình / ngày", value: formatReadingDuration(sum.seconds / Math.max(1, period)), icon: TrendingUp, note: `${sum.sessions} phiên đọc` },
-          { label: "Ngày đọc nhiều nhất", value: best ? formatReadingDuration(best.value.seconds) : "—", icon: BarChart3, note: best ? dayLabel(best.key) : "chưa có dữ liệu" },
-          { label: "Chuỗi hiện tại", value: `${streak} ngày`, icon: Flame, note: `${sum.chapters} chương đã đọc` },
+          { label: t("Trung bình / ngày"), value: formatReadingDuration(sum.seconds / Math.max(1, period)), icon: TrendingUp, note: `${sum.sessions} phiên đọc` },
+          { label: t("Ngày đọc nhiều nhất"), value: best ? formatReadingDuration(best.value.seconds) : "—", icon: BarChart3, note: best ? dayLabel(best.key) : t("chưa có dữ liệu") },
+          { label: t("Chuỗi hiện tại"), value: `${streak} ngày`, icon: Flame, note: `${sum.chapters} chương đã đọc` },
         ].map(({ label, value, icon: Icon, note }) => (
           <div className="card p-4 sm:p-5" key={label}>
             <Icon className="h-5 w-5 text-accent" />
@@ -90,7 +91,7 @@ export function StatisticsPage() {
 
       <section className="card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 font-semibold text-ink"><BarChart3 className="h-4 w-4 text-accent" /> Thời gian đọc mỗi ngày</h2>
+          <h2 className="flex items-center gap-2 font-semibold text-ink"><BarChart3 className="h-4 w-4 text-accent" /> {t("Thời gian đọc mỗi ngày")}</h2>
           <div className="flex rounded-lg bg-surface-2 p-1">
             {[7, 30, 90].map((value) => (
               <button key={value} type="button" onClick={() => setPeriod(value)} className={`rounded-md px-3 py-1.5 text-xs ${period === value ? "bg-accent text-accent-ink" : "text-muted"}`}>
@@ -151,7 +152,7 @@ export function StatisticsPage() {
 
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line p-5">
-          <h2 className="flex items-center gap-2 font-semibold text-ink"><BookOpen className="h-4 w-4 text-accent" /> Thống kê từng sách</h2>
+          <h2 className="flex items-center gap-2 font-semibold text-ink"><BookOpen className="h-4 w-4 text-accent" /> {t("Thống kê từng sách")}</h2>
           <span className="text-xs text-faint">{books.length} sách · {formatReadingDuration(totalSeconds)}</span>
         </div>
         {books.length ? (
@@ -170,14 +171,14 @@ export function StatisticsPage() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-ink">{book.title}</p>
                       <p className="mt-1 text-xs text-muted">
-                        {formatReadingDuration(book.seconds)} · {book.percent}% tổng thời gian · {book.sessions} phiên · {book.chapters} chương
+                        {formatReadingDuration(book.seconds)} · {book.percent}% tổng thời gian · {book.sessions} phiên · {book.chapters} {t("chương")}
                       </p>
                       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
                         <div className="h-full rounded-full bg-accent" style={{ width: `${Math.max(2, book.percent)}%` }} />
                       </div>
                     </div>
                     <div className="hidden shrink-0 text-right text-[11px] text-faint sm:block">
-                      <p>Đọc lần cuối</p>
+                      <p>{t("Đọc lần cuối")}</p>
                       <p className="mt-0.5 text-muted">{dateTime(book.lastReadAt)}</p>
                       <p className="mt-1">~{formatReadingDuration(book.secondsPerChapter)}/chương</p>
                     </div>
@@ -194,9 +195,9 @@ export function StatisticsPage() {
                           <table className="w-full text-left text-xs">
                             <thead className="text-[10px] uppercase tracking-wide text-faint">
                               <tr>
-                                <th className="py-1 pr-2 font-medium">Chương</th>
+                                <th className="py-1 pr-2 font-medium">{t("Chương")}</th>
                                 <th className="py-1 pr-2 font-medium">Thời gian</th>
-                                <th className="py-1 pr-2 font-medium">Lượt mở</th>
+                                <th className="py-1 pr-2 font-medium">{t("Lượt mở")}</th>
                                 <th className="py-1 font-medium">Lần cuối</th>
                               </tr>
                             </thead>
@@ -219,20 +220,20 @@ export function StatisticsPage() {
                             </tbody>
                           </table>
                         </div>
-                      ) : <p className="text-xs text-faint">Chưa ghi nhận thời gian cho chương nào của sách này.</p>}
+                      ) : <p className="text-xs text-faint">{t("Chưa ghi nhận thời gian cho chương nào của sách này.")}</p>}
                     </div>
                   ) : null}
                 </li>
               );
             })}
           </ul>
-        ) : <div className="p-8 text-center text-sm text-muted">Chưa có dữ liệu. Mở một cuốn sách để bắt đầu.</div>}
+        ) : <div className="p-8 text-center text-sm text-muted">{t("Chưa có dữ liệu. Mở một cuốn sách để bắt đầu.")}</div>}
       </section>
 
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line p-5">
-          <h2 className="flex items-center gap-2 font-semibold text-ink"><TimerReset className="h-4 w-4 text-accent" /> Chương đọc lâu nhất</h2>
-          <span className="text-xs text-faint">toàn bộ sách</span>
+          <h2 className="flex items-center gap-2 font-semibold text-ink"><TimerReset className="h-4 w-4 text-accent" /> {t("Chương đọc lâu nhất")}</h2>
+          <span className="text-xs text-faint">{t("toàn bộ sách")}</span>
         </div>
         {busiestChapters.length ? (
           <ul className="divide-y divide-line">
@@ -249,7 +250,7 @@ export function StatisticsPage() {
               </li>
             ))}
           </ul>
-        ) : <div className="p-8 text-center text-sm text-muted">Chưa có dữ liệu theo chương.</div>}
+        ) : <div className="p-8 text-center text-sm text-muted">{t("Chưa có dữ liệu theo chương.")}</div>}
       </section>
 
       <p className="flex items-center gap-2 text-[11px] text-faint">

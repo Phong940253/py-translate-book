@@ -9,6 +9,7 @@ import {
   type ConfigField,
   type ConfigGroup,
 } from "../../lib/api";
+import { t } from "../../lib/i18n";
 
 function FieldInput({ field, value, onChange }: { field: ConfigField; value: unknown; onChange: (value: unknown) => void }) {
   if (field.kind === "bool") {
@@ -93,12 +94,12 @@ export function ConfigSettingsPage() {
 
   const discordTest = useMutation({
     mutationFn: testDiscord,
-    onSuccess: (data) => setDiscord(data.success ? "Đã gửi thông báo thử." : "Gửi thất bại — kiểm tra webhook."),
-    onError: (error) => setDiscord(error instanceof Error ? error.message : "Gửi thất bại."),
+    onSuccess: (data) => setDiscord(data.success ? t("Đã gửi thông báo thử.") : t("Gửi thất bại — kiểm tra webhook.")),
+    onError: (error) => setDiscord(error instanceof Error ? error.message : t("Gửi thất bại.")),
   });
 
   if (settings.isLoading) {
-    return <div className="flex items-center gap-3 p-8 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> Đang tải cài đặt…</div>;
+    return <div className="flex items-center gap-3 p-8 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang tải cài đặt…")}</div>;
   }
   if (settings.isError || !settings.data) {
     return <div className="card p-8 text-sm text-danger">{settings.error instanceof Error ? settings.error.message : "Không tải được cài đặt."}</div>;
@@ -109,21 +110,21 @@ export function ConfigSettingsPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="label">Cấu hình</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Cài đặt dịch</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">{t("Cài đặt dịch")}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-            Các thiết lập không chứa API key. Thay đổi được lưu vào <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">config.yaml</code>.
+            {t("Các thiết lập không chứa API key. Thay đổi được lưu vào")} <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">config.yaml</code>.
           </p>
         </div>
         <div className="flex gap-2">
           <Link to="/keys" className="btn btn-secondary">API keys</Link>
-          <Link to="/config" className="btn btn-ghost">YAML nâng cao</Link>
+          <Link to="/config" className="btn btn-ghost">{t("YAML nâng cao")}</Link>
         </div>
       </div>
 
-      {saved ? <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">Đã lưu cài đặt.</div> : null}
+      {saved ? <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">{t("Đã lưu cài đặt.")}</div> : null}
       {save.isError ? (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">
-          {save.error instanceof Error ? save.error.message : "Không lưu được cài đặt."}
+          {save.error instanceof Error ? save.error.message : t("Không lưu được cài đặt.")}
         </div>
       ) : null}
 
@@ -140,7 +141,7 @@ export function ConfigSettingsPage() {
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn btn-primary" type="submit" disabled={save.isPending}>
             {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            Lưu cài đặt
+            {t("Lưu cài đặt")}
           </button>
           <button
             type="button"
