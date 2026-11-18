@@ -375,10 +375,11 @@ class JobsTests(WebUITestCase):
         self.assertNotIn("relations", data)
         rels = data["characters"]["Trần Trứ"]["relations"]
         self.assertEqual(rels["Hoàng Bách Hàm"]["type"], "người yêu")
-        # a bare string written by hand is normalised on load
-        self.assertEqual(
-            rels["Người lạ"], {"type": "hàng xóm", "label": "hàng xóm"}
-        )
+        # a bare string written by hand is normalised on load …
+        self.assertEqual(rels["Người lạ"]["type"], "hàng xóm")
+        self.assertEqual(rels["Người lạ"]["label"], "hàng xóm")
+        # …and marked as a hand edit, so the next analysis cannot overwrite it
+        self.assertEqual(rels["Người lạ"]["source"], "user")
         self.assertEqual(data["characters"]["Hoàng Bách Hàm"].get("relations", {}), {})
 
         # Scoped payload: only chapter 5's characters + only its analysis.

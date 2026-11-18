@@ -112,9 +112,12 @@ class StoreMixin:
                              len(disk_whitelist))
                 self._state.name_whitelist = disk_whitelist
         # Relationships live inside ``characters`` now, so they are adopted
-        # per character: an edited pair wins, a pair the user deleted stays
-        # deleted, and a character entry the user added by hand survives too.
-        # Entries without a ``relations`` key (legacy files) are left alone.
+        # per *pair*, never per map: replacing the whole map threw away the
+        # relations this process had just merged (every rules file on this
+        # machine had 0 pairs against 6 393 stored analyses).  A hand-written
+        # pair wins, a newer chapter wins, and a pair the disk does not know is
+        # kept — a stale copy written by another process must not delete
+        # knowledge.  Entries without a ``relations`` key are left alone.
         disk_characters = data.get("characters")
         if isinstance(disk_characters, dict):
             adopted = 0
@@ -130,9 +133,21 @@ class StoreMixin:
                         )
                         adopted += 1
                     continue
-                if disk_relations != entry.relations:
-                    entry.relations = disk_relations
-                    adopted += 1
+                for target, info in disk_relations.items():
+                    current = entry.relations.get(target)
+                    if current is None:
+                        wins = True
+                    elif info["source"] == "user" and current.get("source") != "user":
+                        wins = True
+                    elif info["source"] == current.get("source") == "user":
+                        wins = info != current
+                    else:
+                        wins = int(info.get("chapter") or 0) > int(
+                            current.get("chapter") or 0
+                        )
+                    if wins and info != current:
+                        entry.relations[target] = info
+                        adopted += 1
             if adopted:
                 logging.info(
                     "Adopting hand-edited relations from disk (%d characters)",
@@ -262,10 +277,13 @@ class StoreMixin:
 
             # Merge relationships (bố con, vợ chồng, hàng xóm, bạn thân,
             # thanh mai trúc mã, người yêu, …) into the owning character's
-            # entry: same contract as address rules — only ADD, the first value
-            # wins, conflicts are logged.  Both endpoints are materialised as
+            # entry.  Unlike address rules this is NOT add-only: a relationship
+            # changes as the story goes on (bạn thân -> người yêu -> vợ), so the
+            # newest chapter wins — except over a pair the user wrote by hand,
+            # which is never overwritten.  Both endpoints are materialised as
             # character entries so the pair survives chapter scoping (a target
             # that is not a dictionary key would be scoped out of the prompt).
+            chapter_key = int(chapter_number or 0)
             for owner, targets in relations.items():
                 owner_key = self._resolve_locked(owner)
                 if owner_key is None:
@@ -276,13 +294,37 @@ class StoreMixin:
                     target_key = self._resolve_target_locked(target)
                     if target_key is None:
                         continue
-                    if target_key not in entry.relations:
-                        entry.relations[target_key] = info
-                    elif entry.relations[target_key] != info:
+                    incoming = {
+                        "type": info.get("type", ""),
+                        "label": info.get("label", ""),
+                        "chapter": chapter_key,
+                        "source": "analysis",
+                    }
+                    existing = entry.relations.get(target_key)
+                    known = int((existing or {}).get("chapter") or 0)
+                    if existing is None:
+                        entry.relations[target_key] = incoming
+                    elif existing.get("source") == "user":
                         logging.info(
-                            "Relation conflict %s→%s: keeping '%s', new '%s' ignored",
-                            owner_key, target_key, entry.relations[target_key], info,
+                            "Relation %s->%s: kept the hand-written '%s', analysis "
+                            "'%s' ignored", owner_key, target_key,
+                            existing.get("label"), incoming["label"],
                         )
+                    elif chapter_key and known and chapter_key < known:
+                        logging.info(
+                            "Relation %s->%s: ch %d is older than ch %d, kept",
+                            owner_key, target_key, chapter_key, known,
+                        )
+                    else:
+                        if (existing.get("type"), existing.get("label")) != (
+                            incoming["type"], incoming["label"]
+                        ):
+                            logging.info(
+                                "Relation %s->%s: ch %d updates '%s' -> '%s'",
+                                owner_key, target_key, chapter_key,
+                                existing.get("label"), incoming["label"],
+                            )
+                        entry.relations[target_key] = incoming
                     if "," not in target_key:
                         other = self._state.characters.setdefault(
                             target_key, CharacterEntry()

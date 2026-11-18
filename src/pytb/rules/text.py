@@ -314,23 +314,38 @@ def _target_in_scope(target: str, scope: set[str]) -> bool:
     if target in scope:
         return True
     return any(part.strip() in scope for part in target.split(","))
-def _norm_relations(raw) -> dict[str, dict[str, str]]:
-    """Keep one character's relationship map well-formed: ``{other: {"type", "label"}}``.
+RELATIONS_SCHEMA = 2
 
-    ``type`` is the short category the model/user picked (bố con, vợ chồng,
-    hàng xóm, bạn thân, thanh mai trúc mã, người yêu, đồng nghiệp, …), ``label``
-    the free-text line rendered into the prompt.  A bare string value
-    (``{"Thẩm Lê Sơ": "người yêu"}``) is accepted — hand-editing
-    ``rules.json`` is the normal way to add a relation the analysis never saw.
+
+def _norm_relations(raw, legacy: bool = False, seen_chapter: int = 0) -> dict[str, dict]:
+    """Keep one character's relationship map well-formed: ``{other: info}``.
+
+    ``info`` carries the short category ``type`` (bố con, vợ chồng, hàng xóm,
+    bạn thân, thanh mai trúc mã, người yêu, đồng nghiệp, …), the free-text
+    ``label`` rendered into the prompt, the ``chapter`` the fact was learned in
+    and who wrote it (``source`` = ``"analysis"`` or ``"user"``).
+
+    A relationship changes as the story goes on (bạn thân → người yêu → vợ), so
+    the two extra fields are what makes an update possible at all: a later
+    chapter replaces an analysis-written pair, a hand-written one never loses.
+    A bare string value (``{"Thẩm Lê Sơ": "người yêu"}``) is a hand edit —
+    that is the normal way to add a relation the analysis never saw.
+
+    ``legacy`` marks a file written before this schema (no ``_relations_schema``
+    key): its pairs were written by the analysis, so they are adopted as
+    analysis facts and dated with the character's ``last_seen`` chapter instead
+    of being frozen as hand edits — otherwise the books already in progress
+    would never see a relationship update.
     """
-    out: dict[str, dict[str, str]] = {}
+    out: dict[str, dict] = {}
     if not isinstance(raw, dict):
         return out
     for target, info in raw.items():
         target_key = str(target or "").strip()
         if not target_key:
             continue
-        if isinstance(info, str):
+        hand_written = isinstance(info, str)
+        if hand_written:
             info = {"type": info, "label": info}
         if not isinstance(info, dict):
             continue
@@ -341,7 +356,30 @@ def _norm_relations(raw) -> dict[str, dict[str, str]]:
             rel_type = label.split(":", 1)[0].strip()
         if not rel_type and not label:
             continue
-        out[target_key] = {"type": rel_type, "label": label}
+        # Anything that does not say it came from the analysis is treated as a
+        # hand edit: a pair the user wrote must never be overwritten by the next
+        # chapter, and only this code writes ``source: analysis``.
+        source = str(info.get("source") or "").strip().lower()
+        if source not in ("analysis", "user"):
+            # A bare string is only ever written by a human; a dict without a
+            # source came from the analysis in a legacy file, or from a human
+            # in a file this code wrote.
+            if hand_written:
+                source = "user"
+            else:
+                source = "analysis" if legacy else "user"
+        try:
+            chapter = int(info.get("chapter") or 0)
+        except (TypeError, ValueError):
+            chapter = 0
+        if not chapter and legacy and source == "analysis":
+            chapter = int(seen_chapter or 0)
+        out[target_key] = {
+            "type": rel_type,
+            "label": label,
+            "chapter": max(0, chapter),
+            "source": source,
+        }
     return out
 def _relation_text(info: dict) -> str:
     """Render one relation for the prompt without repeating the category.
@@ -524,19 +562,24 @@ class GlobalRulesState:
             "updated_at": self.updated_at,
             "name_glossary": self.name_glossary,
             "name_whitelist": self.name_whitelist,
+            "_relations_schema": RELATIONS_SCHEMA,
         }
 
     @classmethod
     def from_dict(cls, d: dict) -> "GlobalRulesState":
         chars = {}
+        legacy = d.get("_relations_schema") != RELATIONS_SCHEMA
         for name, entry_d in d.get("characters", {}).items():
+            last_seen = int(entry_d.get("last_seen", 0) or 0)
             chars[name] = CharacterEntry(
                 names=entry_d.get("names", []),
                 calls=entry_d.get("calls", {}),
                 pronouns=entry_d.get("pronouns", {}),
-                relations=_norm_relations(entry_d.get("relations")),
+                relations=_norm_relations(
+                    entry_d.get("relations"), legacy=legacy, seen_chapter=last_seen
+                ),
                 notes=entry_d.get("notes", ""),
-                last_seen=int(entry_d.get("last_seen", 0) or 0),
+                last_seen=last_seen,
             )
         return cls(
             characters=chars,

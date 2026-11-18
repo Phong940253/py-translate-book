@@ -256,6 +256,14 @@ walk store.
   "sống lại" dưới worker và job vừa resume lại tự dừng. Tương tự, worker
   subprocess chỉ được coi stop request **sau** thời điểm launch
   (`registry.stop_requested_after`) — marker cũ hơn là rác.
+- **Quan hệ (relationships) là *latest wins*, không phải add-only**: mỗi cặp
+  trong `characters[x].relations[y]` có `{type, label, chapter, source}`; chương
+  mới hơn thì ghi đè cặp do analysis viết, cặp `source: "user"` (chuỗi trần hoặc
+  dict không có `source` trong file schema 2) thì không bao giờ bị ghi đè. File
+  cũ không có `_relations_schema` → cặp được đóng dấu `analysis` + `chapter =
+  last_seen`, để sách đang dịch dở vẫn cập nhật được.
+- **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
+  thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
 - **`save_config_dict` từ chối bỏ section** trừ khi caller nói rõ
   (`allow_remove=[name]`): một config một phần ghi đè đã xoá cả block
   `webai:`, và job sau đó chạy bằng default mà không báo gì.

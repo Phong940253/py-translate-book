@@ -254,13 +254,15 @@ class TestRelations(unittest.TestCase):
         entry = self.mgr.state.characters["Trần Trứ"]
         self.assertEqual(
             entry.relations["Hoàng Bách Hàm"],
-            {"type": "người yêu", "label": "người yêu: xưng anh/em"},
+            {"type": "người yêu", "label": "người yêu: xưng anh/em",
+             "chapter": 4, "source": "analysis"},
         )
         # "A -> B: kind" without a detail → type and label are the kind
         back = self.mgr.state.characters["Hoàng Bách Hàm"]
         self.assertEqual(
             back.relations["Trần Trứ"],
-            {"type": "thanh mai trúc mã", "label": "thanh mai trúc mã"},
+            {"type": "thanh mai trúc mã", "label": "thanh mai trúc mã",
+             "chapter": 4, "source": "analysis"},
         )
         # addresses and relationships stay independent facts
         self.assertEqual(entry.calls["Hoàng Bách Hàm"], "tôi - anh")
@@ -299,7 +301,8 @@ class TestRelations(unittest.TestCase):
         self.assertNotIn(RELATION_HEAD, text)   # newest rules are the first cut
         self.assertIn("Default fallback: tôi - người khác", text)
 
-    def test_conflicting_relation_keeps_the_first_value(self):
+    def test_a_later_chapter_updates_the_relationship(self):
+        """A relationship evolves: bạn thân → người yêu → vợ. Latest wins."""
         self.mgr.merge_from_analysis(
             "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
             "5) Relationships:\n"
@@ -307,7 +310,126 @@ class TestRelations(unittest.TestCase):
             chapter_number=9,
         )
         entry = self.mgr.state.characters["Trần Trứ"]
-        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["type"], "người yêu")
+        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["type"], "vợ chồng")
+        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["chapter"], 9)
+        self.assertIn("vợ chồng", self.mgr.to_prompt_text())
+
+    def test_an_older_chapter_never_regresses_a_newer_relationship(self):
+        """Re-analysing chapter 3 after chapter 9 must not undo the update."""
+        self.mgr.merge_from_analysis(
+            "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
+            "5) Relationships:\n"
+            "Trần Trứ -> Hoàng Bách Hàm: vợ chồng\n",
+            chapter_number=9,
+        )
+        self.mgr.merge_from_analysis(
+            "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
+            "5) Relationships:\n"
+            "Trần Trứ -> Hoàng Bách Hàm: bạn thân\n",
+            chapter_number=3,
+        )
+        entry = self.mgr.state.characters["Trần Trứ"]
+        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["type"], "vợ chồng")
+        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["chapter"], 9)
+
+    def test_a_hand_written_pair_is_never_overwritten_by_the_analysis(self):
+        self.mgr.state.characters["Trần Trứ"].relations["Hoàng Bách Hàm"] = {
+            "type": "vợ chồng", "label": "vợ chồng", "chapter": 0, "source": "user",
+        }
+        self.mgr.merge_from_analysis(
+            "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
+            "5) Relationships:\n"
+            "Trần Trứ -> Hoàng Bách Hàm: bạn thân\n",
+            chapter_number=40,
+        )
+        entry = self.mgr.state.characters["Trần Trứ"]
+        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["type"], "vợ chồng")
+        self.assertEqual(entry.relations["Hoàng Bách Hàm"]["source"], "user")
+
+    def test_a_save_between_external_writes_keeps_the_merged_pairs(self):
+        """Regression: the whole map was replaced by the disk copy on save.
+
+        Another process (the WebUI server, a text editor) touching the file made
+        `_refresh_user_fields_from_disk` adopt its older map wholesale, so a
+        relation merged a moment earlier vanished — 0 pairs survived in every
+        rules file on this machine.
+        """
+        self.mgr.save()
+        with open(self.path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["characters"]["Hoàng Bách Hàm"]["names"] = ["Bách Hàm"]
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+        _bump_mtime(self.path)
+
+        self.mgr.merge_from_analysis(
+            "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
+            "5) Relationships:\n"
+            "Trần Trứ -> Hoàng Bách Hàm: vợ chồng\n",
+            chapter_number=12,
+        )
+        self.mgr.save()
+
+        reloaded = GlobalRulesManager(self.path)
+        reloaded.load()
+        relation = reloaded.state.characters["Trần Trứ"].relations["Hoàng Bách Hàm"]
+        self.assertEqual(relation["label"], "vợ chồng")
+        self.assertEqual(relation["chapter"], 12)
+
+    def test_a_legacy_file_dates_its_pairs_so_they_can_still_evolve(self):
+        """Books already in progress: pairs without `source` are analysis facts.
+
+        A file written before the `_relations_schema` key has no `source`/
+        `chapter` on its pairs.  Treating them as hand edits would freeze every
+        relationship of every book that is mid-translation, which is exactly the
+        bug this change fixes.
+        """
+        legacy = {
+            "characters": {
+                "Trần Trứ": {
+                    "names": [], "calls": {}, "pronouns": {},
+                    "relations": {"Hoàng Bách Hàm": {"type": "bạn thân",
+                                                     "label": "bạn thân"}},
+                    "notes": "", "last_seen": 20,
+                }
+            },
+            "name_glossary": [],
+        }
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(legacy, fh, ensure_ascii=False)
+        mgr = GlobalRulesManager(self.path)
+        mgr.load()
+        relation = mgr.state.characters["Trần Trứ"].relations["Hoàng Bách Hàm"]
+        self.assertEqual(relation["source"], "analysis")
+        self.assertEqual(relation["chapter"], 20)
+
+        mgr.merge_from_analysis(
+            "1) Characters: Trần Trứ, Hoàng Bách Hàm\n"
+            "5) Relationships:\n"
+            "Trần Trứ -> Hoàng Bách Hàm: vợ chồng\n",
+            chapter_number=30,
+        )
+        self.assertEqual(
+            mgr.state.characters["Trần Trứ"].relations["Hoàng Bách Hàm"]["type"],
+            "vợ chồng",
+        )
+
+    def test_a_newer_pair_written_by_another_process_is_adopted(self):
+        self.mgr.save()
+        with open(self.path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data["characters"]["Trần Trứ"]["relations"]["Hoàng Bách Hàm"] = {
+            "type": "vợ chồng", "label": "vợ chồng", "chapter": 30, "source": "analysis",
+        }
+        with open(self.path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+        _bump_mtime(self.path)
+
+        self.mgr.save()
+        reloaded = GlobalRulesManager(self.path)
+        reloaded.load()
+        relation = reloaded.state.characters["Trần Trứ"].relations["Hoàng Bách Hàm"]
+        self.assertEqual(relation["chapter"], 30)
 
     def test_round_trip_through_the_json_file(self):
         self.mgr.save()
@@ -315,7 +437,8 @@ class TestRelations(unittest.TestCase):
         reloaded.load()
         self.assertEqual(
             reloaded.state.characters["Trần Trứ"].relations["Hoàng Bách Hàm"],
-            {"type": "người yêu", "label": "người yêu: xưng anh/em"},
+            {"type": "người yêu", "label": "người yêu: xưng anh/em",
+             "chapter": 4, "source": "analysis"},
         )
         # the file itself carries relations inside the character object
         with open(self.path, encoding="utf-8") as fh:
@@ -347,13 +470,13 @@ class TestRelations(unittest.TestCase):
         reloaded = GlobalRulesManager(self.path)
         reloaded.load()
         relations = reloaded.state.characters["Trần Trứ"].relations
-        self.assertEqual(relations["Hoàng Bách Hàm"], {"type": "bạn thân",
-                                                     "label": "bạn thân"})
+        self.assertEqual(relations["Hoàng Bách Hàm"]["label"], "bạn thân")
+        self.assertEqual(relations["Hoàng Bách Hàm"]["source"], "user")
         self.assertEqual(relations["Người lạ"]["type"], "hàng xóm")
         self.assertIn("Tân Nhân Vật", reloaded.state.characters)
         self.assertEqual(
-            reloaded.state.characters["Tân Nhân Vật"].relations,
-            {"Trần Trứ": {"type": "con nuôi", "label": "con nuôi"}},
+            reloaded.state.characters["Tân Nhân Vật"].relations["Trần Trứ"]["type"],
+            "con nuôi",
         )
 
     def test_sanitize_drops_unmappable_relation_targets_and_keeps_known_ones(self):
