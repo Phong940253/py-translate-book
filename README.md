@@ -324,6 +324,30 @@ Open **http://127.0.0.1:5000/**.
 - Old links keep working: `/v2/*` redirects to the same path without the
   prefix, `/books` goes to `/library` and `/config/keys` to `/keys`.
 
+### Publishing it beyond your LAN
+
+The app has no login of its own; it assumes one trusted person on one network.
+Before you expose it, read `docs/security-review.md` and set a token:
+
+```bash
+PYTB_WEBUI_TOKEN="$(python -c "import secrets;print(secrets.token_urlsafe(24))")"   python -m webui.app
+```
+
+- Every request then needs the token. Open `http://<host>:5000/?token=<token>`
+  **once**: the cookie it leaves behind keeps the SPA working on that browser,
+  and API clients send `X-WebUI-Token: <token>`.
+- Without `PYTB_WEBUI_TOKEN` the app still refuses non-LAN clients (its only
+  gate), which a tunnel or reverse proxy defeats — `remote_addr` becomes
+  `127.0.0.1` or a Docker bridge address. If you front it with nginx/Caddy, keep
+  the `Host` header (`proxy_set_header Host $host`) so same-origin writes are
+  still recognised, and remember `WEBUI_PUBLIC=1` disables the LAN check entirely.
+- Writes from another site are refused (`Sec-Fetch-Site` / `Origin`), job ids are
+  validated as ids, `/images` and `/download` resolve real paths and prove they
+  stay inside their folder, job paths must be inside the project (or
+  `PYTB_JOB_ROOTS`), and provider `base_url` / Discord webhooks may not point at
+  link-local or cloud-metadata addresses (`PYTB_ALLOW_PRIVATE_ENDPOINTS=1`
+  overrides the private-address rule).
+
 ### Knowing what the app is doing
 
 - **Toasts.** Every save, delete, resume and failed request reports its result

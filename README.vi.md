@@ -332,6 +332,30 @@ Mở **http://127.0.0.1:5000/**.
   (`/jobs/new?input=…`), và với bản dịch dở có thêm **Tiếp chương N**
   (`&output=…&from=N`) — không phải gõ lại đường dẫn tuyệt đối.
 
+### Đưa ra ngoài LAN
+
+App không có đăng nhập riêng; nó giả định một người dùng tin cậy trong một mạng.
+Trước khi mở ra ngoài, đọc `docs/security-review.md` và đặt token:
+
+```bash
+PYTB_WEBUI_TOKEN="$(python -c "import secrets;print(secrets.token_urlsafe(24))")"   python -m webui.app
+```
+
+- Khi đó mọi request cần token. Mở `http://<host>:5000/?token=<token>` **một lần**:
+  cookie để lại giữ cho SPA chạy bình thường, còn client API gửi
+  `X-WebUI-Token: <token>`.
+- Không đặt `PYTB_WEBUI_TOKEN` thì app vẫn từ chối client ngoài LAN (lớp bảo vệ duy
+  nhất), nhưng tunnel/reverse proxy vô hiệu hoá nó vì `remote_addr` thành
+  `127.0.0.1` hoặc địa chỉ cầu Docker. Nếu dùng nginx/Caddy, giữ header `Host`
+  (`proxy_set_header Host $host`) để request ghi vẫn được nhận là same-origin;
+  và nhớ `WEBUI_PUBLIC=1` tắt hẳn kiểm tra LAN.
+- Request ghi từ site khác bị từ chối (`Sec-Fetch-Site` / `Origin`), job id được
+  kiểm tra đúng định dạng id, `/images` và `/download` phân giải đường dẫn thật và
+  chứng minh nó nằm trong thư mục được phép, đường dẫn job phải nằm trong dự án
+  (hoặc `PYTB_JOB_ROOTS`), và `base_url`/webhook Discord không được trỏ tới địa chỉ
+  link-local hay cloud-metadata (`PYTB_ALLOW_PRIVATE_ENDPOINTS=1` để bỏ qua luật
+  địa chỉ nội bộ).
+
 ### Thư viện trả lời ngay
 
 Trước đây trang thư viện tự dựng lại từ đĩa: parse từng EPUB, đếm chương, đọc

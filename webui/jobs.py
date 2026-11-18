@@ -7,6 +7,7 @@ reload. A small per-job lock guards the in-memory log buffer.
 
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -27,6 +28,15 @@ MAX_EVENTS = 3000
 LOG_TAIL_LINES = 1000
 # On-disk log cap: truncate to this many newest lines when the file exceeds it.
 MAX_DISK_LOG_LINES = 4000
+
+# A job id becomes a filename, so it is validated here as well as at the HTTP
+# boundary: an id of "..\\..\\package" used to make Delete remove any .json on
+# the disk. Two checks because the registry is also driven from worker code.
+JOB_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def valid_job_id(jid: object) -> bool:
+    return bool(JOB_ID_RE.fullmatch(str(jid or "")))
 
 
 class Job:
@@ -71,9 +81,13 @@ class JobRegistry:
         self._load_all()
 
     def _meta_path(self, jid: str) -> str:
+        if not valid_job_id(jid):
+            raise ValueError("invalid job id")
         return os.path.join(self.job_dir, jid + ".json")
 
     def _log_path(self, jid: str) -> str:
+        if not valid_job_id(jid):
+            raise ValueError("invalid job id")
         return os.path.join(self.job_dir, jid + ".log")
 
     def last_activity(self, jid: str) -> float:
@@ -211,7 +225,10 @@ class JobRegistry:
         by whoever asks and removed only by whoever starts the run, so neither
         side can silently undo the other.
         """
+        if not valid_job_id(jid):
+            raise ValueError("invalid job id")
         return os.path.join(self.job_dir, f"{jid}.stop")
+
 
     def request_stop(self, job: Job) -> None:
         job.stop_requested = True

@@ -9,6 +9,7 @@ answers JSON, serves book assets and hands out the SPA shell. Rebuild it with
 """
 
 import copy
+import hmac
 import io
 import ipaddress
 import json
@@ -16,8 +17,10 @@ import os
 import re
 import struct
 import sys
+import tempfile
 import threading
 import time
+import urllib.parse
 import uuid
 
 # Allow running as a bare script (python webui/app.py): ensure the project root
@@ -27,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from flask import (
     Flask,
     abort,
+    g,
     jsonify,
     request,
     redirect,
@@ -100,13 +104,26 @@ def _is_lan(addr: str) -> bool:
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
 
+# The UI can rewrite provider keys (config.yaml), run jobs and delete files, so
+# three independent guards sit in front of every request:
+#
+#   _lan_only        - never answer the public internet (see below).
+#   _same_origin_only- refuse state-changing requests sent by another site
+#                      (any page the reader visits could otherwise form-POST
+#                      /api/tts/cache/clear and wipe the rendered audio).
+#   _token_gate      - opt-in password: set PYTB_WEBUI_TOKEN to require it.
+#                      A tunnel or reverse proxy makes remote_addr look local
+#                      (127.0.0.1 / a Docker bridge), which is exactly the case
+#                      the LAN check cannot cover; the token can.
+
+
 @app.before_request
 def _lan_only():
-    """The UI can read and rewrite provider keys (config.yaml), so never
-    answer the public internet even when port 5000 ends up forwarded —
-    internet scanners already knock on it (their TLS handshakes log as 400
-    "Bad request version"). LAN/loopback clients pass; set WEBUI_PUBLIC=1
-    if you front the app with a tunnel/VPN of your own."""
+    """Never answer the public internet. Internet scanners already knock on
+    port 5000 (their TLS handshakes log as 400 "Bad request version").
+    LAN/loopback clients pass; set WEBUI_PUBLIC=1 if you front the app with a
+    tunnel/VPN of your own — and then set PYTB_WEBUI_TOKEN as well, because a
+    proxy makes remote_addr look local."""
     if os.environ.get("WEBUI_PUBLIC") == "1":
         return
     if not _is_lan(request.remote_addr or ""):
@@ -114,6 +131,102 @@ def _lan_only():
 registry = JobRegistry()
 
 app.register_blueprint(music_bp)
+
+
+# ---------------------------------------------------------------------------
+# Request guards (see the comment above _lan_only)
+# ---------------------------------------------------------------------------
+
+TOKEN_ENV = "PYTB_WEBUI_TOKEN"
+TOKEN_COOKIE = "pytb_webui"
+# Only these paths answer without a token: the health probe and the built
+# assets the shell needs before the token cookie exists.
+_TOKEN_FREE_PATHS = {"/health"}
+_TOKEN_FREE_PREFIXES = ("/assets/",)
+_UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+_JOB_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+@app.before_request
+def _same_origin_only():
+    """Reject state-changing requests a browser marks as cross-site.
+
+    Every write endpoint takes no credential, so without this any website the
+    reader visits can submit a form to http://<lan-ip>:5000/api/tts/cache/clear
+    from the reader's own browser. Sec-Fetch-Site is sent by every current
+    browser; when it is absent (curl, tests, old browsers) we stay compatible.
+    """
+    if request.method not in _UNSAFE_METHODS:
+        return
+    site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site and site not in ("same-origin", "none"):
+        abort(403, description="cross-site request refused")
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and origin != "null":
+        origin_host = urllib.parse.urlsplit(origin).netloc.lower()
+        if origin_host and origin_host != (request.headers.get("Host") or "").lower():
+            abort(403, description="cross-origin request refused")
+
+
+@app.before_request
+def _token_gate():
+    """Require PYTB_WEBUI_TOKEN when it is set (off by default).
+
+    Accepts the token as a header (API clients), as ``?token=`` (one-time link
+    from a phone) or as the cookie that ``?token=`` leaves behind, so the SPA
+    keeps working after the first open without any frontend change.
+    """
+    expected = os.environ.get(TOKEN_ENV, "").strip()
+    if not expected:
+        return
+    if request.path in _TOKEN_FREE_PATHS:
+        return
+    if any(request.path.startswith(prefix) for prefix in _TOKEN_FREE_PREFIXES):
+        return
+    supplied = (
+        request.headers.get("X-WebUI-Token")
+        or request.args.get("token")
+        or request.cookies.get(TOKEN_COOKIE)
+        or ""
+    ).strip()
+    if supplied and hmac.compare_digest(supplied, expected):
+        g.token_ok = True
+        return
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "token required", "token_required": True}), 401
+    return Response(
+        "<!DOCTYPE html><html><body><h1>Token required</h1>"
+        "<p>Open this app with <code>?token=...</code> once, then the cookie keeps you in.</p>"
+        "</body></html>",
+        status=401,
+        mimetype="text/html",
+    )
+
+
+@app.before_request
+def _job_id_gate():
+    """A job id becomes a filename, so it must be an id and nothing else.
+
+    Without this ``DELETE /api/jobs/..\\package`` deleted an arbitrary .json
+    file: the id was joined straight into ``<job dir>/<id>.json``.
+    """
+    jid = (request.view_args or {}).get("job_id")
+    if jid is not None and not _JOB_ID_RE.fullmatch(str(jid)):
+        abort(400, description="invalid job id")
+
+
+@app.after_request
+def _token_cookie(resp):
+    """Remember a token that arrived in the URL so the SPA works afterwards."""
+    if g.get("token_ok") and request.args.get("token"):
+        resp.set_cookie(
+            TOKEN_COOKIE,
+            os.environ.get(TOKEN_ENV, ""),
+            max_age=30 * 24 * 3600,
+            httponly=True,
+            samesite="Lax",
+        )
+    return resp
 
 
 def _live_job(job_id: str):
@@ -207,6 +320,194 @@ def _no_cache(resp):
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["Expires"] = "0"
     return resp
+
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+
+
+def _job_roots() -> list:
+    """Folders a job may read from and write to.
+
+    The project (books, output) and the OS temp folder (tests, throwaway runs)
+    plus anything in PYTB_JOB_ROOTS. Nothing else: ``output`` used to be an
+    arbitrary write target.
+    """
+    roots = [PROJECT_ROOT, tempfile.gettempdir()]
+    roots.extend(book_store.DEFAULT_LIBRARY_DIRS)
+    extra = os.environ.get("PYTB_JOB_ROOTS", "")
+    roots.extend(part for part in extra.split(os.pathsep) if part.strip())
+    return [os.path.realpath(root) for root in roots if root]
+
+
+def _inside(root: str, target: str) -> bool:
+    """True when ``target`` resolves inside ``root`` (symlinks and ".." included)."""
+    root = os.path.realpath(root)
+    try:
+        return os.path.commonpath([root, os.path.realpath(target)]) == root
+    except ValueError:  # different drive letters on Windows
+        return False
+
+
+def _safe_path(value, *, root: str = PROJECT_ROOT, exts=(), must_exist: bool = True,
+               what: str = "path") -> str:
+    """Resolve a client path and prove it stays inside ``root``.
+
+    A string prefix test cannot do this. ``/images`` and ``/download`` used to
+    compare ``startswith`` on a path that still contained "..", so a backslash
+    plus two dots read any file on the disk — including config.yaml with the
+    provider keys. realpath collapses the dots (and symlinks) and commonpath
+    then proves containment.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        raise ValueError(f"{what} is required")
+    target = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+    if not _inside(root, target):
+        raise ValueError(f"{what} is outside the folder this endpoint serves")
+    if must_exist and not os.path.isfile(target):
+        raise ValueError(f"{what} does not exist")
+    if exts and not target.lower().endswith(tuple(exts)):
+        raise ValueError(f"{what} must be one of: {', '.join(exts)}")
+    return target
+
+
+def _job_paths_error(params: dict) -> str | None:
+    """Validate every path a job carries before the worker sees it.
+
+    ``input``/``output``/``config_path``/``global_rules_path`` were never
+    checked, which made ``output`` an arbitrary file-write target once a
+    chapter finished.
+    """
+    roots = _job_roots()
+
+    def allowed(path: str) -> bool:
+        return any(_inside(root, path) for root in roots)
+
+    inp = str(params.get("input") or "").strip()
+    if not inp:
+        return "input is required"
+    if not inp.lower().endswith(".epub"):
+        return "input must be an .epub"
+    if not os.path.isfile(inp):
+        return "input does not exist"
+    if not allowed(inp):
+        return "input is outside the folders this app may translate"
+
+    out = str(params.get("output") or "").strip()
+    if not out:
+        return "output is required"
+    if not out.lower().endswith(".epub"):
+        return "output must be an .epub"
+    if not allowed(os.path.dirname(out) or "."):
+        return "output is outside the folders this app may write"
+
+    cfg = str(params.get("config_path") or "").strip()
+    if cfg and (
+        not os.path.isfile(cfg)
+        or not allowed(cfg)
+        or not cfg.lower().endswith((".yaml", ".yml"))
+    ):
+        return "config_path must be a .yaml file inside the allowed folders"
+
+    rules = str(params.get("global_rules_path") or "").strip()
+    if rules and (
+        not allowed(rules) or not rules.lower().endswith(".json")
+    ):
+        return "global_rules_path must be a .json file inside the allowed folders"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Outbound endpoints (provider base_url, Discord webhook)
+# ---------------------------------------------------------------------------
+
+_ALLOW_PRIVATE_ENDPOINTS_ENV = "PYTB_ALLOW_PRIVATE_ENDPOINTS"
+_BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localdomain", ".localhost")
+_METADATA_HOSTS = {"metadata.google.internal", "metadata", "instance-data"}
+
+
+def _endpoint_key(url: str) -> str:
+    """``host:port`` for comparing endpoints (scheme ignored)."""
+    parsed = urllib.parse.urlsplit(str(url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return f"{host}:{port}"
+
+
+def _existing_endpoints(cfg: dict) -> set:
+    keys = set()
+    for value in (cfg or {}).values():
+        if isinstance(value, dict):
+            for field in ("base_url", "webhook_url"):
+                key = _endpoint_key(value.get(field)) if value.get(field) else ""
+                if key:
+                    keys.add(key)
+    return keys
+
+
+def _endpoint_problem(url: str, existing: set) -> str | None:
+    """Reject endpoints that let the server be pointed at itself or the cloud.
+
+    A provider ``base_url`` is fetched by this process, so accepting an
+    arbitrary one is an SSRF primitive (169.254.169.254 answered when tried).
+    Link-local/metadata hosts are always refused; loopback and RFC1918 hosts
+    stay usable only when they are already configured — that is how Ollama and
+    the webai proxy work — so an attacker cannot add a new internal target.
+    Set PYTB_ALLOW_PRIVATE_ENDPOINTS=1 to add one deliberately from the UI.
+    """
+    raw = str(url or "").strip()
+    if not raw:
+        return None
+    parsed = urllib.parse.urlsplit(raw if "://" in raw else "http://" + raw)
+    if parsed.scheme not in ("http", "https"):
+        return "only http(s) endpoints are supported"
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return "endpoint has no host"
+    if host in _METADATA_HOSTS or host.endswith(_BLOCKED_HOST_SUFFIXES):
+        return f"{host} is a cloud-metadata or local-only host and is refused"
+
+    address = None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        if address.is_link_local or address.is_multicast or address.is_unspecified:
+            return f"{host} is a link-local/unspecified address and is refused"
+        private = address.is_loopback or address.is_private
+    else:
+        private = host == "localhost"
+    if private:
+        if os.environ.get(_ALLOW_PRIVATE_ENDPOINTS_ENV) == "1":
+            return None
+        if _endpoint_key(raw) in existing:
+            return None
+        return (
+            f"{host} is a loopback/private address; configure it in config.yaml "
+            f"(or set {_ALLOW_PRIVATE_ENDPOINTS_ENV}=1)"
+        )
+    return None
+
+
+def _guard_endpoints(old_cfg: dict, new_cfg: dict) -> str | None:
+    """Validate every endpoint the save would introduce."""
+    existing = _existing_endpoints(old_cfg)
+    for section, value in (new_cfg or {}).items():
+        if not isinstance(value, dict):
+            continue
+        for field in ("base_url", "webhook_url"):
+            url = str(value.get(field) or "").strip()
+            if not url:
+                continue
+            problem = _endpoint_problem(url, existing)
+            if problem:
+                return f"{section}.{field}: {problem}"
+    return None
 
 
 def _local_host(url: str) -> bool:
@@ -1160,9 +1461,11 @@ def yaml_dump(d):
 
 @app.route("/images/<path:filename>")
 def serve_image(filename):
-    img_dir = os.path.join(PROJECT_ROOT, "images", "generated")
-    path = os.path.join(img_dir, filename)
-    if not os.path.isfile(path) or not path.startswith(img_dir):
+    """One illustration from images/generated (and nothing else)."""
+    try:
+        path = _safe_path(filename, root=ILLUSTRATION_DIR, exts=ILLUSTRATION_EXTS,
+                          what="image")
+    except ValueError:
         abort(404)
     return send_file(path)
 
@@ -1174,8 +1477,11 @@ def serve_image(filename):
 
 @app.route("/download")
 def download():
-    path = request.args.get("path", "")
-    if not path.startswith(PROJECT_ROOT) or not os.path.isfile(path):
+    """Download a finished translation (an .epub, inside the project)."""
+    try:
+        path = _safe_path(request.args.get("path", ""), exts=(".epub",),
+                          what="path")
+    except ValueError:
         abort(400)
     return send_file(path, as_attachment=True)
 
@@ -1393,7 +1699,7 @@ def api_job_create():
         "segment_max_chars": _as_optional_positive_int(payload.get("segment_max_chars")),
         "segment_max_segments": _as_optional_positive_int(payload.get("segment_max_segments")),
     }
-    error = _precache_range_error(params)
+    error = _job_paths_error(params) or _precache_range_error(params)
     if error:
         return jsonify({"error": error}), 400
     job = registry.create(params)
@@ -1579,7 +1885,7 @@ def api_job_update(job_id: str):
 
     if not params.get("input"):
         return jsonify({"error": "input is required"}), 400
-    error = _precache_range_error(params)
+    error = _job_paths_error(params) or _precache_range_error(params)
     if error:
         return jsonify({"error": error}), 400
     if not params.get("output"):
@@ -1709,6 +2015,9 @@ def api_keys_save():
             if isinstance(raw_models, list):
                 sec["models"] = [str(item).strip() for item in raw_models if str(item).strip()]
         new_cfg[name] = sec
+    problem = _guard_endpoints(cfg, new_cfg)
+    if problem:
+        return jsonify({"error": problem}), 400
     save_config_dict(new_cfg)
     return jsonify(_providers_payload())
 
@@ -1737,6 +2046,9 @@ def api_provider_add():
     if model:
         sec["model"] = model
     cfg[name] = sec
+    problem = _guard_endpoints(load_config(), cfg)
+    if problem:
+        return jsonify({"error": problem}), 400
     save_config_dict(cfg)
     return jsonify(_providers_payload()), 201
 
@@ -1784,6 +2096,9 @@ def api_settings_save():
     new_cfg, errors = config_schema.apply_form(copy.deepcopy(cfg), values, loc)
     if errors:
         return jsonify({"error": "invalid settings", "errors": errors, "groups": _settings_payload(new_cfg)["groups"]}), 400
+    problem = _guard_endpoints(cfg, new_cfg)
+    if problem:
+        return jsonify({"error": problem}), 400
     save_config_dict(new_cfg)
     return jsonify({"ok": True, **_settings_payload(new_cfg)})
 
@@ -1802,6 +2117,16 @@ def api_config_save():
     text = payload.get("text")
     if not isinstance(text, str):
         return jsonify({"error": "text is required"}), 400
+    try:
+        import yaml
+
+        incoming = yaml.safe_load(text)
+    except Exception as exc:  # noqa: BLE001 - YAML errors are user-facing
+        return jsonify({"error": str(exc)}), 400
+    if isinstance(incoming, dict):
+        problem = _guard_endpoints(load_config(), incoming)
+        if problem:
+            return jsonify({"error": problem}), 400
     try:
         save_config_text(text)
     except Exception as exc:  # noqa: BLE001 - YAML errors are user-facing

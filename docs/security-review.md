@@ -129,6 +129,31 @@ LAN-only thì rủi ro thấp; nếu publish thì cần rate limit.
 - `config.yaml`, `*.p12` đã nằm trong `.gitignore` và **không** có trong lịch sử
   git (`git log -- config.yaml` rỗng) → không lộ khoá qua repo.
 
+## Trạng thái sau khi sửa (F1–F6)
+
+Đã vá, kèm `tests/test_security_paths.py` (19 test, mỗi test đặt tên cho đúng
+cuộc tấn công nó chặn):
+
+| Mục | Cách sửa | Kiểm chứng |
+|---|---|---|
+| F1 | `PYTB_WEBUI_TOKEN` (tuỳ chọn, mặc định tắt) — nhận header `X-WebUI-Token`, `?token=`, hoặc cookie do `?token=` để lại (HttpOnly, SameSite=Lax); `/health` và `/assets/*` miễn | không token → 401, có token → 200, `/?token=` → `Set-Cookie` |
+| F2 | `_safe_path()` dùng `realpath` + `os.path.commonpath`; `/images` chỉ ảnh trong `images/generated`, `/download` chỉ `.epub` | `..\..\config.yaml` → 404/400, ảnh thật vẫn 200 |
+| F3 | `_JOB_ID_RE` ở `before_request` **và** `valid_job_id()` trong `JobRegistry` (mọi đường dẫn meta/log/stop) | `DELETE /api/jobs/..\x` → 400, file còn nguyên |
+| F4 | `_same_origin_only()`: method ghi có `Sec-Fetch-Site` khác `same-origin`/`none`, hoặc `Origin` khác `Host` → 403 | cross-site → 403, UI thật → 200 |
+| F5 | `_job_paths_error()` cho tạo job và PATCH: `input` phải là `.epub` có thật, `output` phải là `.epub` trong thư mục cho phép (`PROJECT_ROOT`, temp, `PYTB_JOB_ROOTS`), `config_path` là `.yaml`, rules là `.json` | input `win.ini` → 400, output `C:\Windows\evil.epub` → 400, job thường → 201 |
+| F6 | `_guard_endpoints()` chạy trước mọi lần lưu config: link-local/metadata luôn bị chặn; loopback/RFC1918 chỉ được giữ nếu **đã** có trong config (Ollama/webai), thêm mới thì bị từ chối trừ khi `PYTB_ALLOW_PRIVATE_ENDPOINTS=1` | `169.254.169.254` → 400, `10.1.2.3` mới → 400, `127.0.0.1:8080` đang dùng → 200 |
+
+F7 (rate limit) vẫn để ngỏ — chỉ cần khi publish thật.
+
+Kiểm chứng trên server thật sau khi vá: `images traversal 404`, `download config
+400`, `job id delete 400`, `cross-site post 403`, trong khi thư viện/reader/job
+page vẫn 200 và `PUT /api/reader/state` + `POST /api/reading/sync` từ UI thật
+vẫn 200. Toàn bộ suite Python: 566 test OK.
+
+Lưu ý còn lại: nếu bạn dùng reverse proxy, nó phải giữ header `Host`, nếu không
+request ghi của chính UI sẽ bị `Origin`/`Host` từ chối. Và token chỉ có tác dụng
+khi đặt biến môi trường — mặc định app vẫn như cũ để không phá workflow LAN.
+
 ## Thứ tự sửa đề xuất
 
 1. F2 + F3 + F5 (đường dẫn): một helper `safe_path()` dùng chung, ba route dùng nó.
