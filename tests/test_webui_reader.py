@@ -1,0 +1,506 @@
+"""Reader API: chapters, TOC, search, annotations, state, lookup."""
+
+
+import os
+import atexit
+import base64
+import hashlib
+import json
+import re
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ebooklib import epub
+
+from pytb.engines.base import TranslationEngine
+from webui import app as webui_app
+
+from tests.web_support import (  # noqa: F401  (shared fixtures)
+    PROJECT_ROOT,
+    BadStructureEngine,
+    StubEngine,
+    WebUITestCase,
+    _FakeBookDoc,
+    _make_epub,
+    _make_epub_with_cover,
+    _PNG,
+    _SubprocSlowEngine,
+)
+
+
+class ReaderTests(WebUITestCase):
+    def test_lookup_endpoint_maps_lookup_error_to_502(self):
+        from webui import lookup as lk_mod
+
+        with mock.patch(
+            "webui.lookup.explain",
+            side_effect=lk_mod.LookupError("no provider"),
+        ):
+            r = self.client.post("/api/reader/lookup", json={"text": "từ"})
+        self.assertEqual(r.status_code, 502)
+        self.assertIn("no provider", r.get_json()["error"])
+
+    def test_lookup_endpoint_success_truncates_input(self):
+        with mock.patch(
+            "webui.lookup.explain",
+            return_value={"engine": "gemini", "result": "nghĩa"},
+        ) as ex:
+            r = self.client.post(
+                "/api/reader/lookup",
+                json={"text": "x" * 500, "ctx": "c" * 900},
+            )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["result"], "nghĩa")
+        from webui import lookup as lk_mod
+
+        args = ex.call_args[0]
+        self.assertEqual(len(args[1]), lk_mod.MAX_TEXT)
+        self.assertEqual(len(args[2]), lk_mod.MAX_CTX)
+
+    def test_lookup_endpoint_validates_text(self):
+        self.assertEqual(
+            self.client.post("/api/reader/lookup", json={"text": ""}).status_code, 400
+        )
+        self.assertEqual(
+            self.client.post("/api/reader/lookup", json={}).status_code, 400
+        )
+
+    def test_lookup_engine_preference_and_keyless_provider(self):
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+        cfg = {
+            "lookup": {"engine": "ollama"},
+            "gemini": {"api_key": "AIza", "model": "g"},
+            "ollama": {
+                "type": "openai_compatible",
+                "base_url": "http://localhost:11434/v1",
+                "model": "qwen3:14b",
+            },
+        }
+        out = lk.explain(cfg, "từ")
+        self.assertEqual(out["engine"], "ollama")
+        self.assertIn("localhost:11434", seen["url"])
+        self.assertIsNone(seen["auth"])                 # local box: no Bearer
+
+    def test_lookup_explain_picks_first_usable_provider(self):
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+        cfg = {
+            "openai": {"api_key": ""},                 # builtin without key → skip
+            "gemini": {"api_key": "", "model": "g"},   # ditto
+            "groq": {
+                "type": "openai_compatible",
+                "base_url": "https://api.groq.com/openai/v1",
+                "api_key": "k1",
+                "model": "m1",
+            },
+        }
+        out = lk.explain(cfg, "hạ hạ", "ngữ cảnh")
+        self.assertEqual(out["engine"], "groq")
+        self.assertEqual(out["result"], "nghĩa là …")   # whitespace stripped
+        self.assertTrue(seen["url"].endswith("/chat/completions"))
+        self.assertEqual(seen["auth"], "Bearer k1")
+        self.assertEqual(seen["body"]["model"], "m1")
+        # no length/temperature knobs: several models reject non-defaults
+        self.assertNotIn("max_tokens", seen["body"])
+        self.assertNotIn("temperature", seen["body"])
+        user = seen["body"]["messages"][1]["content"]
+        self.assertIn("hạ hạ", user)
+        self.assertIn("ngữ cảnh", user)
+
+    def test_lookup_falls_back_to_next_provider_on_error(self):
+        import io
+        import urllib.error
+
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+        attempts = []
+
+        def fake(req, timeout=None, *a, **k):
+            attempts.append(req.full_url)
+            if "generativelanguage" in req.full_url:      # first choice: 503 spike
+                raise urllib.error.HTTPError(
+                    req.full_url, 503, "UNAVAILABLE", {}, io.BytesIO(b"{}")
+                )
+
+            class _Resp:
+                def read(self_inner):
+                    return json.dumps(
+                        {"choices": [{"message": {"content": "chữ"}}]}
+                    ).encode("utf-8")
+
+                def __enter__(self_inner):
+                    return self_inner
+
+                def __exit__(self_inner, *exc):
+                    return False
+
+            return _Resp()
+
+        orig = lk.urllib.request.urlopen
+        lk.urllib.request.urlopen = fake
+        self.addCleanup(setattr, lk.urllib.request, "urlopen", orig)
+        cfg = {
+            "gemini": {"api_key": "AIza", "model": "g"},
+            "groq": {
+                "type": "openai_compatible",
+                "base_url": "https://api.groq.com/openai/v1",
+                "api_key": "k",
+                "model": "m",
+            },
+        }
+        out = lk.explain(cfg, "từ")
+        self.assertEqual(out["engine"], "groq")
+        self.assertEqual(out["result"], "chữ")
+        self.assertEqual(len(attempts), 2)                 # gemini → groq, then stop
+
+    def test_lookup_http_error_becomes_lookup_error(self):
+        import io
+        import urllib.error
+
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+
+        def boom(req, timeout=None, *a, **k):
+            raise urllib.error.HTTPError(
+                req.full_url, 429, "Too Many Requests", {},
+                io.BytesIO(b'{"error": {"message": "rate limit"}}'),
+            )
+
+        orig = lk.urllib.request.urlopen
+        lk.urllib.request.urlopen = boom
+        self.addCleanup(setattr, lk.urllib.request, "urlopen", orig)
+        with self.assertRaises(lk.LookupError) as ctx:
+            lk.explain({"gemini": {"api_key": "AIza", "model": "g"}}, "từ")
+        self.assertIn("429", str(ctx.exception))
+
+    def test_lookup_maps_builtin_gemini_to_openai_compat(self):
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+        out = lk.explain(
+            {"gemini": {"api_key": "AIza", "model": "flash-lite"}}, "truong"
+        )
+        self.assertEqual(out["engine"], "gemini")
+        self.assertIn(
+            "generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            seen["url"],
+        )
+
+    def test_lookup_no_usable_provider_raises(self):
+        from webui import lookup as lk_mod
+
+        with self.assertRaises(lk_mod.LookupError):
+            lk_mod.explain({"openai": {"api_key": ""}}, "từ")
+
+    def test_reader_annotations_crud(self):
+        path = self._reader_epub("_test_reader_ann.epub")
+        sidecar = os.path.splitext(path)[0] + ".ann.json"
+        self.addCleanup(lambda: os.path.exists(sidecar) and os.remove(sidecar))
+
+        # empty before anything was saved
+        r = self.client.get("/api/reader/annotations?path=" + path)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), {"anns": []})
+
+        # create
+        r = self.client.post(
+            "/api/reader/annotations",
+            json={
+                "path": path,
+                "ann": {
+                    "ch": 1, "item": 0, "quote": "Hello world",
+                    "pre": "", "post": "", "color": "blue", "note": "first",
+                },
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+        ann = r.get_json()
+        self.assertTrue(ann["id"])
+        self.assertIn("created", ann)
+        self.assertIn("updated", ann)
+        self.assertEqual(ann["color"], "blue")
+        self.assertTrue(os.path.exists(sidecar))
+
+        # list
+        r = self.client.get("/api/reader/annotations?path=" + path)
+        self.assertEqual(len(r.get_json()["anns"]), 1)
+
+        # update keeps created
+        ann["note"] = "edited"
+        ann["color"] = "pink"
+        r = self.client.put("/api/reader/annotations", json={"path": path, "ann": ann})
+        self.assertEqual(r.status_code, 200)
+        upd = r.get_json()
+        self.assertEqual(upd["note"], "edited")
+        self.assertEqual(upd["color"], "pink")
+        self.assertEqual(upd["created"], ann["created"])
+
+        # unknown id on PUT → 404
+        r = self.client.put(
+            "/api/reader/annotations",
+            json={"path": path, "ann": dict(ann, id="nope")},
+        )
+        self.assertEqual(r.status_code, 404)
+
+        # delete → 200, second delete → 404
+        url = "/api/reader/annotations?path=" + path + "&id=" + ann["id"]
+        self.assertEqual(self.client.delete(url).status_code, 200)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        r = self.client.get("/api/reader/annotations?path=" + path)
+        self.assertEqual(r.get_json()["anns"], [])
+
+        # validation: bad payloads → 400
+        for bad in (
+            {"ch": 1, "quote": ""},                   # empty quote
+            {"ch": 0, "quote": "x"},                  # chapter out of range
+            {"ch": 1, "quote": "x", "color": "red"},  # unknown color
+            {"ch": 1, "quote": "x" * 501},            # quote too long
+            None,                                     # not an object
+        ):
+            r = self.client.post(
+                "/api/reader/annotations", json={"path": path, "ann": bad}
+            )
+            self.assertEqual(r.status_code, 400, bad)
+
+        # foreign path refused
+        r = self.client.post(
+            "/api/reader/annotations",
+            json={"path": "/etc/x.epub", "ann": {"ch": 1, "quote": "x"}},
+        )
+        self.assertEqual(r.status_code, 400)
+
+    def test_reader_chapter_errors_are_json(self):
+        path = self._reader_epub("_test_reader_bad.epub")
+        r = self.client.get("/api/reader/chapter?path=" + path + "&n=42")
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(r.is_json)
+        self.assertIn("error", r.get_json())
+
+        r = self.client.get("/api/reader/chapter?path=" + path + "&n=abc")
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(r.is_json)
+
+        r = self.client.get("/api/reader/meta?path=" + os.path.join("C:\\", "nope.epub"))
+        self.assertEqual(r.status_code, 400)
+        self.assertTrue(r.is_json)
+
+    def test_reader_chapter_payload(self):
+        path = self._reader_epub("_test_reader_ch.epub")
+        r = self.client.get("/api/reader/chapter?path=" + path + "&n=1")
+        self.assertEqual(r.status_code, 200)
+        ch = r.get_json()
+        self.assertEqual(ch["n"], 1)
+        self.assertIsNone(ch["prev"])
+        self.assertIsNone(ch["next"])
+        self.assertEqual(ch["total"], 1)
+        self.assertTrue(ch["items"])
+        self.assertEqual(ch["items"][0]["type"], "p")
+        self.assertIn("Hello world", ch["items"][0]["text"])
+
+    def test_reader_doc_declares_the_content_language(self):
+        # A translation output keeps dc:language=zh in the OPF, but the page
+        # shows the TARGET text: declaring zh on Vietnamese makes the browser
+        # apply CJK font fallback per glyph and the diacritics render with
+        # gaps after every accented letter (the "nặ m / chiế n" bug). The
+        # source book keeps its own language; the OPF metadata stays as-is.
+        src = self._reader_rich_epub("_test_reader_src.epub", lang="zh")
+        body = self.client.get("/api/reader/doc?path=" + src + "&n=1").get_data(as_text=True)
+        self.assertIn('<html lang="zh">', body,
+                      "source book keeps its own language on the root")
+
+        out = self._reader_rich_epub("_test_reader_out.translated.epub", lang="zh")
+        body = self.client.get("/api/reader/doc?path=" + out + "&n=1").get_data(as_text=True)
+        self.assertIn('<html lang="vi">', body,
+                      "translated content must be declared as Vietnamese")
+        self.assertNotIn('<html lang="zh">', body)
+        meta = self.client.get("/api/reader/meta?path=" + out).get_json()
+        self.assertEqual(meta["language"], "zh", "OPF metadata must stay untouched")
+
+    def test_reader_doc_serves_sanitized_chapter_html(self):
+        path = self._reader_rich_epub("_test_reader_doc.epub")
+        r = self.client.get("/api/reader/doc?path=" + path + "&n=1")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "text/html")
+        self.assertIn("default-src 'none'", r.headers.get("Content-Security-Policy", ""))
+        body = r.get_data(as_text=True)
+
+        self.assertIn('class="rd-content"', body)          # layout wrapper
+        self.assertIn("Content-Security-Policy", body)      # CSP meta too
+        self.assertNotIn("<script", body.lower())
+        self.assertNotIn("onclick", body.lower())
+        self.assertNotIn("<iframe", body.lower())
+        self.assertNotIn("javascript:", body.lower())
+        # internal link → chapter document URL, external kept, table normalized
+        flat = body.replace("&amp;", "&")
+        self.assertIn("/api/reader/doc?path=", flat)
+        self.assertIn("n=2#sec", flat)
+        self.assertIn("https://vi.wikipedia.org/wiki/Truyen", body)
+        self.assertIn("<tbody>", body)
+        self.assertIn('<aside epub:type="footnote"', body)
+        # image + book CSS point at the resource endpoint
+        self.assertIn("/api/reader/res?path=", flat)
+        self.assertIn("ref=Images/p.png", flat)
+
+        # the chapter's own <head><title> is replaced, never shown as a paragraph
+        self.assertNotIn("Ch1 head", body)
+
+        # bad chapter → HTML error page, not JSON (it renders in the iframe)
+        bad = self.client.get("/api/reader/doc?path=" + path + "&n=42")
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(bad.mimetype, "text/html")
+
+    def test_reader_meta_excludes_nav_document(self):
+        # The EPUB nav (table of contents) document is also ITEM_DOCUMENT — it
+        # must not show up as a readable chapter.
+        path = self._reader_epub("_test_reader_meta.epub")
+        r = self.client.get("/api/reader/meta?path=" + path)
+        self.assertEqual(r.status_code, 200)
+        meta = r.get_json()
+        self.assertEqual(meta["total"], 1)
+        self.assertEqual(meta["chapters"][0]["n"], 1)
+        self.assertEqual(meta["title"], "WebUI Test")
+
+    def test_reader_res_serves_assets_and_refuses_documents(self):
+        path = self._reader_rich_epub("_test_reader_res.epub")
+
+        r = self.client.get("/api/reader/res?path=" + path + "&ref=Images/p.png")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "image/png")
+
+        r = self.client.get("/api/reader/res?path=" + path + "&ref=Styles/main.css")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.mimetype, "text/css")
+        css = r.get_data(as_text=True)
+        self.assertIn("/api/reader/res?ref=EPUB/Images/p.png", css)  # url() rewritten
+
+        # chapters, traversal and unknown files never come out raw
+        for ref in ("ch1.xhtml", "../secrets.png", "nope.png", "ch1.xhtml%00.png"):
+            r = self.client.get("/api/reader/res?path=" + path + "&ref=" + ref)
+            self.assertEqual(r.status_code, 404, ref)
+
+        r = self.client.get("/api/reader/res?path=/etc/x.epub&ref=Images/p.png")
+        self.assertEqual(r.status_code, 400)
+
+    def test_reader_search_scans_all_chapters(self):
+        path = self._reader_multi_epub("_test_reader_search.epub")
+
+        r = self.client.get("/api/reader/search?path=" + path + "&q=apple")
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()
+        self.assertEqual(data["total"], 3)  # 2 in ch1 + 1 in ch3 (APPLE)
+        self.assertFalse(data["truncated"])
+        rows = {row["n"]: row for row in data["chapters"]}
+        self.assertEqual(set(rows), {1, 3})
+        self.assertEqual(rows[1]["count"], 2)
+        self.assertEqual(rows[3]["count"], 1)
+        self.assertIn("apple", rows[1]["hits"][0]["snip"])
+
+        # case-insensitive
+        r = self.client.get("/api/reader/search?path=" + path + "&q=BANANA")
+        self.assertEqual(r.get_json()["chapters"][0]["n"], 2)
+
+        # max cap truncates the scan at the first hits
+        r = self.client.get("/api/reader/search?path=" + path + "&q=apple&max=2")
+        data = r.get_json()
+        self.assertEqual(data["total"], 2)
+        self.assertTrue(data["truncated"])
+        self.assertEqual([row["n"] for row in data["chapters"]], [1])
+
+        # no hits
+        r = self.client.get("/api/reader/search?path=" + path + "&q=zzzz")
+        self.assertEqual(r.get_json()["total"], 0)
+        self.assertEqual(r.get_json()["chapters"], [])
+
+        # validation: empty/oversized query, bad max, foreign path
+        r = self.client.get("/api/reader/search?path=" + path + "&q=")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.get("/api/reader/search?path=" + path + "&q=" + "x" * 201)
+        self.assertEqual(r.status_code, 400)
+        r = self.client.get("/api/reader/search?path=" + path + "&q=apple&max=nope")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.get("/api/reader/search?path=/etc/x.epub&q=apple")
+        self.assertEqual(r.status_code, 400)
+
+    def test_reader_state_roundtrip(self):
+        from webui import reader as _reader
+
+        path = self._reader_epub("_test_reader_state.epub")
+        side = _reader.state_path_for(path)
+        self.addCleanup(lambda: os.path.exists(side) and os.remove(side))
+
+        state = {"pos": {"ch": 1, "path": "/4/1", "ratio": 0.25},
+                 "settings": {"size": 21, "mode": "page"}}
+        r = self.client.put("/api/reader/state", json={"path": path, "state": state})
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["ok"])
+
+        r = self.client.get("/api/reader/state?path=" + path)
+        self.assertEqual(r.status_code, 200)
+        payload = r.get_json()
+        rev = payload.pop("rev")
+        self.assertEqual(payload, state)
+        self.assertGreater(rev, 0, "rev is the sidecar mtime, used to detect the other device")
+
+        # A PUT merges: a device that only knows `pos` cannot wipe `settings`
+        # saved by the other one, which is what made two-device reading fight.
+        r = self.client.put("/api/reader/state",
+                            json={"path": path, "state": {"pos": {"ch": 7}}})
+        self.assertEqual(r.status_code, 200)
+        self.assertGreater(r.get_json()["rev"], 0)
+        merged = self.client.get("/api/reader/state?path=" + path).get_json()
+        self.assertEqual(merged["pos"], {"ch": 7})
+        self.assertEqual(merged["settings"], state["settings"])
+
+        self.assertEqual(
+            self.client.put("/api/reader/state", json={"path": path}).status_code, 400)
+        self.assertEqual(
+            self.client.put("/api/reader/state",
+                            json={"path": "/etc/x.epub", "state": {}}).status_code, 400)
+        # broken/absent sidecar reads as empty state with a zero revision
+        os.remove(side)
+        r = self.client.get("/api/reader/state?path=" + path)
+        self.assertEqual(r.get_json(), {"rev": 0})
+
+    def test_reader_toc_endpoint_maps_nav_to_chapters(self):
+        path = self._reader_rich_epub("_test_reader_toc.epub")
+        r = self.client.get("/api/reader/toc?path=" + path)
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()
+        self.assertIn("toc", data)
+        self.assertIn("landmarks", data)
+        self.assertIn("pages", data)
+        # nav doc itself is not a chapter; its links map to chapter numbers
+        self.assertEqual([t["n"] for t in data["toc"]], [1, 2])
+        self.assertEqual(data["toc"][0]["children"], [])
+
+    def test_reading_stats_sync_merges_devices_and_is_idempotent(self):
+        from webui import app as webui_app
+
+        path = os.path.join(self.tmp, "reading_stats.json")
+        old_path = webui_app.READING_STATS_PATH
+        webui_app.READING_STATS_PATH = path
+        self.addCleanup(lambda: setattr(webui_app, "READING_STATS_PATH", old_path))
+
+        body = {"device": "phone", "days": {"2024-05-01": 600, "2024-05-02": 60},
+                "books": {"F:/b/x.epub": {"title": "X", "seconds": 660, "chapters": 2, "lastReadAt": 5}}}
+        r = self.client.post("/api/reading/sync", json=body)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["days"]["2024-05-01"], 600)
+
+        # Re-posting the same device replaces, never adds: 600 stays 600.
+        self.client.post("/api/reading/sync", json=body)
+        self.assertEqual(self.client.get("/api/reading/stats").get_json()["days"]["2024-05-01"], 600)
+
+        r = self.client.post("/api/reading/sync", json={
+            "device": "desktop", "days": {"2024-05-01": 120}, "books": {"F:/b/y.epub": {"title": "Y", "seconds": 120}}})
+        merged = r.get_json()
+        self.assertEqual(merged["days"]["2024-05-01"], 720, "two devices add up")
+        self.assertEqual(merged["books"]["F:/b/x.epub"]["seconds"], 660)
+        self.assertEqual(merged["devices"], 2)
+        self.assertEqual(self.client.post("/api/reading/sync", json={"days": {}}).status_code, 400)

@@ -553,7 +553,7 @@ class TestUntranslatedRetryLoop(unittest.TestCase):
         self.assertEqual(eng.calls, 5)
 
     def test_manual_queue_recorded_periodically_while_stuck(self):
-        import pytb.translator as tr_mod
+        import pytb.translate.chunks as tr_mod
 
         eng = EchoThenGoodEngine(echo_times=10 ** 9)
         t = Translator(eng, max_tries=3, consistency_config={}, segment_mode=False)
@@ -610,7 +610,7 @@ class TestEchoSplit(unittest.TestCase):
     BIG = "<h2>第43章 测试章节</h2>" + PARA * 6
 
     def test_big_enough_to_be_split(self):
-        import pytb.translator as tr_mod
+        import pytb.translate.chunks as tr_mod
 
         self.assertGreaterEqual(len(self.BIG), tr_mod.ECHO_SPLIT_MIN_CHARS * 2)
         # the engine only copies the *whole* chapter (its CJK count); any part
@@ -666,7 +666,7 @@ class TestEchoSplit(unittest.TestCase):
         self.assertEqual(eng.calls, 4)  # stopped between parts, not mid-book
 
     def test_split_is_bounded_and_source_is_never_returned(self):
-        import pytb.translator as tr_mod
+        import pytb.translate.chunks as tr_mod
 
         huge = "<h2>第43章 测试章节</h2>" + self.PARA * 21  # ~7000 chars
         eng = SizeEchoEngine(echo_above_cjk=0)  # echoes everything

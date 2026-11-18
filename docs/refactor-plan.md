@@ -248,6 +248,32 @@ mới xoá.
 **Nghiệm thu**: không file `.py` nào > 1 200 dòng; suite chia đều (mỗi module
 test < 800 dòng).
 
+#### Trạng thái GĐ4 (đo trên HEAD hiện tại)
+
+| Bước | Kết quả | Số dòng |
+|---|---|---|
+| 4a tách TTS khỏi `reader.py` | xong (`b983a30`) | 3 316 → **1 379** |
+| 4b tách `translator.py` | xong | 2 445 → **216** (`translate/`: segments 838, chunks 804, repair 237, names 232, common 291) |
+| 4c tách `tests/test_webui.py` | xong | 3 697 → `test_webui_{jobs 817, tts 1 495, reader 501, pages 400, library 177}` + `web_support.py` 441 |
+| 4d bảng route ↔ frontend | xong | `webui/links.py` + `tests/test_links.py` |
+| 5 ratchet chất lượng | xong | `tools/qa/hygiene.py` + `docs/hygiene-baseline.json` + `tests/test_hygiene.py` |
+
+Hai phát hiện thật khi làm 4d/5:
+
+* `deleteAnnotation()` gọi `DELETE /api/reader/annotations/<id>` — route đó
+  **không tồn tại**, nên xoá highlight trong reader luôn 404. Đã sửa thành
+  `DELETE /api/reader/annotations?path=…&id=…` (`frontend/src/lib/api.ts`).
+  `tests/test_links.py` sinh ra để bắt đúng loại lỗi này.
+* Không có ruff/mypy trong môi trường, nên ratchet GĐ5 là script AST tự viết:
+  `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 29`,
+  `long_functions 24`, `large_modules 2`, `todo_comments 0`. Test chỉ cho phép
+  giảm, không cho tăng; chạy `--write` khi số giảm để khoá lại.
+
+Còn lại của GĐ4: `webui/reader.py` (1 379) vẫn > 1 200 và `test_webui_tts.py`
+(1 495) > 800 — bước tiếp theo là tách phần EPUB/sanitize của `reader.py` sang
+`pytb_web/reader_service.py` và chia `test_webui_tts.py` theo cache / pre-render /
+stream.
+
 ## 6. Bảng di chuyển tóm tắt
 
 | Hiện tại | Đích |

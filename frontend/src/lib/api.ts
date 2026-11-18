@@ -766,7 +766,8 @@ export function updateAnnotation(path: string, ann: Annotation) {
 }
 
 export function deleteAnnotation(path: string, id: string) {
-  return request<void>(`/api/reader/annotations/${encodeURIComponent(id)}`, {
+  // The route deletes by query (path + id); there is no /annotations/<id>.
+  return request<void>(`/api/reader/annotations?${readerQuery(path, { id })}`, {
     method: "DELETE",
   });
 }
