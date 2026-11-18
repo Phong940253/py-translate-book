@@ -130,3 +130,8 @@ opencode.json
 *.epub.translated.rules.json
 *.pre-polish
 *.checkpoint.json.bak-*
+
+# Scratch files used while working on a change
+/.tmp*
+/tmp/
+/frontend/.tmp*
