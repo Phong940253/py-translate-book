@@ -444,7 +444,7 @@ from webui.reader_page import (  # noqa: F401
 # --------------------------------------------------------------------------
 
 
-def search_book(doc: BookDoc, query: str, *, max_hits: int = 200,
+def search_book(doc: BookDoc, query: str, *, max_hits: int = 0,
                 per_chapter: int = 8) -> dict:
     """Scan every chapter for ``query`` (case-insensitive).
 
@@ -452,6 +452,14 @@ def search_book(doc: BookDoc, query: str, *, max_hits: int = 200,
     [{off, snip}]}]}`` — snippets carry ~40/60 chars of context with ellipses.
     The client re-finds the match in the rendered chapter itself, so ``off`` is
     only used for ordering.
+
+    There is no total cap: a reader searching a name wants every chapter that
+    mentions it, and the old 200-hit limit stopped the scan early, so later
+    chapters looked empty ("đã giới hạn"). What is still bounded is how many
+    *snippets* are sent per chapter — 8 is enough to recognise the context, and
+    every hit is one click away in the chapter itself. `per_chapter=0` sends
+    every snippet (measured: 11 261 hits = 2 MB of JSON for "Trần Trứ" in a
+    911-chapter book, which is not something to render).
     """
     query = _collapse(query)
     if not query:
@@ -459,7 +467,10 @@ def search_book(doc: BookDoc, query: str, *, max_hits: int = 200,
     if len(query) > 200:
         raise ValueError("q too long (max 200)")
     needle = query.casefold()
-    max_hits = max(1, min(int(max_hits), 1000))
+    max_hits = max(0, int(max_hits))
+    per_chapter = max(0, int(per_chapter))
+    limit_total = max_hits > 0
+    limit_chapter = per_chapter > 0
     chapters = []
     total = 0
     truncated = False
@@ -476,14 +487,14 @@ def search_book(doc: BookDoc, query: str, *, max_hits: int = 200,
                 break
             count += 1
             total += 1
-            if len(hits) < per_chapter:
+            if not limit_chapter or len(hits) < per_chapter:
                 a = max(0, i - 40)
                 b = min(len(text), i + len(query) + 60)
                 snip = (("…" if a > 0 else "") + text[a:b]
                         + ("…" if b < len(text) else ""))
                 hits.append({"off": i, "snip": snip})
             start = i + max(1, len(needle))
-            if total >= max_hits:
+            if limit_total and total >= max_hits:
                 truncated = True
                 break
         if count:

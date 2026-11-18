@@ -870,7 +870,10 @@ class LibraryIndex:
             for card in cards:
                 try:
                     doc = reader.load_book(card["best"]["path"])
-                    result = reader.search_book(doc, query, max_hits=50)
+                    # Unlimited: the old 50-hit cap stopped the scan early, so
+                    # every chapter after the 50th match was reported as "no
+                    # result" and the counts were wrong.
+                    result = reader.search_book(doc, query)
                 except Exception:  # noqa: BLE001 - one broken book must not stop the scan
                     scanned += 1
                     continue

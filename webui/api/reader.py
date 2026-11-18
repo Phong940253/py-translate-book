@@ -178,11 +178,17 @@ def api_reader_search():
         return err
     q = request.args.get("q", "")
     try:
-        max_hits = int(request.args.get("max", "200"))
+        # No `max`/`per` means "give me the whole book": the reader used to cap
+        # at 200 hits and 8 per chapter, which hid real occurrences behind
+        # "(đã giới hạn)".
+        max_hits = int(request.args.get("max", "0"))     # 0 = no cap
+        per_chapter = int(request.args.get("per", "8"))  # snippets per chapter
     except (TypeError, ValueError):
-        return jsonify({"error": "max must be an integer"}), 400
+        return jsonify({"error": "max/per must be integers"}), 400
     try:
-        return jsonify(reader.search_book(doc, q, max_hits=max_hits))
+        return jsonify(
+            reader.search_book(doc, q, max_hits=max_hits, per_chapter=per_chapter)
+        )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
 

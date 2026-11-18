@@ -357,7 +357,11 @@ def _run_proc(job_dir: str, job_id: str, params: dict, engine=None, launched=Non
     the parent's in-memory objects under spawn) and reads the cooperative stop
     flag from the persisted JSON, since ``job.stop_requested`` is not shared
     across processes."""
-    from registry import JobRegistry
+    # Relative import: under spawn the child imports this module as
+    # `pytb.runner`, and a bare `registry` only ever resolved because the old
+    # flat layout had it on sys.path. It crashed every resumed job at
+    # "ModuleNotFoundError: No module named 'registry'".
+    from .registry import JobRegistry
 
     registry = JobRegistry(job_dir, relabel_stale=False)
     job = registry.get(job_id)

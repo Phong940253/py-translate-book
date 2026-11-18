@@ -30,6 +30,7 @@ from tests.web_support import (  # noqa: F401  (shared fixtures)
     _make_epub,
     _make_epub_with_cover,
     _PNG,
+    _SubprocEngine,
     _SubprocSlowEngine,
 )
 
@@ -750,6 +751,67 @@ class JobsTests(WebUITestCase):
         # disk file untouched (full history kept)
         with open(log_path, encoding="utf-8") as f:
             self.assertEqual(len(f.read().splitlines()), total)
+
+    def test_subprocess_worker_actually_runs_the_translation(self):
+        """Regression: a resumed job died in the child with
+        "ModuleNotFoundError: No module named 'registry'".
+
+        The old flat layout had `registry.py` on sys.path; after the move to
+        `src/pytb` the child must import `pytb.registry`. The stop test above
+        could not catch it: it only asserts the job ends as "stopped", which is
+        also true when the worker crashed before doing anything. This one waits
+        for "done" and for the output file.
+        """
+        import time as _time
+
+        import pytb.runner as cr_mod
+
+        book = epub.EpubBook()
+        book.set_identifier("subproc-ok")
+        book.set_title("Subproc")
+        book.set_language("en")
+        paras = "".join(f"<p>Hello world number {i}</p>" for i in range(3))
+        ch = epub.EpubHtml(title="Ch1", file_name="ch1.xhtml", lang="en")
+        ch.content = ("<html><body>" + paras + "</body></html>").encode("utf-8")
+        book.add_item(ch)
+        book.spine = ["nav", "ch1.xhtml"]
+        book.add_item(epub.EpubNcx())
+        book.add_item(epub.EpubNav())
+        epub_path = os.path.join(self.tmp, "subproc-ok.epub")
+        out_path = os.path.join(self.tmp, "subproc-ok.out.epub")
+        epub.write_epub(epub_path, book, {})
+
+        saved = cr_mod._USE_PROCESS
+        cr_mod._USE_PROCESS = True
+        try:
+            job = self.registry.create(
+                {
+                    "engine": "openai",
+                    "input": epub_path,
+                    "output": out_path,
+                    "config_path": None,
+                    "from_chapter": 1,
+                    "to_chapter": 1,
+                    "from_lang": "EN",
+                    "to_lang": "VI",
+                }
+            )
+            cr_mod.start_job(self.registry, job, engine=_SubprocEngine())
+
+            status = None
+            for _ in range(300):
+                meta = self.registry.load_meta(job.id) or {}
+                status = meta.get("status")
+                if status in ("done", "error", "stopped"):
+                    break
+                _time.sleep(0.1)
+            self.assertEqual(status, "done", (self.registry.load_meta(job.id) or {}).get("error"))
+            self.assertTrue(os.path.exists(out_path), "the child wrote the translated book")
+            proc = cr_mod._PROCS.get(job.id)
+            if proc is not None:
+                proc.join(timeout=5)
+        finally:
+            cr_mod._USE_PROCESS = saved
 
     def test_subprocess_stop(self):
         # The worker runs in a real multiprocessing.Process; pressing Stop must

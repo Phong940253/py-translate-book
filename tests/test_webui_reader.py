@@ -427,6 +427,56 @@ class ReaderTests(WebUITestCase):
         r = self.client.get("/api/reader/search?path=/etc/x.epub&q=apple")
         self.assertEqual(r.status_code, 400)
 
+    def test_reader_search_has_no_total_cap(self):
+        """A name that fills chapter 1 must not hide chapter 40.
+
+        The old default (200 hits, 8 per chapter) stopped the scan mid-book, so
+        every later chapter looked empty and the panel said "(đã giới hạn)".
+        """
+        from ebooklib import epub as _epub
+
+        book = _epub.EpubBook()
+        book.set_identifier("_test_reader_search_cap")
+        book.set_title("Cap")
+        book.set_language("en")
+        dense = "".join(f"<p>apple {i} and apple again</p>" for i in range(150))
+        ch1 = _epub.EpubHtml(title="Dense", file_name="c1.xhtml", lang="en")
+        ch1.content = ("<html><body>" + dense + "</body></html>").encode("utf-8")
+        ch40 = _epub.EpubHtml(title="Last", file_name="c40.xhtml", lang="en")
+        ch40.content = b"<html><body><p>one apple at the end</p></body></html>"
+        book.add_item(ch1)
+        book.add_item(ch40)
+        book.spine = ["nav", "c1.xhtml", "c40.xhtml"]
+        book.add_item(_epub.EpubNcx())
+        book.add_item(_epub.EpubNav())
+        # Reader paths are validated against the project root, so the fixture
+        # lives there (same as `_reader_multi_epub`) instead of self.tmp.
+        path = os.path.join(PROJECT_ROOT, "_test_reader_search_cap.epub")
+        _epub.write_epub(path, book, {})
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+
+        r = self.client.get("/api/reader/search?path=" + path + "&q=apple")
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()
+        self.assertEqual(data["total"], 301)  # 2 * 150 + 1, nothing dropped
+        self.assertFalse(data["truncated"])
+        rows = {row["n"]: row for row in data["chapters"]}
+        self.assertEqual(set(rows), {1, 2}, "the last chapter must be reported")
+        self.assertEqual(rows[2]["count"], 1)
+
+        # snippets per chapter stay bounded (8) even though the count is exact
+        self.assertEqual(len(rows[1]["hits"]), 8)
+        r = self.client.get("/api/reader/search?path=" + path + "&q=apple&per=1")
+        rows = {row["n"]: row for row in r.get_json()["chapters"]}
+        self.assertEqual(len(rows[1]["hits"]), 1)
+        self.assertEqual(rows[1]["count"], 300)
+
+        # an explicit max still truncates, for callers that ask for a preview
+        r = self.client.get("/api/reader/search?path=" + path + "&q=apple&max=5")
+        data = r.get_json()
+        self.assertEqual(data["total"], 5)
+        self.assertTrue(data["truncated"])
+
     def test_reader_state_roundtrip(self):
         from webui import reader as _reader
 

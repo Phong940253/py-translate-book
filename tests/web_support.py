@@ -82,6 +82,19 @@ class _SubprocSlowEngine(TranslationEngine):
         return text.replace("Hello", "Xin chào")
 
 
+class _SubprocEngine(TranslationEngine):
+    """Fast, picklable engine for the "does a spawned worker really run?" test."""
+
+    def supports_batch(self):
+        return False
+
+    def __init__(self):
+        super().__init__(from_lang="EN", to_lang="VI")
+
+    def translate(self, text):
+        return text.replace("Hello", "Xin chào")
+
+
 class _FakeBookDoc:
     """Minimal BookDoc stand-in for the TTS cache job tests."""
 

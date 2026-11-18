@@ -743,8 +743,16 @@ export function getReaderChapter(path: string, n: number) {
   return request<ReaderChapter>(`/api/reader/chapter?${readerQuery(path, { n: String(n) })}`);
 }
 
-export function searchReaderBook(path: string, q: string, max = 300) {
-  return request<ReaderSearchHit>(`/api/reader/search?${readerQuery(path, { q, max: String(max) })}`);
+/**
+ * Full-book search. No `max`: the server now returns every occurrence, and the
+ * old cap (200 hits, 8 per chapter) hid matches behind "(đã giới hạn)" — on a
+ * 900-chapter book a character name has thousands of occurrences and the reader
+ * wants all of them. Pass `max` only for a preview.
+ */
+export function searchReaderBook(path: string, q: string, max?: number) {
+  const params: Record<string, string> = { q };
+  if (max) params.max = String(max);
+  return request<ReaderSearchHit>(`/api/reader/search?${readerQuery(path, params)}`);
 }
 
 export function getAnnotations(path: string) {

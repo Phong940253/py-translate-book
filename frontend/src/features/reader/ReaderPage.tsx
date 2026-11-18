@@ -1030,7 +1030,7 @@ export function ReaderPage() {
           chapters: [],
         });
       } else {
-        const result = await searchReaderBook(path, q, 400);
+        const result = await searchReaderBook(path, q);
         setSearchResult(result);
         clearQueryMarks(frameRef.current?.contentDocument);
         setChapterHits([]);
