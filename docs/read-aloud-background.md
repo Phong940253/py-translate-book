@@ -33,9 +33,45 @@ throttle.
   (chỉ PWA standalone mới giữ). Không hứa được nếu không chuyển sang PWA —
   ghi rõ trong tài liệu cho người dùng, không giả vờ đã sửa.
 
+## 2b. Xung đột với nhạc nền (BGM) — phải xử lý **trước** P1
+
+App đã có MediaSession cho nhạc nền, nên thêm MediaSession cho TTS sẽ đụng 4 chỗ
+nếu làm thẳng:
+
+| Chỗ đụng | Hiện tại | Nếu TTS ghi đè |
+|---|---|---|
+| `navigator.mediaSession.metadata` | `MusicPlayer.tsx:254-268` ghi theo track | Một document **chỉ có một** metadata → hai effect ghi qua lại, notification nhấp nháy |
+| `play/pause` handler | `mediaController.mjs:28` `installMediaToggle()` → `toggleAllMedia()` dừng/phát **mọi** source đã đăng ký | `setActionHandler` là last-writer-wins → nút cứng chỉ còn tác dụng với một bên |
+| `nexttrack`/`previoustrack` | nhạc sở hữu (`MusicPlayer.tsx:264`) | TTS muốn “chương kế” → một trong hai mất nút |
+| Âm lượng | nhạc phát full, `useReaderTts.ts` **không** đụng volume | Đọc truyện chồng lên nhạc, không nghe được lời |
+
+Seam đã có sẵn: `frontend/src/features/mediaController.mjs` (registry source +
+`installMediaToggle`). Vì vậy thêm **P0** thay vì sửa rải rác:
+
+### P0 — Phân xử media session (một người ghi duy nhất)
+- TTS đăng ký như một source: `registerMediaSource("tts", { isPlaying, pause, resume })`
+  → `installMediaToggle()` vẫn là nơi **duy nhất** gắn `play`/`pause`, và nút cứng
+  dừng/phát **cả hai** (đọc + nhạc) mà không cần handler thứ hai.
+- Chuyển phần ghi metadata + `nexttrack`/`previoustrack` + `playbackState` khỏi
+  `MusicPlayer.tsx` sang `claimMediaOwner(id, payload)` / `releaseMediaOwner(id)`
+  trong `mediaController.mjs`. Ưu tiên: **TTS khi đang đọc > nhạc**. Nhạc chỉ
+  claim khi đang phát và TTS không sở hữu.
+  - Metadata gộp: `title` = “Chương 12 — …”, `artist` = “♪ <tên track>” nếu nhạc
+    cũng đang phát; khi TTS dừng, nhạc claim lại bình thường.
+  - `nexttrack`/`previoustrack`: TTS active → chương ±1; ngược lại → track ±1.
+- **Ducking**: thêm `duck(0.22)` vào `playerStore` (hệ số, **không** ghi đè volume
+  người dùng đã chọn). Khi TTS `playing` → nhạc hạ còn 22% qua đúng fade 250 ms
+  của `backgroundAudio` (`audioRouter.setVolume`); khi TTS `paused`/`idle`/`stop`
+  → trả lại 100%. Slider của người dùng không nhảy.
+
+Điều kiện đạt (e2e `reader-bgm-session.e2e.mjs`): (a) nhạc đang phát → bấm Đọc →
+metadata là chương, volume nhạc ≈ 22%; (b) dừng Đọc → metadata về track, volume
+về giá trị người dùng; (c) `pause` trên khoá dừng cả hai và `play` phát lại cả hai;
+(d) TTS idle + bấm `nexttrack` → đổi track, không đổi chương.
+
 ## 3. Thiết kế
 
-### P1 — MediaSession + metadata (nhỏ nhất, giá trị lớn nhất)
+### P1 — MediaSession + metadata (nhỏ nhất, giá trị lớn nhất) — sau P0
 `useReaderTts.ts` (hoặc hook mới `useReaderMediaSession.ts`):
 - `navigator.mediaSession.metadata = new MediaMetadata({title: "Chương 12 — <tên>", artist: "<tên sách>", album: "Đọc truyện"})` khi bắt đầu phát, cập nhật khi đổi chương/đoạn.
 - `setActionHandler` cho `play`, `pause`, `stop`, `nexttrack` (chương kế), `previoustrack` (chương trước), `seekbackward`/`seekforward` (±1 đoạn).
@@ -118,6 +154,7 @@ Thủ công (không tự động hoá được, ghi vào checklist khi release):
 
 | Phase | File chính | Rủi ro | Ước lượng |
 |---|---|---|---|
+| P0 phân xử media | `frontend/src/features/mediaController.mjs`, `MusicPlayer.tsx`, `playerStore.ts` | trung bình (đụng nhạc đang chạy) | ~120 dòng + 1 e2e |
 | P1 MediaSession | `frontend/src/features/reader/useReaderMediaSession.ts` (mới), `useReaderTts.ts` | thấp | ~150 dòng + 1 e2e |
 | P2 gapless | `frontend/src/lib/audioQueue.ts` (mới), `useReaderTts.ts` | trung bình (highlight theo `timeupdate` phải theo element đang phát) | ~200 dòng + 1 e2e + unit |
 | P3 background | `useReaderTts.ts`, `ReaderPage.tsx` (prefetch chương) | trung bình (RAM, gọi API sớm) | ~120 dòng + e2e |
@@ -126,6 +163,9 @@ Thủ công (không tự động hoá được, ghi vào checklist khi release):
 
 Ngân sách bundle: P1–P5 chỉ thêm code vào chunk `ReaderPage` (đã lazy), **không
 được** tăng entry — đo lại `index-*.js` gzip sau mỗi phase (hiện 410,74 / 131,92 kB).
+
+P0 phải xong trước P1: nếu TTS ghi `mediaSession` khi `MusicPlayer` còn sở hữu
+metadata/next/prev thì notification và nút tai nghe sẽ nhấp nháy hoặc mất.
 
 Mỗi phase = một commit xanh: `tsc`, `npm run build`, unit, e2e (mức bình thường
 **43 pass / 2 fail** AudioLines), Python không đổi.
