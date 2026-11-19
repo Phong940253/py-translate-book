@@ -7,9 +7,14 @@ import { formatDuration, getMusic } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { currentTrack, usePlayerStore } from "./playerStore";
 import { clampVolume, createPlaybackSession, playbackEndAction, shouldResetPendingPlayback } from "./audioPlayback.mjs";
-import { installMediaToggle, registerMediaSource } from "../mediaController.mjs";
+import { claimMediaOwner, installMediaToggle, registerMediaSource } from "../mediaController.mjs";
 import { createBackgroundAudioRouter } from "./backgroundAudio.mjs";
 import { t } from "../../lib/i18n";
+
+/** Music that drops to this share of the user volume while the reader speaks:
+ *  audible as a bed, quiet enough to hear the narration. The stored volume is
+ *  never touched, so leaving read-aloud restores exactly what was chosen. */
+const DUCK_FACTOR = 0.22;
 
 export function MusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -21,6 +26,8 @@ export function MusicPlayer() {
   const track = usePlayerStore(currentTrack);
   const playing = usePlayerStore((state) => state.playing);
   const volume = usePlayerStore((state) => state.volume);
+  const ducked = usePlayerStore((state) => state.ducked);
+  const outVolume = clampVolume(volume * (ducked ? DUCK_FACTOR : 1));
   const loop = usePlayerStore((state) => state.loop);
   const shuffle = usePlayerStore((state) => state.shuffle);
   const backgroundMode = usePlayerStore((state) => state.backgroundMode);
@@ -168,7 +175,7 @@ export function MusicPlayer() {
       const fadeIn = (now: number) => {
         const progress = Math.min(1, Math.max(0, (now - started) / 400));
         if (fade === fadeToken.current && audio.dataset.trackId === track.id) {
-          audioRouter.current?.setVolume(clampVolume(volume * progress));
+          audioRouter.current?.setVolume(clampVolume(outVolume * progress));
         }
         if (progress < 1 && fade === fadeToken.current) requestAnimationFrame(fadeIn);
       };
@@ -179,7 +186,7 @@ export function MusicPlayer() {
   useEffect(() => {
     if (!sleepMinutes) {
       sleepUntil.current = null;
-      audioRouter.current?.setVolume(volume);
+      audioRouter.current?.setVolume(outVolume);
       return;
     }
     sleepUntil.current = Date.now() + sleepMinutes * 60_000;
@@ -193,17 +200,17 @@ export function MusicPlayer() {
         setSleepMinutes(null);
         return;
       }
-      audioRouter.current?.setVolume(clampVolume(volume * (remaining / 30_000)));
+      audioRouter.current?.setVolume(clampVolume(outVolume * (remaining / 30_000)));
     }, 500);
     return () => window.clearInterval(timer);
-  }, [sleepMinutes, setPlaying, volume]);
+  }, [sleepMinutes, setPlaying, outVolume]);
 
   useEffect(() => {
     if (backgroundMode) return;
-    void syncBackgroundMode(false, volume).catch((error) => {
+    void syncBackgroundMode(false, outVolume).catch((error) => {
       console.error(t("Không thể tắt chế độ phát nền tương thích:"), error);
     });
-  }, [backgroundMode, syncBackgroundMode, volume]);
+  }, [backgroundMode, syncBackgroundMode, outVolume]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -212,7 +219,7 @@ export function MusicPlayer() {
       let cancelled = false;
       const start = async () => {
         try {
-          if (backgroundMode) await syncBackgroundMode(true, volume);
+          if (backgroundMode) await syncBackgroundMode(true, outVolume);
           if (cancelled) return;
           playbackSession.current?.stop();
           playbackSession.current = createPlaybackSession(
@@ -240,34 +247,28 @@ export function MusicPlayer() {
       playbackSession.current?.stop();
       playbackSession.current = null;
     }
-  }, [backgroundMode, playing, syncBackgroundMode, track, volume, setPlaying]);
+  }, [backgroundMode, playing, syncBackgroundMode, track, outVolume, setPlaying]);
 
   useEffect(() => {
-    audioRouter.current?.setVolume(volume);
-  }, [volume]);
+    audioRouter.current?.setVolume(outVolume);
+  }, [outVolume]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.loop = loop === "one";
   }, [loop]);
 
+  // The music does not write navigator.mediaSession directly any more: the
+  // read-aloud hook claims the same session while it speaks, and one writer is
+  // what keeps the notification from flickering between track and chapter.
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
-    if (!track) {
-      navigator.mediaSession.metadata = null;
-      return;
-    }
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: track.title,
-      artist: track.artist || t("Nhạc nền"),
-      album: "Translate Book",
+    if (!track) return;
+    return claimMediaOwner("bgm", {
+      metadata: { title: track.title, artist: track.artist || t("Nhạc nền"), album: "Translate Book" },
+      next: () => crossfadeNext(),
+      prev: () => crossfadePrev(),
+      playbackState: playing ? "playing" : "paused",
     });
-    navigator.mediaSession.setActionHandler("nexttrack", crossfadeNext);
-    navigator.mediaSession.setActionHandler("previoustrack", crossfadePrev);
-    return () => {
-      navigator.mediaSession.setActionHandler("nexttrack", null);
-      navigator.mediaSession.setActionHandler("previoustrack", null);
-    };
-  }, [track, next, prev, setPlaying]);
+  }, [track, playing]);
 
   function crossfade(action: () => void) {
     const audio = audioRef.current;

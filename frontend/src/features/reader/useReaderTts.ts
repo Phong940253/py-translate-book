@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getTtsStatus, synthesizeTts, synthesizeTtsStream } from "../../lib/api";
-import { registerMediaSource } from "../mediaController.mjs";
+import { claimMediaOwner, registerMediaSource, setMediaOwnerPlaybackState } from "../mediaController.mjs";
 import {
   clearMarks,
   highlightParagraph,
@@ -47,6 +47,10 @@ export function useReaderTts({
   blocksRef,
   autoScroll = true,
   onEnd,
+  bookTitle = "",
+  author = null,
+  onNextChapter,
+  onPrevChapter,
 }: {
   chapter: number | null;
   items: ReaderItem[];
@@ -54,11 +58,19 @@ export function useReaderTts({
   blocksRef: React.RefObject<BlockMap>;
   autoScroll?: boolean;
   onEnd?: () => void;
+  bookTitle?: string;
+  author?: string | null;
+  onNextChapter?: () => void;
+  onPrevChapter?: () => void;
 }) {
   const [state, setState] = useState<TtsState>("idle");
   const stateRef = useRef(state);
   const pauseRef = useRef<() => void>(() => undefined);
   const resumeRef = useRef<() => void>(() => undefined);
+  const stopRef = useRef<() => void>(() => undefined);
+  const seekRef = useRef<(direction: -1 | 1) => void>(() => undefined);
+  const nextChapterRef = useRef<(() => void) | undefined>(onNextChapter);
+  const prevChapterRef = useRef<(() => void) | undefined>(onPrevChapter);
   stateRef.current = state;
   const [error, setError] = useState("");
   const [currentItem, setCurrentItemState] = useState<number | null>(null);
@@ -95,6 +107,8 @@ export function useReaderTts({
   useEffect(() => { rateRef.current = rate; }, [rate]);
   useEffect(() => { autoScrollRef.current = autoScroll; }, [autoScroll]);
   useEffect(() => { onEndRef.current = onEnd; }, [onEnd]);
+  useEffect(() => { nextChapterRef.current = onNextChapter; }, [onNextChapter]);
+  useEffect(() => { prevChapterRef.current = onPrevChapter; }, [onPrevChapter]);
   useEffect(() => {
     cacheEpochRef.current += 1;
     fetchAbortRef.current?.abort();
@@ -450,11 +464,41 @@ export function useReaderTts({
 
   pauseRef.current = pause;
   resumeRef.current = resume;
+  stopRef.current = stop;
+  seekRef.current = seek;
   useEffect(() => registerMediaSource("tts", {
     isPlaying: () => stateRef.current === "playing",
     pause: () => pauseRef.current(),
     resume: () => resumeRef.current(),
   }), []);
+
+  // Lock-screen / hardware keys follow the same rule as the notification: the
+  // reader owns the media session while a reading session exists (playing,
+  // loading or paused) and hands it back when it goes idle, so the background
+  // music gets its own metadata and next/previous back.
+  const active = state !== "idle";
+  useEffect(() => {
+    if (!active || chapter == null) return;
+    const book = bookTitle || "Translate Book";
+    return claimMediaOwner("tts", {
+      // "12. <tên sách>" reads the same in both locales and needs no dictionary
+      // entry: the notification is chrome, not page copy.
+      metadata: { title: `${chapter}. ${book}`, artist: author || book, album: "Translate Book" },
+      next: () => nextChapterRef.current?.(),
+      prev: () => prevChapterRef.current?.(),
+      seekForward: () => seekRef.current(1),
+      seekBackward: () => seekRef.current(-1),
+      stop: () => stopRef.current(),
+      playbackState: state === "playing" ? "playing" : "paused",
+    });
+  }, [active, chapter, bookTitle, author]);
+
+  // Play/pause must not re-claim the session: only the state of the same owner
+  // changes, so the notification keeps its metadata instead of blinking.
+  useEffect(() => {
+    if (!active) return;
+    setMediaOwnerPlaybackState("tts", state === "playing" ? "playing" : "paused");
+  }, [active, state]);
 
   useEffect(() => () => { stop(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

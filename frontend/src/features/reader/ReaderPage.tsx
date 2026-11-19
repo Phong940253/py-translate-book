@@ -223,6 +223,7 @@ export function ReaderPage() {
   const playTrack = usePlayerStore((state) => state.playTrack);
   const setMusicVolume = usePlayerStore((state) => state.setVolume);
   const setBackgroundMode = usePlayerStore((state) => state.setBackgroundMode);
+  const setMusicDucked = usePlayerStore((state) => state.setDucked);
   const toggleBackgroundMode = () => {
     const enabled = !backgroundMode;
     window.dispatchEvent(new CustomEvent("v2-bgm-background-mode", { detail: { enabled } }));
@@ -358,22 +359,39 @@ export function ReaderPage() {
   useEffect(() => { chapterRef.current = chapter; }, [chapter]);
   useEffect(() => { totalRef.current = total; }, [total]);
 
+  // One chapter jump used by the auto-advance and by the lock-screen
+  // next/previous keys, so both paths stay identical.
+  const jumpChapter = useCallback((delta: 1 | -1) => {
+    const ch = chapterRef.current;
+    const tot = totalRef.current;
+    if (!ch || !tot) return;
+    const target = clamp(ch + delta, 1, tot);
+    if (target === ch) return;
+    autoPlayRef.current = true;
+    // goChapter is stable (useCallback), but we can't call it here directly
+    // because it's declared below. We drive the chapter change via a small event.
+    setChapter(target);
+  }, []);
+
   const tts = useReaderTts({
     chapter,
     items,
     frameRef,
     blocksRef,
     autoScroll,
-    onEnd: useCallback(() => {
-      const ch = chapterRef.current;
-      const tot = totalRef.current;
-      if (!ch || !tot || ch >= tot) return; // no next chapter
-      autoPlayRef.current = true;
-      // goChapter is stable (useCallback), but we can't call it here directly
-      // because it's declared below. We drive the chapter change via a small event.
-      setChapter((prev) => (prev !== null ? clamp(prev + 1, 1, tot) : prev));
-    }, []),
+    bookTitle: meta?.title,
+    author: meta?.author,
+    onNextChapter: useCallback(() => jumpChapter(1), [jumpChapter]),
+    onPrevChapter: useCallback(() => jumpChapter(-1), [jumpChapter]),
+    onEnd: useCallback(() => jumpChapter(1), [jumpChapter]),
   });
+
+  // Read-aloud owns the ears: the BGM drops to a quiet bed instead of playing
+  // at full volume over the narration (and comes back when reading stops).
+  useEffect(() => {
+    setMusicDucked(tts.state !== "idle");
+    return () => setMusicDucked(false);
+  }, [setMusicDucked, tts.state]);
 
   const cacheStatus = useQuery({
     queryKey: ["tts-cache-status"],

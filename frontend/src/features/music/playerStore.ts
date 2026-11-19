@@ -12,6 +12,9 @@ type PlayerState = {
   loop: LoopMode;
   shuffle: boolean;
   backgroundMode: boolean;
+  /** Read-aloud is speaking: play the BGM quietly instead of pausing it.
+   *  Runtime only (never persisted) so a reload cannot leave music at 22%. */
+  ducked: boolean;
   positions: Record<string, number>;
   setTracks: (tracks: Track[]) => void;
   playTrack: (track: Track) => void;
@@ -24,6 +27,7 @@ type PlayerState = {
   setLoop: (loop: LoopMode) => void;
   setShuffle: (shuffle: boolean) => void;
   setBackgroundMode: (enabled: boolean) => void;
+  setDucked: (ducked: boolean) => void;
   setPosition: (id: string, position: number) => void;
   removeTrack: (id: string) => void;
 };
@@ -38,6 +42,7 @@ export const usePlayerStore = create<PlayerState>()(
       loop: "all",
       shuffle: false,
       backgroundMode: false,
+      ducked: false,
       positions: {},
 
       setTracks: (tracks) => {
@@ -87,6 +92,7 @@ export const usePlayerStore = create<PlayerState>()(
       setLoop: (loop) => set({ loop }),
       setShuffle: (shuffle) => set({ shuffle }),
       setBackgroundMode: (backgroundMode) => set({ backgroundMode }),
+      setDucked: (ducked) => set({ ducked }),
       setPosition: (id, position) => set((state) => ({
         positions: { ...state.positions, [id]: Math.max(0, position) },
       })),
