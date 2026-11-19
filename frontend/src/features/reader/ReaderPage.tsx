@@ -35,6 +35,7 @@ import {
 import {
   createAnnotation,
   deleteAnnotation,
+  type AnnotationPart,
   formatBytes,
   getAnnotations,
   getReaderChapter,
@@ -162,6 +163,8 @@ type Selection = {
   quote: string;
   pre: string;
   post: string;
+  /** One entry per paragraph the selection touches (see `selectionInfo`). */
+  parts?: AnnotationPart[];
 };
 
 export function ReaderPage() {
@@ -172,6 +175,7 @@ export function ReaderPage() {
   const requestedChapter = Number(searchParams.get("n") || "");
   const { theme } = useTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const ttsBarRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<BlockMap>({ byItem: new Map(), byElement: new Map() });
   const bootedRef = useRef(false);
@@ -386,6 +390,26 @@ export function ReaderPage() {
     onEnd: useCallback(() => jumpChapter(1), [jumpChapter]),
   });
 
+  // Height of the read-aloud bar, published for the same reason MusicPlayer
+  // publishes `--bgm-bar-height`: the selection toolbar is fixed at the bottom
+  // and used to be placed over these bars instead of above them.
+  useEffect(() => {
+    const root = document.documentElement;
+    const bar = ttsBarRef.current;
+    if (!bar) {
+      root.style.removeProperty("--tts-bar-height");
+      return;
+    }
+    const update = () => root.style.setProperty("--tts-bar-height", `${bar.getBoundingClientRect().height}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--tts-bar-height");
+    };
+  }, [tts.state]);
+
   // Read-aloud owns the ears: the BGM drops to a quiet bed instead of playing
   // at full volume over the narration (and comes back when reading stops).
   useEffect(() => {
@@ -422,6 +446,7 @@ export function ReaderPage() {
         quote: selection.quote,
         pre: selection.pre,
         post: selection.post,
+        parts: selection.parts?.length ? selection.parts : undefined,
         color,
         note: selectionNote.trim(),
       });
@@ -1298,10 +1323,12 @@ export function ReaderPage() {
       </div>
 
       {selection ? (
-        <div className={cn(
-          "fixed inset-x-2 z-40 mx-auto max-w-2xl rounded-2xl border border-line bg-surface/98 p-3 shadow-2xl shadow-black/40 backdrop-blur animate-slide-up",
-          musicTrackId ? "bottom-[calc(var(--bgm-bar-height,0px)+1rem+env(safe-area-inset-bottom))]" : tts.state !== "idle" ? "bottom-[calc(6.2rem+env(safe-area-inset-bottom))]" : "bottom-[calc(1rem+env(safe-area-inset-bottom))]",
-        )}>
+        <div
+          className="fixed inset-x-2 z-40 mx-auto max-w-2xl rounded-2xl border border-line bg-surface/98 p-3 shadow-2xl shadow-black/40 backdrop-blur animate-slide-up"
+          // Stack above whatever floats at the bottom (music strip, read-aloud
+          // bar): both publish their height, so this never covers them.
+          style={{ bottom: "calc(var(--bgm-bar-height, 0px) + var(--tts-bar-height, 0px) + 1.5rem + env(safe-area-inset-bottom))" }}
+        >
           <div className="flex items-start gap-2">
             <p className="line-clamp-2 min-w-0 flex-1 text-xs leading-5 text-muted">“{selection.quote}”</p>
             {/* Start TTS from selected paragraph */}
@@ -1348,12 +1375,13 @@ export function ReaderPage() {
       ) : null}
 
       {tts.state !== "idle" ? (
-        <div className={cn(
+        <div ref={ttsBarRef} className={cn(
           // Geometry must match MusicPlayer's in-reader branch (inset-x-3 +
-          // max-w-3xl) so both floating bars share the same width; when the
-          // BGM strip is visible its top edge sits at ~5.75rem, hence 6rem.
+          // max-w-3xl) so both floating bars share the same width. The music
+          // strip publishes its height; this bar always stacks on top of it
+          // (0px when there is no music), so anything above uses one formula.
           "fixed inset-x-3 z-30 mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-2xl shadow-black/30 backdrop-blur animate-slide-up",
-          musicTrackId ? "bottom-[calc(var(--bgm-bar-height,0px)+1rem+env(safe-area-inset-bottom))]" : "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]",
+          "bottom-[calc(var(--bgm-bar-height,0px)+0.75rem+env(safe-area-inset-bottom))]",
         )}>
           <button className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={tts.toggle} aria-label={tts.state === "playing" ? "Tạm dừng đọc" : "Tiếp tục đọc"}>
             {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="ml-0.5 h-4 w-4" />}

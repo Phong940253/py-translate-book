@@ -215,3 +215,56 @@ hiện ra chậm và nhạt trong đúng khoảnh khắc người dùng cần th
 Canh bằng `frontend/tests/reader-tts-highlight.e2e.mjs`: (1) đoạn đang đọc có nền
 alpha ≥ 0,15, có viền inset, padding 4px 8px, và card đi theo playhead (đoạn trước
 mất class); (2) dừng đọc xoá cả card lẫn dấu câu.
+
+## Bôi đen & thanh công cụ highlight (3 lỗi người dùng báo)
+
+### 13. Chọn nhiều đoạn thì thanh highlight không hiện (P0, đã sửa)
+
+`selectionInfo()` trong `frontend/src/features/reader/readerDom.ts` chỉ tìm block
+qua `blockMap.byElement.get(range.commonAncestorContainer)`. Khi vùng chọn vắt qua
+hai `<p>`, node chung là `.rd-content` (hoặc `body`) — không có trong map — nên hàm
+trả `null` và toolbar không bao giờ mở.
+
+Sửa: duyệt mọi block mà range giao (`range.intersectsNode`), cắt mỗi block theo
+offset đầu/cuối, và trả về **một `parts[]` cho mỗi đoạn** thay vì một `quote` duy
+nhất. Lưu nhiều đoạn bằng một quote dài là không tái hiện được: một offset trong
+container sẽ trỏ sai chỗ sau khi chương được render lại, nên phần highlight sẽ
+lệch hoặc mất.
+
+- `webui/reader_anns.py`: `_ann_parts()` chuẩn hoá `parts` (≤ 24 đoạn, mỗi đoạn
+  ≤ 500 ký tự, `pre`/`post` ≤ 80), `quote` cấp ngoài thành chuỗi hiển thị
+  (≤ 4 000) và `item`/`pre`/`post` trỏ về đoạn đầu/cuối — client cũ vẫn đọc được.
+  Annotation cũ không có `parts` vẫn hoạt động như trước.
+- `applyAnnotations()` vẽ từng phần bằng `findQuote()` + `data-ann` chung một id,
+  nên bấm vào bất kỳ đoạn nào cũng mở đúng annotation đó.
+
+### 14. Thanh highlight đè lên thanh đọc và thanh nhạc (P0, đã sửa)
+
+Thanh chọn màu là `position:fixed` ở đáy, và trước đây đoán vị trí bằng biến
+`--bgm-bar-height` cộng một hằng số `6.2rem` cho thanh đọc — sai mỗi khi thanh đọc
+cao/thấp khác đi hoặc khi có cả hai thanh.
+
+Sửa: thanh đọc cũng công bố chiều cao của nó (`ttsBarRef` + `ResizeObserver` →
+`--tts-bar-height`, xoá khi thanh biến mất), thanh đọc luôn xếp trên thanh nhạc
+(`bottom: calc(var(--bgm-bar-height,0px) + 0.75rem + env(safe-area-inset-bottom))`),
+và thanh chọn dùng một công thức duy nhất:
+`calc(var(--bgm-bar-height,0px) + var(--tts-bar-height,0px) + 1.5rem + env(safe-area-inset-bottom))`.
+
+Đo bằng `frontend/tests/reader-selection.e2e.mjs` (test 2): bật đọc, bôi đen, so
+`toolbar.getBoundingClientRect().bottom` với `ttsBar.getBoundingClientRect().top`.
+Phải đo **sau** animation vào (~400 ms): `animate-slide-up` làm thanh thấp hơn vị
+trí cuối 16 px, nên đo giữa animation sẽ báo "đè" một cách sai.
+
+### 15. Trả lại bảng màu highlight cũ (P1, đã sửa)
+
+Bản React đầu tiên dùng màu Tailwind-400 đậm (`rgba(250,204,21,.32)`,
+`rgba(52,211,153,.30)`, `rgba(96,165,250,.30)`, `rgba(244,114,182,.30)`) — chói
+trên nền giấy tối và mỏi mắt sau vài trang.
+
+Lấy lại đúng palette của reader server-render cũ (`webui/reader.py` trước khi bị
+xoá): vàng `rgb(255 214 91 / .55)`, xanh lá `rgb(120 220 140 / .45)`, xanh dương
+`rgb(110 180 255 / .45)`, hồng `rgb(255 140 200 / .45)`, kèm `border-radius:3px;
+padding:1px 0; box-decoration-break:clone` (đánh dấu trải qua dòng vẫn liền mạch).
+
+Canh bằng test 3 của `reader-selection.e2e.mjs`: computed background phải đúng
+`rgba(255, 214, 91, 0.55)`, radius `3px`, padding `1px 0px`.

@@ -237,74 +237,107 @@ export function findQuote(
   return null;
 }
 
+/** An annotation selected across paragraphs is stored as one quote per block
+ *  (`parts`); older annotations have a single quote at the top level. */
+export function annotationParts(annotation: Annotation): SelectionPart[] {
+  const parts = (annotation as Annotation & { parts?: SelectionPart[] }).parts;
+  if (Array.isArray(parts) && parts.length) {
+    return parts
+      .filter((part) => part && typeof part.quote === "string" && part.quote.trim())
+      .map((part) => ({
+        item: typeof part.item === "number" ? part.item : null,
+        quote: part.quote,
+        pre: part.pre || "",
+        post: part.post || "",
+      }));
+  }
+  return [{ item: annotation.item ?? null, quote: annotation.quote, pre: annotation.pre || "", post: annotation.post || "" }];
+}
+
 export function applyAnnotations(frame: HTMLIFrameElement | null, annotations: Annotation[], blockMap: BlockMap, chapter: number) {
   const doc = frame?.contentDocument;
   if (!doc) return;
   clearMarks(doc, "rd-ann-mark");
   for (const annotation of annotations) {
     if (annotation.ch !== chapter) continue;
-    const found = findQuote(blockMap, annotation);
-    if (!found) continue;
-    const range = rangeForSpan(found.element, found.start, found.end);
-    if (!range) continue;
-    const span = wrapRange(range, `rd-ann-mark rd-ann-${annotation.color}`, annotation.id);
-    if (span && annotation.note) span.title = annotation.note;
+    for (const part of annotationParts(annotation)) {
+      const found = findQuote(blockMap, { ...annotation, item: part.item, quote: part.quote, pre: part.pre, post: part.post });
+      if (!found) continue;
+      const range = rangeForSpan(found.element, found.start, found.end);
+      if (!range) continue;
+      const span = wrapRange(range, `rd-ann-mark rd-ann-${annotation.color}`, annotation.id);
+      if (span && annotation.note) span.title = annotation.note;
+    }
   }
 }
 
+export type SelectionPart = { item: number | null; quote: string; pre: string; post: string };
+
+/** Index in `map.text` of a DOM boundary inside the block. */
+function offsetIndexFor(map: TextMap, container: Node, offset: number, isEnd: boolean) {
+  let best = isEnd ? map.positions.length : 0;
+  for (let index = 0; index < map.positions.length; index += 1) {
+    const position = map.positions[index];
+    if (position.node !== container) continue;
+    if (!isEnd && position.offset >= offset) {
+      best = index;
+      break;
+    }
+    if (isEnd && position.offset + 1 > offset) {
+      best = index;
+      break;
+    }
+  }
+  return best;
+}
+
+/** The current selection as one part per block it touches.
+ *
+ *  A selection that spans paragraphs has its common ancestor above the blocks
+ *  (`.rd-content`/`body`), so looking only at `commonAncestorContainer` found no
+ *  block and the toolbar never appeared. Walking every block the range
+ *  intersects gives one quote per paragraph instead, which is also what has to
+ *  be saved: an annotation drawn from a single offset into the container would
+ *  come back in the wrong place after the chapter is re-rendered. */
 export function selectionInfo(frame: HTMLIFrameElement | null, blockMap: BlockMap) {
   const doc = frame?.contentDocument;
   const selection = doc?.getSelection();
   if (!doc || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
-  const node = range.commonAncestorContainer;
-  const element = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as HTMLElement | null;
-  let block: HTMLElement | null = null;
-  let item: number | null = null;
-  let cursor: HTMLElement | null = element;
-  while (cursor && cursor !== doc.body) {
-    const found = blockMap.byElement.get(cursor);
-    if (found != null) {
-      block = cursor;
-      item = found;
-      break;
-    }
-    cursor = cursor.parentElement;
+
+  const ordered = Array.from(blockMap.byElement.entries()).sort((a, b) => {
+    const relation = a[0].compareDocumentPosition(b[0]);
+    return relation & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
+  const parts: SelectionPart[] = [];
+  for (const [element, item] of ordered) {
+    if (!range.intersectsNode(element)) continue;
+    const map = textMapOf(element);
+    const start = element.contains(range.startContainer)
+      ? offsetIndexFor(map, range.startContainer, range.startOffset, false)
+      : 0;
+    const end = element.contains(range.endContainer)
+      ? offsetIndexFor(map, range.endContainer, range.endOffset, true)
+      : map.text.length;
+    if (end <= start) continue;
+    const raw = map.text.slice(start, end);
+    const quote = raw.trim();
+    if (!quote) continue;
+    const from = start + raw.indexOf(quote);
+    parts.push({
+      item,
+      quote,
+      pre: map.text.slice(Math.max(0, from - 30), from),
+      post: map.text.slice(from + quote.length, from + quote.length + 30),
+    });
   }
-  if (!block) return null;
-  const map = textMapOf(block);
-  const indexFor = (container: Node, offset: number, isEnd: boolean) => {
-    let best = isEnd ? map.positions.length : 0;
-    for (let index = 0; index < map.positions.length; index += 1) {
-      const position = map.positions[index];
-      if (position.node === container) {
-        if (!isEnd && position.offset >= offset) { best = index; break; }
-        if (isEnd && position.offset + 1 > offset) { best = index; break; }
-      }
-    }
-    return best;
-  };
-  let start = indexFor(range.startContainer, range.startOffset, false);
-  let end = indexFor(range.endContainer, range.endOffset, true);
-  if (end <= start) {
-    const raw = normalize(selection.toString());
-    const at = map.text.indexOf(raw);
-    if (at >= 0) {
-      start = at;
-      end = at + raw.length;
-    }
-  }
-  let quote = map.text.slice(start, end).trim();
-  if (!quote) return null;
-  if (quote !== map.text.slice(start, end)) {
-    start += map.text.slice(start, end).indexOf(quote);
-    end = start + quote.length;
-  }
+  if (!parts.length) return null;
   return {
-    item,
-    quote,
-    pre: map.text.slice(Math.max(0, start - 30), start),
-    post: map.text.slice(end, end + 30),
+    item: parts[0].item,
+    quote: parts.map((part) => part.quote).join("\n"),
+    pre: parts[0].pre,
+    post: parts[parts.length - 1].post,
+    parts,
     rect: range.getBoundingClientRect(),
   };
 }
@@ -312,11 +345,16 @@ export function selectionInfo(frame: HTMLIFrameElement | null, blockMap: BlockMa
 export const READER_MARK_CSS = `
 .rd-tts-active{padding:4px 8px;margin-left:-8px;margin-right:-8px;background:rgb(127 145 255 / .20);box-shadow:inset 3px 0 0 #6f8cff;border-radius:5px}
 .rd-tts-sent{background:rgba(250,204,21,.45);border-radius:2px;box-shadow:0 0 0 1px rgba(250,204,21,.25)}
-.rd-ann-mark{background:rgba(250,204,21,.28);border-radius:2px;cursor:pointer}
-.rd-ann-yellow{background:rgba(250,204,21,.32)}
-.rd-ann-green{background:rgba(52,211,153,.30)}
-.rd-ann-blue{background:rgba(96,165,250,.30)}
-.rd-ann-pink{background:rgba(244,114,182,.30)}
+/* Annotation palette, restored from the server-rendered reader (webui/reader.py
+   before the React rewrite): warm, low-saturation bands that stay readable on a
+   dark page. The brighter Tailwind shades used by the first React pass
+   (yellow-400 32%, emerald-400 30%, blue-400 30%, pink-400 30%) glowed against
+   the reader background and hurt after a few pages. */
+.rd-ann-mark{border-radius:3px;padding:1px 0;cursor:pointer;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.rd-ann-yellow{background:rgb(255 214 91 / .55)}
+.rd-ann-green{background:rgb(120 220 140 / .45)}
+.rd-ann-blue{background:rgb(110 180 255 / .45)}
+.rd-ann-pink{background:rgb(255 140 200 / .45)}
 .rd-qhit{background:rgba(96,165,250,.5);border-radius:2px}
 .rd-qhit-current{background:rgba(250,204,21,.65);box-shadow:0 0 0 1px rgba(250,204,21,.45)}
 .rd-fnmark{background:rgba(45,212,191,.28);border-radius:3px;box-shadow:0 0 0 1px rgba(45,212,191,.4)}

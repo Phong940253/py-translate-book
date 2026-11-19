@@ -536,6 +536,16 @@ export type ReaderSearchHit = {
   }>;
 };
 
+/** One paragraph of an annotation. A highlight selected across paragraphs is
+ *  stored as several parts, because the single `quote` cannot be located again
+ *  in the re-rendered chapter. */
+export type AnnotationPart = {
+  item?: number | null;
+  quote: string;
+  pre?: string;
+  post?: string;
+};
+
 export type Annotation = {
   id?: string;
   ch: number;
@@ -543,6 +553,7 @@ export type Annotation = {
   quote: string;
   pre?: string;
   post?: string;
+  parts?: AnnotationPart[];
   color: "yellow" | "green" | "blue" | "pink";
   note?: string;
   created?: number;

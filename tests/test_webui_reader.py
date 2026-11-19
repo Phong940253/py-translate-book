@@ -275,6 +275,65 @@ class ReaderTests(WebUITestCase):
         )
         self.assertEqual(r.status_code, 400)
 
+    def test_annotation_across_paragraphs_keeps_one_part_per_block(self):
+        path = self._reader_epub("_test_reader_ann_parts.epub")
+        sidecar = os.path.splitext(path)[0] + ".ann.json"
+        self.addCleanup(lambda: os.path.exists(sidecar) and os.remove(sidecar))
+
+        parts = [
+            {"item": 1, "quote": "Đoạn thứ nhất", "pre": "", "post": " có chữ"},
+            {"item": 2, "quote": "Đoạn thứ hai", "pre": "khác. ", "post": ""},
+        ]
+        r = self.client.post(
+            "/api/reader/annotations",
+            json={
+                "path": path,
+                "ann": {"ch": 1, "quote": "Đoạn thứ nhất\nĐoạn thứ hai", "parts": parts, "color": "yellow"},
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+        ann = r.get_json()
+        self.assertEqual(len(ann["parts"]), 2)
+        self.assertEqual([part["item"] for part in ann["parts"]], [1, 2])
+        # Legacy fields point at the edges so an older client still works.
+        self.assertEqual(ann["item"], 1)
+        self.assertEqual(ann["quote"], "Đoạn thứ nhất\nĐoạn thứ hai")
+
+        # Unknown keys inside a part are dropped, and empty parts are skipped.
+        r = self.client.post(
+            "/api/reader/annotations",
+            json={
+                "path": path,
+                "ann": {
+                    "ch": 1,
+                    "quote": "x",
+                    "parts": [
+                        {"item": 1, "quote": "một", "junk": "dropped"},
+                        {"item": 2, "quote": "   "},
+                        {"item": 3, "quote": "ba"},
+                    ],
+                },
+            },
+        )
+        self.assertEqual(r.status_code, 201)
+        ann = r.get_json()
+        self.assertEqual([part["quote"] for part in ann["parts"]], ["một", "ba"])
+        self.assertNotIn("junk", ann["parts"][0])
+
+        # A long multi-paragraph selection is not refused for exceeding the
+        # single-quote cap: each part is capped instead.
+        long_parts = [{"item": i, "quote": "c" * 400} for i in range(6)]
+        r = self.client.post(
+            "/api/reader/annotations",
+            json={"path": path, "ann": {"ch": 1, "quote": "dài", "parts": long_parts}},
+        )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(len(r.get_json()["parts"]), 6)
+
+        # Still one annotation, still deletes by id.
+        r = self.client.get("/api/reader/annotations?path=" + path)
+        self.assertEqual(len(r.get_json()["anns"]), 3)
+
     def test_reader_chapter_errors_are_json(self):
         path = self._reader_epub("_test_reader_bad.epub")
         r = self.client.get("/api/reader/chapter?path=" + path + "&n=42")
