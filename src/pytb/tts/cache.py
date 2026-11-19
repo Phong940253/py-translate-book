@@ -626,7 +626,7 @@ class TTSChapterCache:
         ``samples / sr``. One (voice, hash) query per paragraph — index seeks,
         a few ms for a whole chapter.
         """
-        texts = list(texts)
+        pairs = [(int(i), t) for i, t in texts]
         with self._lock:
             self._ensure_ready_locked()
             row = self._db.execute(
@@ -637,7 +637,7 @@ class TTSChapterCache:
             if row is None or not self._bundle_present_locked(row[0]):
                 return None
             rows = {}
-            for index, text in enumerate(texts):
+            for index, text in pairs:
                 if not text:
                     continue
                 hit = self._db.execute(
@@ -651,7 +651,7 @@ class TTSChapterCache:
         items = []
         missing = []
         sr = None
-        for index, text in enumerate(texts):
+        for index, text in pairs:
             hit = rows.get(index)
             pieces = _unpack_parts(hit[3]) if hit else []
             if not hit or not pieces:

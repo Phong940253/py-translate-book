@@ -116,7 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 54 pass / 2 fail, ~110 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 55 pass / 3 fail, ~120 s
 # (2 fail = AudioLines; layout-shift có thể flake dưới tải; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
@@ -361,6 +361,23 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - **`Content-Length` của file ảo phải bằng tổng byte thật.** Cửa sổ `end` là
   inclusive còn biên block là exclusive; lệch một byte mỗi đoạn làm browser
   dừng sớm (~9 kB ở chương 370) — nhìn y như "audio bị cắt".
+- **`items[].i` phải là index của *document item*, không phải thứ tự đoạn.** Reader
+  đánh số item theo cả mảng `items` (`buildBlockMap` dùng `index` của `items`), nên
+  nếu server đếm riêng các đoạn `type == "p"` thì chỉ số lệch; click vào một đoạn
+  gần cuối chương sẽ không khớp item nào và `items[0]` được chọn → **đọc lại từ đầu
+  chương**. `pytb/tts/chapter_audio.py` lấy `enumerate(doc.chapter(ch)["items"])`.
+- **Không bao giờ fallback về `items[0]` khi seek.** Dùng phần tử cuối
+  (`items[items.length - 1]`) — "không có đoạn đó trong bundle" phải phát gần chỗ
+  người dùng bấm, không phải ở đầu chương. Tương tự, `playFrom` phải lùi về đoạn
+  trước khi `paragraphAt` trả `null` (bôi đen ở blockquote/footnote cuối chương),
+  thay vì `index ?? 0`.
+- **Seek chỉ tin được sau `loadedmetadata` của *nguồn mới*.** Một `readyState >= 1`
+  còn sót từ nguồn trước làm seek rơi vào media cũ và bị reset khi media mới load
+  xong → phát từ 0. Vì vậy `playBundle` luôn `pause` + bỏ `src` + `load()` trước,
+  và giữ `pending` để re-seek (tối đa 40 lần) đồng thời **không** cập nhật card
+  theo `currentTime` cho tới khi element thật sự nằm ở đó.
+- **iOS/Safari bỏ qua `currentTime = x` ngoài user gesture** → thêm `#t=<giây>` vào
+  `src` như lần seek thứ hai (mốc này theo sample nên sớm vài %; seek JS sửa lại).
 - **Engine lạnh thì không `fill` được**: `chapter_audio(fill=…)` trả nguyên
   `missing` khi `state != "ready"`, và frontend rơi về stream. Muốn đo đường
   liền mạch thật thì phải có engine ấm (hoặc dùng số đo đã ghi trong
@@ -373,13 +390,14 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **613 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **54 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
+  e2e **55 pass / 3 fail** (2 AudioLines + `layout-shift` dưới tải, chạy
+  `--test-concurrency=4`).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 54 pass / 2 fail; dưới tải nặng
+  Chromium không có tiếng) — trần mong đợi là 55 pass / 2 fail; dưới tải nặng
   `layout-shift.e2e.mjs` báo route `music` shift 0,135 (một `div.space-y-5` chuyển
   từ 358×124 xuống 0×0 — chunk lazy của route bị thay thế), chạy riêng thì 0.
   Chạy full song

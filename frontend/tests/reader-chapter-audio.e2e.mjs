@@ -135,6 +135,8 @@ async function startReading(page) {
   await page.getByRole("button", { name: "Đọc aloud / TTS" }).first().click();
   await page.waitForSelector('[role="dialog"]');
   await page.locator('[role="dialog"]').last().getByRole("button", { name: "Đọc chương" }).click();
+  // The panel is a side sheet: leaving it open covers the selection toolbar.
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => {
     const doc = document.querySelector("iframe")?.contentDocument;
     return Boolean(doc?.querySelector(".rd-tts-active"));
@@ -200,6 +202,9 @@ test("a chapter with no bundle falls back to the sentence stream", async (t) => 
   // arrives, so two distinct URLs are fine — a repeat of the same one is not).
   const probes = requests.filter((url) => url.includes("meta=1"));
   assert.equal(new Set(probes).size, probes.length, "the timing probe is repeated for the same chapter");
+  for (let i = 0; i < 100 && !requests.includes("STREAM"); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   assert.ok(requests.includes("STREAM"), "the sentence stream takes over");
 });
 
@@ -215,4 +220,74 @@ test("stopping during a bundled chapter does not advance it", async (t) => {
   await page.getByRole("button", { name: "Dừng đọc" }).first().click();
   await page.waitForTimeout(10_000);
   assert.match(page.url(), /[?&]n=1(&|$)/, `the reader moved to another chapter: ${page.url()}`);
+});
+
+/** Select a few characters inside one paragraph of the reader iframe. */
+async function selectParagraph(page, index) {
+  await page.evaluate((which) => {
+    const doc = document.querySelector("iframe").contentDocument;
+    const paragraph = doc.querySelectorAll("p")[which];
+    const walker = doc.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    const node = walker.nextNode();
+    const range = doc.createRange();
+    range.setStart(node, 4);
+    range.setEnd(node, Math.max(6, node.length - 4));
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  }, index);
+  await page.waitForFunction(() => Boolean(document.querySelector('button[aria-label="Đọc từ đây"]')), null, {
+    timeout: 10000,
+  });
+  // The toolbar slides up (180 ms, opacity 0 → 1); clicking mid-animation is
+  // refused by Playwright and would be a mis-click for a user too.
+  await page.waitForTimeout(400);
+}
+
+test("\"Đọc từ đây\" starts at that paragraph, not at the top of the chapter", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+
+  // Third paragraph: 3 s per paragraph in the synthetic bundle, so a playback
+  // from the top would put the card on the first paragraph within a second.
+  await selectParagraph(page, 2);
+  await page.getByRole("button", { name: "Đọc từ đây" }).click();
+  await page.waitForFunction(() => {
+    const doc = document.querySelector("iframe")?.contentDocument;
+    return Boolean(doc?.querySelector(".rd-tts-active"));
+  }, null, { timeout: 15000 });
+
+  const activeText = () =>
+    page.evaluate(() => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      return (doc?.querySelector(".rd-tts-active")?.textContent || "").slice(0, 20);
+    });
+  assert.equal(await activeText(), PARAGRAPHS[2].slice(0, 20), "the card is not on the selected paragraph");
+  // Staying there is the real check: a dropped seek snaps back to paragraph 1
+  // as soon as the first timeupdate arrives.
+  await page.waitForTimeout(1500);
+  assert.equal(await activeText(), PARAGRAPHS[2].slice(0, 20), "playback restarted from the top of the chapter");
+});
+
+test("\"Đọc từ đây\" after the source is already loaded still seeks", async (t) => {
+  // The first version seeked as soon as `readyState` looked ready, which is
+  // stale while the previous chapter's media is still in the element: the seek
+  // was applied to nothing and playback started at the top.
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+  await startReading(page);
+  await page.waitForTimeout(600);
+
+  await selectParagraph(page, 2);
+  await page.getByRole("button", { name: "Đọc từ đây" }).click();
+  await page.waitForTimeout(1500);
+  const activeText = () =>
+    page.evaluate(() => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      return (doc?.querySelector(".rd-tts-active")?.textContent || "").slice(0, 20);
+    });
+  assert.equal(await activeText(), PARAGRAPHS[2].slice(0, 20), "the card is on the first paragraph, not the clicked one");
 });

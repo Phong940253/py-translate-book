@@ -500,51 +500,13 @@ class TTSEngine:
     def chapter_audio(self, doc, ch: int, voice=None, fill: int = 0):
         """One playable file for a whole cached chapter, with paragraph timing.
 
-        Read-aloud survives the screen going off only when a media element owns
-        one continuous source: chaining one blob per sentence means the element
-        stops between sentences, and Chrome freezes the page around that gap
-        after a few minutes hidden. The disk bundle is exactly that continuous
-        source, and it is an MP3 at ~220 kbps instead of 48 kHz WAV.
-
-        Returns ``None`` when the chapter is not cached, else a dict with
-        ``path``/``sr``/``items`` (see ``TTSChapterCache.chapter_audio``) or the
-        list of paragraphs the bundle is missing.
-
-        ``fill`` renders up to that many missing paragraphs first: the cache
-        always ends up a few paragraphs short of a chapter (a paragraph that was
-        edited, a render that failed, a piece count that changed), and without
-        filling, the continuous-source path would practically never apply.
-        More missing than that means the chapter was never pre-rendered — the
-        caller falls back to the sentence stream, which writes itself through
-        as it plays, so the *next* play of that chapter gets a bundle.
+        The reader plays a chapter from one continuous source so the audio
+        survives the screen going off; see ``pytb.tts.chapter_audio`` for the
+        details and for ``fill``.
         """
-        if self.disk is None:
-            return None
-        voice = self.resolve_voice(voice)
-        book = os.path.basename(getattr(doc, "path", "") or "")
-        texts = []
-        for it in doc.chapter(ch)["items"]:
-            if not isinstance(it, dict) or it.get("type") != "p":
-                continue
-            texts.append(_collapse(it.get("text") or "")[:MAX_TEXT])
-        info = self.disk.chapter_audio(book, voice, int(ch), texts)
-        if not info or "missing" not in info:
-            return info
-        missing = [i for i in info["missing"] if texts[i]]
-        if not fill or not missing or len(missing) > fill:
-            return info
-        if self.state != "ready":
-            return info
-        self._book_ctx = (book, int(ch))
-        for index in missing:
-            try:
-                for _header, _wav in self.synthesize_stream(texts[index], voice):
-                    pass
-            except (RuntimeError, OSError, ValueError):
-                # A fill never breaks playback: whatever is missing stays
-                # missing and the caller streams those paragraphs instead.
-                return self.disk.chapter_audio(book, voice, int(ch), texts)
-        return self.disk.chapter_audio(book, voice, int(ch), texts)
+        from .chapter_audio import chapter_audio as build
+
+        return build(self, doc, ch, voice=voice, fill=fill)
 
     def inspect_cache(self, doc, ch: int, voice=None) -> dict:
         """Fill state of one chapter: planned pieces vs. bundled paragraphs."""

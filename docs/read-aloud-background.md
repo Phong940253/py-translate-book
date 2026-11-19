@@ -140,6 +140,16 @@ Bốn điều học được, ghi lại để lần sau không phải đo lại:
    `audio.duration / meta.total` (sai số còn lại ~1 paragraph ở cuối chương), thay
    vì tin tuyệt đối vào sample.
 
+**"Đọc từ đây" trên đường bundle.** Nút này gửi index của block người dùng bôi đen;
+reader đánh số item theo cả mảng `items` (tiêu đề chương cũng là một item), nên
+`items[].i` của route phải là **index trong mảng items**, không phải thứ tự đoạn —
+lệch một chỗ là click vào đoạn cuối không khớp gì và chương phát lại từ đầu. Seek
+được đặt sau `loadedmetadata` của *nguồn mới* (một `readyState` cũ làm seek rơi vào
+media trước), giữ lại bằng `pending` cho tới khi `currentTime` thật sự ở đó, và có
+thêm `#t=<giây>` trong URL vì iOS bỏ qua `currentTime` ngoài user gesture. Đo trên
+chương 1282 (`学姐别怕，我来保护你`, 5,9 MB): click đoạn 30 → `currentTime` = 109,2 s
+(mốc sample 120,48 × 0,899), card nhảy đúng đoạn 31 rồi sang 32 khi phát tiếp.
+
 Chương thiếu ≤ 12 paragraph thì engine **render nốt** trước khi trả lời
 (`chapter_audio(..., fill=12)`, ~0,5 s/paragraph, một lần cho mỗi chương); thiếu
 nhiều hơn thì coi như chưa pre-render và rơi về stream WAV — mà stream tự ghi vào

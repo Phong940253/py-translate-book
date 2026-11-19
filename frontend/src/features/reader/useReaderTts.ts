@@ -384,7 +384,11 @@ export function useReaderTts({
           return;
         }
         const items = meta.items;
-        const first = items.find((item) => item.i >= fromIndex) || items[0];
+        // Clamp instead of falling back to the first paragraph: a clicked
+        // paragraph that the bundle does not contain (silence-only line, a
+        // paragraph rendered earlier under another index) must start at the
+        // nearest cached one after it, never at the top of the chapter.
+        const first = items.find((item) => item.i >= fromIndex) || items[items.length - 1];
         const sr = meta.sr || 1;
         // The manifest's sample counts are not the decoder's exact lengths
         // (each paragraph is its own MP3), so boundaries are scaled by the real
@@ -396,8 +400,24 @@ export function useReaderTts({
         };
         let lastItem = -1;
         let lastPart = -1;
+        // Where playback has to start, in the element's own seconds. A seek set
+        // before the media is seekable is dropped silently, and the chapter then
+        // plays from the top — which is what "Đọc từ đây" looked like. Until the
+        // element actually sits there, the card must not follow currentTime
+        // either, or it snaps back to the first paragraph.
+        let pending: number | null = null;
+        let pendingTries = 0;
         const onTime = () => {
           if (token !== tokenRef.current) return;
+          if (pending != null) {
+            const away = Math.abs(audio.currentTime - pending);
+            if (away > 0.75) {
+              pendingTries += 1;
+              if (pendingTries < 40) audio.currentTime = pending;
+              return;
+            }
+            pending = null;
+          }
           const estimated = audio.currentTime / (scale() || 1);
           let low = 0;
           let high = items.length - 1;
@@ -460,33 +480,49 @@ export function useReaderTts({
           cleanup();
           resolve("failed");
         };
+        // Drop the previous source first: a leftover `readyState` made the
+        // "metadata already here" shortcut fire before this chapter existed, so
+        // every "Đọc từ đây" seek was applied to the old (or no) media and the
+        // chapter started from the top.
+        audio.pause();
+        audio.removeAttribute("src");
+        audio.load();
         audio.addEventListener("timeupdate", onTime);
         audio.addEventListener("ended", onEnded);
         audio.addEventListener("error", onError);
         playResolveRef.current = interrupted;
         audio.preservesPitch = true;
         audio.playbackRate = rateRef.current;
-        audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null);
-        // Position only once the duration is known, otherwise the seek lands at
-        // 0 and the chapter restarts from the top.
         const begin = () => {
-          audio.removeEventListener("loadedmetadata", begin);
           if (token !== tokenRef.current) {
             cleanup();
             resolve("failed");
             return;
           }
-          audio.currentTime = first.start * scale();
+          const at = first.start * scale();
+          pending = at;
+          pendingTries = 0;
+          audio.currentTime = at;
           setState("playing");
           setCurrentItem(first.i);
-          onTime();
+          highlightParagraph(
+            frameRef.current?.contentDocument,
+            blocksRef.current.byItem.get(first.i) || null,
+            autoScrollRef.current && document.visibilityState === "visible",
+          );
           void audio.play().catch(() => {
             cleanup();
             resolve("failed");
           });
         };
-        if (audio.readyState >= 1) begin();
-        else audio.addEventListener("loadedmetadata", begin);
+        audio.addEventListener("loadedmetadata", begin, { once: true });
+        // The media fragment is a second chance at the same seek: Safari (and
+        // iOS in particular) drops a `currentTime` write that is not inside a
+        // user gesture, and the chapter then plays from the top. The estimate
+        // here is sample-based (a few percent early), and `begin` corrects it
+        // once the element reports its real duration.
+        const startAt = first.start > 0 ? `#t=${first.start.toFixed(2)}` : "";
+        audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null) + startAt;
       }),
     [blocksRef, frameRef, path, setCurrentItem],
   );
@@ -503,6 +539,20 @@ export function useReaderTts({
     setState("loading");
     try {
       let index = paragraphAt(first);
+      if (index == null) {
+        // A selection in a trailing block (a quote or a footnote after the last
+        // paragraph) matched no paragraph, and `index ?? 0` then started the
+        // whole chapter from the top. Walk back to the nearest paragraph; if
+        // there is none, stay silent like the sentence path always did.
+        for (let back = Math.min(first, itemsNow.length - 1); back >= 0; back -= 1) {
+          const item = itemsNow[back];
+          if (item?.type === "p" && item.text?.trim()) {
+            index = back;
+            break;
+          }
+        }
+      }
+      if (index == null) return;
 
       // Prefer the chapter's cached bundle: one continuous source that keeps
       // playing while the screen is off (see playBundle). A cold chapter, a
@@ -512,7 +562,7 @@ export function useReaderTts({
       if (token !== tokenRef.current) return;
       if (meta) {
         setCurrentItem(index);
-        const result = await playBundle(chapterNow, meta, index ?? 0, token);
+        const result = await playBundle(chapterNow, meta, index, token);
         if (token !== tokenRef.current) return;
         if (result === "ended") {
           setState("idle");
