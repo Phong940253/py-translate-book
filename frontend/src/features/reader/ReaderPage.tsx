@@ -232,7 +232,6 @@ export function ReaderPage() {
   const playTrack = usePlayerStore((state) => state.playTrack);
   const setMusicVolume = usePlayerStore((state) => state.setVolume);
   const setBackgroundMode = usePlayerStore((state) => state.setBackgroundMode);
-  const setMusicDucked = usePlayerStore((state) => state.setDucked);
   const toggleBackgroundMode = () => {
     const enabled = !backgroundMode;
     window.dispatchEvent(new CustomEvent("v2-bgm-background-mode", { detail: { enabled } }));
@@ -415,13 +414,6 @@ export function ReaderPage() {
       root.style.removeProperty("--tts-bar-height");
     };
   }, [tts.state]);
-
-  // Read-aloud owns the ears: the BGM drops to a quiet bed instead of playing
-  // at full volume over the narration (and comes back when reading stops).
-  useEffect(() => {
-    setMusicDucked(tts.state !== "idle");
-    return () => setMusicDucked(false);
-  }, [setMusicDucked, tts.state]);
 
   const cacheStatus = useQuery({
     queryKey: ["tts-cache-status"],

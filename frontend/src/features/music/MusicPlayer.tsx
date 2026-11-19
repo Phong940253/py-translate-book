@@ -11,11 +11,6 @@ import { claimMediaOwner, installMediaToggle, registerMediaSource } from "../med
 import { createBackgroundAudioRouter } from "./backgroundAudio.mjs";
 import { t } from "../../lib/i18n";
 
-/** Music that drops to this share of the user volume while the reader speaks:
- *  audible as a bed, quiet enough to hear the narration. The stored volume is
- *  never touched, so leaving read-aloud restores exactly what was chosen. */
-const DUCK_FACTOR = 0.22;
-
 export function MusicPlayer() {
   const audioRef = useRef<HTMLAudioElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -26,8 +21,7 @@ export function MusicPlayer() {
   const track = usePlayerStore(currentTrack);
   const playing = usePlayerStore((state) => state.playing);
   const volume = usePlayerStore((state) => state.volume);
-  const ducked = usePlayerStore((state) => state.ducked);
-  const outVolume = clampVolume(volume * (ducked ? DUCK_FACTOR : 1));
+  const outVolume = clampVolume(volume);
   const loop = usePlayerStore((state) => state.loop);
   const shuffle = usePlayerStore((state) => state.shuffle);
   const backgroundMode = usePlayerStore((state) => state.backgroundMode);

@@ -279,9 +279,11 @@ walk store.
   `claimMediaOwner(id, payload)` (ưu tiên `tts 20 > bgm 10`), release khi unmount,
   và `setMediaOwnerPlaybackState()` cho playing/paused — release mỗi lần
   play/pause sẽ làm notification nhấp nháy.
-- **Nhạc nền bị *duck* (×0,22) chứ không pause khi đọc aloud**: `ducked` là state
-  runtime **không persist** (`playerStore.partialize` không có nó), để reload
-  không bao giờ kẹt nhạc ở 22%.
+- **Nhạc nền KHÔNG bị duck khi đọc aloud** (tính năng cũ đã bỏ theo yêu cầu):
+  `MusicPlayer` dùng thẳng `volume` người dùng chọn, không còn `ducked`/
+  `DUCK_FACTOR` trong `playerStore` hay effect `setMusicDucked` ở `ReaderPage`.
+  Muốn nhạc nhỏ đi khi đọc thì người dùng tự hạ slider — UI không tự sửa âm lượng.
+  Đừng thêm lại: đây là quyết định của user, không phải thiếu sót.
 - **`git commit` thiếu `--no-gpg-sign` sẽ fail** (gpg hỏng trên máy này).
 
 ---

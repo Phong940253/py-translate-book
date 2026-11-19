@@ -59,14 +59,14 @@ Seam đã có sẵn: `frontend/src/features/mediaController.mjs` (registry sourc
   - Metadata gộp: `title` = “Chương 12 — …”, `artist` = “♪ <tên track>” nếu nhạc
     cũng đang phát; khi TTS dừng, nhạc claim lại bình thường.
   - `nexttrack`/`previoustrack`: TTS active → chương ±1; ngược lại → track ±1.
-- **Ducking**: thêm `duck(0.22)` vào `playerStore` (hệ số, **không** ghi đè volume
-  người dùng đã chọn). Khi TTS `playing` → nhạc hạ còn 22% qua đúng fade 250 ms
-  của `backgroundAudio` (`audioRouter.setVolume`); khi TTS `paused`/`idle`/`stop`
-  → trả lại 100%. Slider của người dùng không nhảy.
+- ~~**Ducking**: thêm `duck(0.22)` vào `playerStore`~~ — **đã bỏ** (user yêu cầu
+  nghe BGM ở đúng âm lượng đã chọn khi đọc aloud). Nhạc và giọng đọc phát song song
+  ở volume người dùng đặt; không có hệ số tự động nào, và reload không thể kẹt
+  nhạc ở 22%.
 
 Điều kiện đạt (e2e `reader-bgm-session.e2e.mjs`): (a) nhạc đang phát → bấm Đọc →
-metadata là chương, volume nhạc ≈ 22%; (b) dừng Đọc → metadata về track, volume
-về giá trị người dùng; (c) `pause` trên khoá dừng cả hai và `play` phát lại cả hai;
+metadata là chương, **volume nhạc giữ nguyên** (không duck); (b) dừng Đọc →
+metadata về track, volume vẫn là giá trị người dùng; (c) `pause` trên khoá dừng cả hai và `play` phát lại cả hai;
 (d) TTS idle + bấm `nexttrack` → đổi track, không đổi chương.
 
 ## 3. Thiết kế
@@ -287,8 +287,7 @@ Mỗi phase = một commit xanh: `tsc`, `npm run build`, unit, e2e (mức bình 
   người thắng ghi metadata + `next/previoustrack/seek/stop` + `playbackState`,
   người thua nhận lại ngay khi người thắng release.
 - `MusicPlayer.tsx`: không còn ghi `navigator.mediaSession` trực tiếp; claim `"bgm"`.
-  Volume ra = `volume × (ducked ? 0.22 : 1)`; `ducked` là state **runtime, không
-  persist** (không thể kẹt 22% sau khi reload).
+  Volume ra = `volume` (đúng slider người dùng) — không còn ducking khi TTS đọc.
 - `useReaderTts.ts`: claim `"tts"` suốt thời gian có phiên đọc (playing/loading/paused),
   metadata `"12. <tên sách>"` + `artist` = tác giả, key `next/prev` → chương ±1,
   `seek` → đoạn ±1, `stop` → dừng đọc. `playbackState` cập nhật riêng để pause không
