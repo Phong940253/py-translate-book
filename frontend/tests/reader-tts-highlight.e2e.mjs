@@ -222,3 +222,34 @@ test("stopping clears the card and the sentence mark", async (t) => {
   assert.equal(after.activeText, null, "the paragraph card survived the stop");
   assert.equal(after.sentenceText, null, "the sentence mark survived the stop");
 });
+
+test("the read-aloud bar sits on the music strip with a seam, never sharing an edge", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await openReader(browser, t);
+  await startReading(page);
+
+  // The music strip publishes its own height; pretend it is 64px tall and
+  // check where the read-aloud bar lands. It has to clear the strip by the
+  // shared `--bar-gap` (3px) and the strip's own 0.75rem bottom offset.
+  await page.waitForTimeout(400); // the entry animation slides it up ~16px
+  const geometry = await page.evaluate(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--bgm-bar-height", "64px");
+    const barHeight = Number.parseFloat(getComputedStyle(root).getPropertyValue("--tts-bar-height"));
+    const bar = [...document.querySelectorAll("div.fixed")].find(
+      (el) => Math.abs(el.getBoundingClientRect().height - barHeight) < 1 && String(el.className).includes("z-30"),
+    );
+    if (!bar) return null;
+    const rect = bar.getBoundingClientRect();
+    const stripInset = 12; // 0.75rem
+    return {
+      offset: Math.round((window.innerHeight - rect.bottom) * 100) / 100,
+      gap: Math.round((window.innerHeight - stripInset - 64 - rect.bottom) * 100) / 100,
+    };
+  });
+  await page.evaluate(() => document.documentElement.style.removeProperty("--bgm-bar-height"));
+  assert.ok(geometry, "the read-aloud bar was not found");
+  assert.ok(geometry.gap >= 2 && geometry.gap <= 4, `the two bars should be 2-4px apart, got ${geometry.gap}px`);
+  assert.ok(Math.abs(geometry.offset - 79) < 1, `bar bottom should be 12+64+3=79px from the bottom, got ${geometry.offset}px`);
+});

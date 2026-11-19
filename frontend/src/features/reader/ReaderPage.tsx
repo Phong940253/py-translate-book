@@ -1334,7 +1334,7 @@ export function ReaderPage() {
           className="fixed inset-x-2 z-40 mx-auto max-w-2xl rounded-2xl border border-line bg-surface/98 p-3 shadow-dialog backdrop-blur animate-slide-up"
           // Stack above whatever floats at the bottom (music strip, read-aloud
           // bar): both publish their height, so this never covers them.
-          style={{ bottom: "calc(var(--bgm-bar-height, 0px) + var(--tts-bar-height, 0px) + 1.5rem + env(safe-area-inset-bottom))" }}
+          style={{ bottom: "calc(var(--bgm-bar-height, 0px) + var(--tts-bar-height, 0px) + var(--bar-gap, 3px) + 1.5rem + env(safe-area-inset-bottom))" }}
         >
           <div className="flex items-start gap-2">
             <p className="line-clamp-2 min-w-0 flex-1 text-xs leading-5 text-muted">“{selection.quote}”</p>
@@ -1386,9 +1386,10 @@ export function ReaderPage() {
           // Geometry must match MusicPlayer's in-reader branch (inset-x-3 +
           // max-w-3xl) so both floating bars share the same width. The music
           // strip publishes its height; this bar always stacks on top of it
-          // (0px when there is no music), so anything above uses one formula.
+          // (0px when there is no music) plus `--bar-gap`, so the two rounded
+          // panels get a seam instead of one shared edge.
           "fixed inset-x-3 z-30 mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-float backdrop-blur animate-slide-up",
-          "bottom-[calc(var(--bgm-bar-height,0px)+0.75rem+env(safe-area-inset-bottom))]",
+          "bottom-[calc(var(--bgm-bar-height,0px)+0.75rem+var(--bar-gap,3px)+env(safe-area-inset-bottom))]",
         )}>
           <button className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={tts.toggle} aria-label={tts.state === "playing" ? "Tạm dừng đọc" : "Tiếp tục đọc"}>
             {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="ml-0.5 h-4 w-4" />}

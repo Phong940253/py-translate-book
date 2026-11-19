@@ -116,7 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 50 pass / 2 fail, ~90 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 51 pass / 2 fail, ~90 s
 
 # smoke server mới (KHÔNG đụng cổng 5000)
 cd .. && WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 $PY -m webui.app
@@ -306,6 +306,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - **Không đo vị trí thanh nổi ngay sau khi nó mount.** `animate-slide-up` làm nó
   thấp hơn vị trí cuối ~16 px; đo giữa animation sẽ báo "đè lên thanh đọc" sai.
   Test `reader-selection.e2e.mjs` chờ 400 ms rồi mới đo.
+- **Hai thanh nổi sát nhau phải có khe.** Thanh nhạc ở `0.75rem`, thanh đọc ở
+  `--bgm-bar-height + 0.75rem` — hai mép trùng nhau thành một khối bị kẻ ngang.
+  Dùng `--bar-gap` (3 px) trong cả công thức thanh đọc và thanh bôi đen.
 - **Thanh nổi xếp theo biến chiều cao, không theo hằng số.** `--bgm-bar-height`
   (MusicPlayer) + `--tts-bar-height` (thanh đọc) do chính thanh đó công bố qua
   `ResizeObserver`; thêm thanh thứ ba thì công bố biến thứ ba, đừng cộng `rem`
@@ -343,12 +346,12 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **604 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **50 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
+  e2e **51 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 50 pass / 2 fail. Chạy full song
+  Chromium không có tiếng) — trần mong đợi là 51 pass / 2 fail. Chạy full song
   song (không `--test-concurrency`) thì thỉnh thoảng thêm 1 test timeout bất kỳ
   do tải; đó là flake, không phải regression — chạy lại riêng test đó để xác nhận.

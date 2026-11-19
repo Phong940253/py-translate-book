@@ -9,7 +9,11 @@
 /* Depth. Every surface used to pick its own `shadow-lg shadow-black/10`, which
    reads as flat black on a dark page and as soot on the sepia ones; these three
    levels are tinted per theme instead. */
+/* The gap between two stacked floating bars (music strip, read-aloud bar). They
+   used to meet edge to edge, which read as one tall panel with a stray border
+   across the middle. A seam rather than a margin, so it stays a hairline. */
 :root {
+  --bar-gap: 3px;
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35), 0 1px 3px rgb(0 0 0 / 0.22);
   --shadow-2: 0 6px 18px -6px rgb(0 0 0 / 0.45), 0 2px 6px -2px rgb(0 0 0 / 0.3);
   --shadow-3: 0 22px 48px -18px rgb(0 0 0 / 0.6), 0 6px 16px -8px rgb(0 0 0 / 0.4);

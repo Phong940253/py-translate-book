@@ -349,3 +349,16 @@ vừa để bộ lọc luôn trong tầm tay khi cuộn 4 000 px.
 `--shadow-1/2/3` đặt riêng cho nền tối, nền sáng/sepia (bóng ấm `rgb(76 62 40)`),
 và nền đen; ba class `.shadow-card` / `.shadow-float` / `.shadow-dialog` thay toàn
 bộ `shadow-lg shadow-black/10`, `shadow-2xl`, `shadow-2xl shadow-black/30`.
+
+### 9. Khe 3 px giữa thanh đọc và thanh nhạc (S, đã làm)
+
+Hai thanh nổi trong reader là hai khối `rounded-2xl` có viền, đặt sát nhau: thanh
+nhạc ở `bottom: 0.75rem`, thanh đọc ở `bottom: calc(--bgm-bar-height + 0.75rem)`
+nên chúng dùng chung một mép — trông như một khối cao bị kẻ một đường ngang.
+
+Thêm biến `--bar-gap: 3px` (`index.css`) và cộng vào cả hai công thức:
+thanh đọc `+ var(--bar-gap)` và thanh bôi đen (vốn xếp trên cả hai)
+`+ var(--bar-gap)`. Đo thật: thanh nhạc cao 64 px thì thanh đọc cách đáy 79 px
+(12 + 64 + **3**), khe = **3 px**; không có nhạc thì 15 px (12 + 3).
+Test: `reader-tts-highlight.e2e.mjs` — "the read-aloud bar sits on the music strip
+with a seam, never sharing an edge".
