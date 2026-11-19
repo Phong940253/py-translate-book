@@ -25,7 +25,7 @@ export function SettingsPage() {
     <div className="space-y-6">
       <div>
         <p className="label">{t("Giao diện & ngôn ngữ")}</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{t("Giao diện")}</h1>
+        <h1 className="page-title mt-2">{t("Giao diện")}</h1>
         <p className="mt-2 text-sm leading-6 text-muted">{copy.settings.subtitle}</p>
       </div>
 

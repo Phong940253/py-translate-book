@@ -68,8 +68,8 @@ export function JobsPage() {
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-faint">{t("Hàng đợi")}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink sm:text-3xl">{t("Tất cả job")}</h1>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-faint">{t("Hàng đợi")}</p>
+          <h1 className="page-title mt-1">{t("Tất cả job")}</h1>
           <p className="mt-1 text-sm text-muted">
             {t("{n} job · {running} đang chạy", { n: jobs.length, running: counts.running || 0 })}
           </p>
@@ -155,7 +155,7 @@ export function JobsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-sm font-semibold text-ink">{bookName(job) || job.id}</span>
-                      <span className={cn("rounded-full border px-2 py-0.5 text-[12px] font-medium", jobStatusBadge(job.status))}>
+                      <span className={cn("rounded-full border px-2 py-0.5 text-xs font-medium", jobStatusBadge(job.status))}>
                         {jobStatusLabel(job.status)}
                       </span>
                       {job.params.description ? (

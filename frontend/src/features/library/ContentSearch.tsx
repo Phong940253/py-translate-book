@@ -61,7 +61,7 @@ export function ContentSearch({
         </div>
       </div>
 
-      <p className="text-[12px] leading-5 text-muted">
+      <p className="text-xs leading-5 text-muted">
         {!active
           ? t("Ô tìm phía trên chỉ lọc theo tên sách. Bấm nút này để tìm trong toàn bộ nội dung — sẽ đọc lần lượt từng EPUB nên chạy nền và báo tiến độ.")
           : running
@@ -76,13 +76,13 @@ export function ContentSearch({
           {(data.results ?? []).map((hit) => (
             <li key={`${hit.book_id}-${hit.chapter}`} className="rounded-lg border border-line bg-surface-2/60 p-2">
               <Link
-                className="text-[12px] font-medium text-accent hover:underline"
+                className="text-xs font-medium text-accent hover:underline"
                 to={`/read?path=${encodeURIComponent(hit.path || hit.book_id)}&n=${hit.chapter}`}
                 title={t("Mở sách ở chương này")}
               >
                 {hit.title || hit.book_id} · {t("chương {n}", { n: hit.chapter })}
               </Link>
-              <p className="mt-0.5 line-clamp-2 text-[12px] leading-4 text-muted">{hit.snippet}</p>
+              <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted">{hit.snippet}</p>
             </li>
           ))}
         </ul>

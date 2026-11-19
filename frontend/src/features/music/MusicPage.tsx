@@ -192,7 +192,7 @@ export function MusicPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className="label">Background audio</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{copy.music.title}</h1>
+          <h1 className="page-title mt-2">{copy.music.title}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">{copy.music.subtitle}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -355,13 +355,15 @@ export function MusicPage() {
                     >
                       {selectedTrack && playing ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
                     </button>
-                    <button className="min-w-0 flex-1 text-left" onClick={() => playTrack(track)}>
+                    {/* min-w-24: the row's other controls used to squeeze this
+                        to ~6px on a phone, so the title was invisible. */}
+                    <button className="min-w-24 flex-1 text-left" onClick={() => playTrack(track)}>
                       <div className={cn("truncate text-sm font-semibold", selectedTrack ? "text-accent" : "text-ink")}>{track.title}</div>
                       <div className="mt-0.5 truncate text-xs text-muted">{track.artist || copy.music.local}</div>
                     </button>
-                    <span className="shrink-0 text-xs tabular-nums text-faint">{formatDuration(track.duration)}</span>
+                    <span className="hidden shrink-0 text-xs tabular-nums text-faint sm:block">{formatDuration(track.duration)}</span>
                     <button
-                      className={cn("focus-ring rounded-lg p-2", track.favorite ? "text-danger" : "text-faint hover:text-danger")}
+                      className={cn("focus-ring hidden shrink-0 rounded-lg p-2 sm:block", track.favorite ? "text-danger" : "text-faint hover:text-danger")}
                       onClick={() => updateMutation.mutate({ id: track.id, patch: { favorite: !track.favorite } })}
                       aria-label={track.favorite ? t("Bỏ yêu thích") : t("Yêu thích")}
                     >
@@ -379,8 +381,8 @@ export function MusicPage() {
                         <ListPlus className="h-4 w-4" />
                       </button>
                       {playlistFor === track.id ? (
-                        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-line bg-surface p-1 shadow-2xl">
-                          <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-faint">{t("Playlist của bài này")}</p>
+                        <div role="menu" className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-line bg-surface p-1 shadow-float">
+                          <p className="px-2 py-1 text-xs uppercase tracking-wide text-faint">{t("Playlist của bài này")}</p>
                           {playlists.filter((item) => item.id !== ALL && item.id !== FAVORITES).length ? (
                             playlists
                               .filter((item) => item.id !== ALL && item.id !== FAVORITES)
@@ -405,12 +407,12 @@ export function MusicPage() {
                                     }}
                                   >
                                     <span className="truncate">{t(item.label)}</span>
-                                    <span className="text-[12px]">{member ? "✓" : item.count}</span>
+                                    <span className="text-xs">{member ? "✓" : item.count}</span>
                                   </button>
                                 );
                               })
                           ) : (
-                            <p className="px-2 py-2 text-[12px] text-faint">{t("Chưa có playlist nào.")}</p>
+                            <p className="px-2 py-2 text-xs text-faint">{t("Chưa có playlist nào.")}</p>
                           )}
                           <button
                             type="button"

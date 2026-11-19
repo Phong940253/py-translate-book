@@ -84,6 +84,9 @@ type ReaderSettings = {
   lh: number;
   width: number;
   margin: number;
+  /** Paragraph gap in line-height units, and first-line indent in em. */
+  gap: number;
+  indent: number;
   ls: number;
   align: "left" | "justify";
   family: "serif" | "sans";
@@ -102,6 +105,8 @@ const defaultSettings: ReaderSettings = {
   lh: 1.78,
   width: 760,
   margin: 24,
+  gap: 0.75,
+  indent: 0,
   ls: 0,
   align: "left",
   family: "serif",
@@ -753,6 +758,8 @@ export function ReaderPage() {
     root.style.setProperty("--rd-padx", `${settings.margin}px`);
     root.style.setProperty("--rd-pad-y", `${Math.max(settings.margin, 16)}px`);
     root.style.setProperty("--rd-align", settings.align);
+    root.style.setProperty("--rd-gap", String(settings.gap));
+    root.style.setProperty("--rd-indent", `${settings.indent}em`);
     root.style.setProperty("--rd-ow", settings.breakWords ? "break-word" : "normal");
     root.style.colorScheme = fg && bg && bg.toLowerCase() !== "#f5f6fa" && bg.toLowerCase() !== "#f3ead9" ? "dark" : "light";
     root.classList.toggle("rd-force", settings.overrideFont);
@@ -1182,7 +1189,7 @@ export function ReaderPage() {
         </button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-ink">{meta.title}</div>
-          <div className="hidden truncate text-[12px] text-muted sm:block">
+          <div className="hidden truncate text-xs text-muted sm:block">
             {chapterTitle(meta, chapter)} · {chapter}/{total}
           </div>
         </div>
@@ -1274,7 +1281,7 @@ export function ReaderPage() {
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
-        <div className="min-w-0 flex-1 truncate text-center text-[12px] text-muted">
+        <div className="min-w-0 flex-1 truncate text-center text-xs text-muted">
           {chapterTitle(meta, chapter)} · {chapter}/{total}
         </div>
         <button
@@ -1324,7 +1331,7 @@ export function ReaderPage() {
 
       {selection ? (
         <div
-          className="fixed inset-x-2 z-40 mx-auto max-w-2xl rounded-2xl border border-line bg-surface/98 p-3 shadow-2xl shadow-black/40 backdrop-blur animate-slide-up"
+          className="fixed inset-x-2 z-40 mx-auto max-w-2xl rounded-2xl border border-line bg-surface/98 p-3 shadow-dialog backdrop-blur animate-slide-up"
           // Stack above whatever floats at the bottom (music strip, read-aloud
           // bar): both publish their height, so this never covers them.
           style={{ bottom: "calc(var(--bgm-bar-height, 0px) + var(--tts-bar-height, 0px) + 1.5rem + env(safe-area-inset-bottom))" }}
@@ -1334,7 +1341,7 @@ export function ReaderPage() {
             {/* Start TTS from selected paragraph */}
             {selection.item != null ? (
               <button
-                className="focus-ring flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg bg-accent px-2 text-[12px] font-semibold text-accent-ink transition-transform hover:scale-105 active:scale-95"
+                className="focus-ring flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg bg-accent px-2 text-xs font-semibold text-accent-ink transition-transform hover:scale-105 active:scale-95"
                 onClick={() => {
                   tts.stop();
                   tts.speakFrom(selection.item!);
@@ -1380,7 +1387,7 @@ export function ReaderPage() {
           // max-w-3xl) so both floating bars share the same width. The music
           // strip publishes its height; this bar always stacks on top of it
           // (0px when there is no music), so anything above uses one formula.
-          "fixed inset-x-3 z-30 mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-2xl shadow-black/30 backdrop-blur animate-slide-up",
+          "fixed inset-x-3 z-30 mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2 shadow-float backdrop-blur animate-slide-up",
           "bottom-[calc(var(--bgm-bar-height,0px)+0.75rem+env(safe-area-inset-bottom))]",
         )}>
           <button className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={tts.toggle} aria-label={tts.state === "playing" ? "Tạm dừng đọc" : "Tiếp tục đọc"}>
@@ -1391,7 +1398,7 @@ export function ReaderPage() {
           </button>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium text-ink">{tts.state === "paused" ? "Đã tạm dừng" : tts.state === "loading" ? "Đang chuẩn bị audio…" : "Đang đọc aloud"}</p>
-            <p className="truncate text-[12px] text-muted">Đoạn {currentParagraph || "…"} / {totalParagraphs || "…"} · {chapterTitle(meta, chapter)}</p>
+            <p className="truncate text-xs text-muted">Đoạn {currentParagraph || "…"} / {totalParagraphs || "…"} · {chapterTitle(meta, chapter)}</p>
           </div>
           <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" onClick={() => tts.seek(1)} aria-label={t("Đoạn sau")} title={t("Đoạn sau")}>
             <ChevronRight className="h-4 w-4" />
@@ -1406,7 +1413,7 @@ export function ReaderPage() {
         open={tocOpen}
         onOpenChange={(open) => { setTocOpen(open); if (open) setTocQuery(""); }}
         modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(92vw,25rem)] sm:border-l sm:border-t-0"
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(92vw,25rem)] sm:border-l sm:border-t-0"
         overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
         motion="right"
         drag
@@ -1444,7 +1451,7 @@ export function ReaderPage() {
                         )}
                         onClick={() => { goChapter(item.n); setTocOpen(false); }}
                       >
-                        <span className="mt-0.5 w-8 shrink-0 text-right text-[12px] tabular-nums text-faint">{item.n}</span>
+                        <span className="mt-0.5 w-8 shrink-0 text-right text-xs tabular-nums text-faint">{item.n}</span>
                         <span className="min-w-0">{item.title || `Chương ${item.n}`}</span>
                       </button>
                     </li>
@@ -1458,7 +1465,7 @@ export function ReaderPage() {
       <ReaderPanel
         open={Boolean(footnote)}
         onOpenChange={(open) => { if (!open) closeFootnote(); }}
-        contentClassName="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5"
+        contentClassName="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-dialog outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5"
         overlayClassName="fixed inset-0 z-[70] bg-black/45 backdrop-blur-sm"
         motion="bottom"
         drag
@@ -1482,7 +1489,7 @@ export function ReaderPage() {
         open={ttsOpen}
         onOpenChange={setTtsOpen}
         modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
         overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
         motion="right"
         drag
@@ -1500,7 +1507,7 @@ export function ReaderPage() {
               <section className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="label">{t("Giọng đọc")}</span>
-                  <span className={cn("text-[12px]", tts.status?.state === "ready" ? "text-ok" : "text-warning")}>
+                  <span className={cn("text-xs", tts.status?.state === "ready" ? "text-ok" : "text-warning")}>
                     {tts.status?.state === "ready" ? t("Sẵn sàng") : tts.status?.state === "loading" ? t("Đang nạp model…") : tts.status?.state === "error" ? t("Lỗi model") : t("Chưa nạp")}
                   </span>
                 </div>
@@ -1551,7 +1558,7 @@ export function ReaderPage() {
               <section className="rounded-xl border border-line bg-surface-2/50 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-ink">Cache TTS</h3>
-                  <span className="text-[12px] text-muted">{cacheStatus.data?.disk ? `${formatBytes(cacheStatus.data.disk.bytes || 0)} · ${cacheStatus.data.disk.files || 0} file` : "—"}</span>
+                  <span className="text-xs text-muted">{cacheStatus.data?.disk ? `${formatBytes(cacheStatus.data.disk.bytes || 0)} · ${cacheStatus.data.disk.files || 0} file` : "—"}</span>
                 </div>
                 {inspectCache.data ? (
                   <p className="mt-2 text-xs text-muted">Chương {chapter}: {inspectCache.data.cached}/{inspectCache.data.pieces} đoạn đã có cache.</p>
@@ -1609,7 +1616,7 @@ export function ReaderPage() {
                 {showCachedChapters && chapterCacheQuery.isError ? <p className="mt-2 text-xs text-danger">{t("Không tải được danh sách chapter cache.")}</p> : null}
                 {cacheJob ? (
                   <div className="mt-3 space-y-2">
-                    <div className="flex items-center justify-between text-[12px] text-muted">
+                    <div className="flex items-center justify-between text-xs text-muted">
                       <span>
                         {cacheJob.state === "running"
                           ? (cacheJob.waiting_chapter
@@ -1621,7 +1628,7 @@ export function ReaderPage() {
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full bg-accent transition-all" style={{ width: `${cachePercent}%` }} /></div>
                     {cacheJob.state === "running" && cacheJob.active?.length ? (
-                      <ul className="space-y-0.5 text-[12px] text-muted">
+                      <ul className="space-y-0.5 text-xs text-muted">
                         {cacheJob.active.map((slot) => (
                           <li key={slot.slot}>
                             Máy {slot.slot}: chương {slot.ch} · đoạn {slot.piece}/{slot.pieces}
@@ -1633,11 +1640,11 @@ export function ReaderPage() {
                 ) : null}
                 <div className="mt-3 flex flex-wrap items-end gap-2">
                   <label className="min-w-20 flex-1 space-y-1">
-                    <span className="text-[11px] uppercase tracking-wide text-faint">{t("Số chương")}</span>
+                    <span className="text-xs uppercase tracking-wide text-faint">{t("Số chương")}</span>
                     <input className="input min-h-8 py-1 text-xs" type="number" min={1} max={999} value={cacheChapters} onChange={(event) => setCacheChapters(clamp(Number(event.target.value) || 1, 1, 999))} />
                   </label>
                   <label className="min-w-20 flex-1 space-y-1" title={t("0 = tự động theo độ dài chương (tối đa 3)")}>
-                    <span className="text-[11px] uppercase tracking-wide text-faint">Số engine</span>
+                    <span className="text-xs uppercase tracking-wide text-faint">Số engine</span>
                     <input
                       className="input min-h-8 py-1 text-xs"
                       type="number"
@@ -1691,7 +1698,7 @@ export function ReaderPage() {
                 {track ? (
                   <div className="mt-2 flex items-center gap-2 rounded-xl border border-line bg-surface-2/50 p-2">
                     <button className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button>
-                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-ink">{track.title}</p><p className="truncate text-[12px] text-faint">{track.artist || "Nhạc nền"}</p></div>
+                    <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-ink">{track.title}</p><p className="truncate text-xs text-faint">{track.artist || "Nhạc nền"}</p></div>
                   </div>
                 ) : <p className="mt-2 text-xs text-muted">{t("Chưa chọn bài. Mở thư viện nhạc để phát dưới giọng đọc.")}</p>}
                 {tracks.length ? (
@@ -1712,7 +1719,7 @@ export function ReaderPage() {
         open={searchOpen}
         onOpenChange={setSearchOpen}
         modal={false}
-        contentClassName="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none sm:top-[8vh] sm:max-h-[84dvh]"
+        contentClassName="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-dialog outline-none sm:top-[8vh] sm:max-h-[84dvh]"
         overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
         motion="center"
       >
@@ -1748,7 +1755,7 @@ export function ReaderPage() {
                     {searchResult.chapters.map((item) => (
                       <section key={item.n}>
                         <button className="flex w-full items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-left text-sm font-medium text-ink hover:bg-surface-3" onClick={() => gotoSearchHit(item.n)}>
-                          <span className="text-[12px] text-faint">{item.n}</span><span className="min-w-0 flex-1 truncate">{item.title}</span><span className="text-[12px] text-accent">{item.count}</span>
+                          <span className="text-xs text-faint">{item.n}</span><span className="min-w-0 flex-1 truncate">{item.title}</span><span className="text-xs text-accent">{item.count}</span>
                         </button>
                         <div className="mt-1 space-y-0.5">
                           {item.hits.map((hit) => (
@@ -1769,7 +1776,7 @@ export function ReaderPage() {
         open={annOpen}
         onOpenChange={setAnnOpen}
         modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0"
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0"
         overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
         motion="right"
         drag
@@ -1787,7 +1794,7 @@ export function ReaderPage() {
                         <span className={cn("mt-1 h-3 w-3 shrink-0 rounded-full", annotationColors.find((color) => color.id === ann.color)?.className || "bg-yellow-400")} />
                         <button className="min-w-0 flex-1 text-left" onClick={() => jumpToAnnotation(ann)}>
                           <p className="line-clamp-3 text-xs leading-5 text-ink">{ann.quote}</p>
-                          <p className="mt-1 text-[12px] text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
+                          <p className="mt-1 text-xs text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
                         </button>
                         <button className="text-faint hover:text-ink" onClick={async () => {
                           if (!ann.id) return;
@@ -1823,7 +1830,7 @@ export function ReaderPage() {
       <ReaderPanel
         open={lookupOpen}
         onOpenChange={setLookupOpen}
-        contentClassName="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none"
+        contentClassName="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-dialog outline-none"
         overlayClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
         motion="center"
       >
@@ -1833,7 +1840,7 @@ export function ReaderPage() {
             </div>
             <div className="mt-4">
               {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang hỏi AI…")}</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
-              {lookup.data?.engine ? <p className="mt-3 text-[12px] text-faint">Provider: {lookup.data.engine}</p> : null}
+              {lookup.data?.engine ? <p className="mt-3 text-xs text-faint">Provider: {lookup.data.engine}</p> : null}
             </div>
                 </ReaderPanel>
 
@@ -1842,7 +1849,7 @@ export function ReaderPage() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-2xl outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
+        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
         overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
         motion="right"
         drag
@@ -1884,6 +1891,39 @@ export function ReaderPage() {
               <section>
                 <div className="flex items-center justify-between"><label className="label" htmlFor="reader-margin">Lề trang</label><span className="text-xs tabular-nums text-muted">{settings.margin}px</span></div>
                 <input id="reader-margin" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="8" max="64" step="4" value={settings.margin} onChange={(event) => setSettings((prev) => ({ ...prev, margin: Number(event.target.value) }))} />
+              </section>
+
+              <section>
+                <span className="label">{t("Khoảng cách đoạn")}</span>
+                <div className="mt-3 grid grid-cols-3 gap-2">
+                  {[{ value: 0.55, label: "Chặt" }, { value: 0.75, label: "Vừa" }, { value: 1, label: "Rộng" }].map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={cn("btn min-h-8 text-xs", Math.abs(settings.gap - item.value) < 0.01 ? "btn-primary" : "btn-secondary")}
+                      aria-pressed={Math.abs(settings.gap - item.value) < 0.01}
+                      onClick={() => setSettings((prev) => ({ ...prev, gap: item.value }))}
+                    >
+                      {t(item.label)}
+                    </button>
+                  ))}
+                </div>
+              </section>
+              <section>
+                <span className="label">{t("Thụt đầu dòng")}</span>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {[{ value: 0, label: "Không" }, { value: 1.5, label: "1,5 chữ" }].map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={cn("btn min-h-8 text-xs", settings.indent === item.value ? "btn-primary" : "btn-secondary")}
+                      aria-pressed={settings.indent === item.value}
+                      onClick={() => setSettings((prev) => ({ ...prev, indent: item.value }))}
+                    >
+                      {t(item.label)}
+                    </button>
+                  ))}
+                </div>
               </section>
 
               <section>
@@ -1943,7 +1983,7 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm sm:hidden" />
           <Dialog.Content
             data-testid="reader-menu"
-            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl outline-none sm:hidden"
+            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-dialog outline-none sm:hidden"
           >
             <div className="mb-2 flex items-center justify-between">
               <Dialog.Title className="text-sm font-bold text-ink">{t("Công cụ")}</Dialog.Title>
@@ -1987,7 +2027,7 @@ export function ReaderPage() {
           <Dialog.Overlay className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm" />
           <Dialog.Content
             data-testid="reader-shortcuts"
-            className="fixed left-1/2 top-1/2 z-[131] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-2xl outline-none"
+            className="fixed left-1/2 top-1/2 z-[131] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-dialog outline-none"
           >
             <div className="mb-3 flex items-center justify-between">
               <Dialog.Title className="text-base font-semibold text-ink">{t("Phím tắt")}</Dialog.Title>

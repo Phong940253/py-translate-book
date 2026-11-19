@@ -17,11 +17,11 @@ export function LibraryCardSkeleton() {
     <div className="flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface" data-testid="library-card-skeleton">
       <div className="flex min-w-0 gap-4 p-4 pb-3">
         <Skeleton className="h-36 w-24 shrink-0 rounded-xl" />
-        <div className="min-w-0 flex-1 space-y-2">
-          <Skeleton className="h-4 w-11/12" />
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-5 w-24 rounded-full" />
-          <Skeleton className="h-3 w-32" />
+        <div className="min-w-0 flex-1">
+          <Skeleton className="h-10 w-11/12" />
+          <Skeleton className="mt-2 h-5 w-3/4 rounded-full" />
+          <Skeleton className="mt-2 h-4 w-24" />
+          <Skeleton className="mt-1 h-4 w-32" />
         </div>
       </div>
       <div className="mt-auto flex items-center gap-2 border-t border-line p-3">

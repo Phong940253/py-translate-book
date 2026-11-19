@@ -53,7 +53,7 @@ export function AdvancedConfigPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="label">{t("Cấu hình nâng cao")}</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">config.yaml</h1>
+          <h1 className="page-title mt-2">config.yaml</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {t("Chỉnh trực tiếp toàn bộ cấu hình. API key hiển thị dạng")} <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">********</code>{t("; giữ nguyên để không làm mất key.")}
           </p>

@@ -65,14 +65,14 @@ export function SleepTimerButton({ minutes, onChange, className, compact }: Prop
         title={minutes ? `Hẹn giờ ngủ: còn ${remaining} (${minutes} phút)` : t("Hẹn giờ ngủ")}
       >
         <Timer className="h-4 w-4" />
-        {label && !compact ? <span className="text-[12px] font-semibold tabular-nums">{label}</span> : null}
+        {label && !compact ? <span className="text-xs font-semibold tabular-nums">{label}</span> : null}
       </button>
       {open ? (
         <div
           role="menu"
-          className="absolute bottom-full right-0 z-50 mb-2 w-44 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-2xl"
+          className="absolute bottom-full right-0 z-50 mb-2 w-44 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-float"
         >
-          <p className="px-2 py-1 text-[11px] uppercase tracking-wide text-faint">{t("Hẹn giờ tắt nhạc")}</p>
+          <p className="px-2 py-1 text-xs uppercase tracking-wide text-faint">{t("Hẹn giờ tắt nhạc")}</p>
           {SLEEP_OPTIONS.map((value) => (
             <button
               key={value}
@@ -86,7 +86,7 @@ export function SleepTimerButton({ minutes, onChange, className, compact }: Prop
               onClick={() => { onChange(value); setOpen(false); }}
             >
               <span>{value} phút</span>
-              {minutes === value ? <span className="text-[12px]">{remaining}</span> : null}
+              {minutes === value ? <span className="text-xs">{remaining}</span> : null}
             </button>
           ))}
           <button

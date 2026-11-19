@@ -86,7 +86,7 @@ export function ChapterTable({ job }: { job: Job }) {
               <p className="flex items-center gap-2 text-xs text-faint">
                 <span className="tabular-nums">#{row.n}</span>
                 <span className={cn(
-                  "rounded-full border px-1.5 py-0.5 text-[11px] font-medium",
+                  "rounded-full border px-1.5 py-0.5 text-xs font-medium",
                   row.translated
                     ? "border-ok/25 bg-ok/12 text-ok"
                     : "border-line bg-surface-2 text-faint",
@@ -130,7 +130,7 @@ export function ChapterTable({ job }: { job: Job }) {
 
       <div className="hidden overflow-x-auto rounded-xl border border-line sm:block">
         <table className="w-full min-w-[34rem] border-collapse text-xs">
-          <thead className="bg-surface-2/60 text-left text-[11px] uppercase tracking-wide text-faint">
+          <thead className="bg-surface-2/60 text-left text-xs uppercase tracking-wide text-faint">
             <tr>
               <th className="px-3 py-2 font-medium">#</th>
               <th className="px-3 py-2 font-medium">{t("Chương")}</th>
@@ -148,7 +148,7 @@ export function ChapterTable({ job }: { job: Job }) {
                 <td className="px-3 py-1.5 text-right tabular-nums text-muted">{row.chars ? row.chars.toLocaleString() : "—"}</td>
                 <td className="px-3 py-1.5">
                   <span className={cn(
-                    "rounded-full border px-1.5 py-0.5 text-[12px] font-medium",
+                    "rounded-full border px-1.5 py-0.5 text-xs font-medium",
                     row.translated
                       ? "border-ok/25 bg-ok/12 text-ok"
                       : "border-line bg-surface-2 text-faint",
@@ -158,10 +158,10 @@ export function ChapterTable({ job }: { job: Job }) {
                 </td>
                 <td className="px-3 py-1.5">
                   {row.audio_pieces ? (
-                    <span className="inline-flex items-center gap-1 text-[12px] text-accent" title={`${row.audio_pieces} ${t("đoạn")} · ${formatBytes(row.audio_bytes)}`}>
+                    <span className="inline-flex items-center gap-1 text-xs text-accent" title={`${row.audio_pieces} ${t("đoạn")} · ${formatBytes(row.audio_bytes)}`}>
                       <Headphones className="h-3 w-3" /> {formatBytes(row.audio_bytes)}
                     </span>
-                  ) : <span className="text-[12px] text-faint">—</span>}
+                  ) : <span className="text-xs text-faint">—</span>}
                 </td>
                 <td className="px-3 py-1.5">
                   <div className="flex items-center justify-end gap-1">

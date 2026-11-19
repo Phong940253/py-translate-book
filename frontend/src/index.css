@@ -6,6 +6,29 @@
   }
 }
 
+/* Depth. Every surface used to pick its own `shadow-lg shadow-black/10`, which
+   reads as flat black on a dark page and as soot on the sepia ones; these three
+   levels are tinted per theme instead. */
+:root {
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35), 0 1px 3px rgb(0 0 0 / 0.22);
+  --shadow-2: 0 6px 18px -6px rgb(0 0 0 / 0.45), 0 2px 6px -2px rgb(0 0 0 / 0.3);
+  --shadow-3: 0 22px 48px -18px rgb(0 0 0 / 0.6), 0 6px 16px -8px rgb(0 0 0 / 0.4);
+}
+
+html[data-theme="light"],
+html[data-theme="sepia"],
+html[data-theme="deep-yellow"] {
+  --shadow-1: 0 1px 2px rgb(76 62 40 / 0.10), 0 1px 3px rgb(76 62 40 / 0.08);
+  --shadow-2: 0 8px 20px -8px rgb(76 62 40 / 0.22), 0 2px 6px -2px rgb(76 62 40 / 0.14);
+  --shadow-3: 0 24px 50px -20px rgb(76 62 40 / 0.30), 0 8px 18px -10px rgb(76 62 40 / 0.18);
+}
+
+html[data-theme="black"] {
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.55);
+  --shadow-2: 0 8px 22px -8px rgb(0 0 0 / 0.7);
+  --shadow-3: 0 26px 60px -22px rgb(0 0 0 / 0.85);
+}
+
 @theme {
   --color-bg: #0d1015;
   --color-surface: #151a22;
@@ -188,6 +211,15 @@ summary:focus-visible,
   }
 }
 
+/* Checkboxes are 16 px by default, which is small enough to be fiddly on a
+   phone. The row that wraps them is the real tap target; this only makes the
+   box itself easier to see and hit. */
+input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--color-accent);
+}
+
 @layer components {
   .card {
     @apply rounded-2xl border border-line bg-surface;
@@ -301,4 +333,40 @@ html[data-theme="deep-yellow"] {
 
 .animate-scale-in {
   animation: scale-in var(--motion-base) var(--motion-ease) both;
+}
+
+/* One page-title size for every screen. Measured before: h1 was 48 / 36 / 30 /
+   24 px depending on the route, for the same "this is the page" role. The
+   dashboard keeps a larger hero because it is the landing screen. */
+.page-title {
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--color-ink);
+}
+.hero-title {
+  font-size: 1.875rem;
+  line-height: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--color-ink);
+}
+@media (min-width: 640px) {
+  .hero-title {
+    font-size: 3rem;
+    line-height: 1.1;
+  }
+}
+
+/* Depth levels: cards feel attached to the page (1), floating bars and popovers
+   float above it (2), dialogs sit furthest away (3). */
+.shadow-card {
+  box-shadow: var(--shadow-1);
+}
+.shadow-float {
+  box-shadow: var(--shadow-2);
+}
+.shadow-dialog {
+  box-shadow: var(--shadow-3);
 }

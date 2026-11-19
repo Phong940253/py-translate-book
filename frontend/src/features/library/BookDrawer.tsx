@@ -101,7 +101,7 @@ export function BookDrawer({
             </Dialog.Overlay>
             <Dialog.Content asChild forceMount>
         <m.div
-          className="fixed inset-y-0 right-0 z-50 flex w-[calc(100vw-2rem)] max-w-xl flex-col border-l border-line bg-surface shadow-2xl outline-none"
+          className="fixed inset-y-0 right-0 z-50 flex w-[calc(100vw-2rem)] max-w-xl flex-col border-l border-line bg-surface shadow-dialog outline-none"
           data-testid="library-drawer"
           initial={reduce ? { opacity: 0 } : { opacity: 0, x: DISTANCE.panel }}
           animate={open ? (reduce ? { opacity: 1 } : { opacity: 1, x: 0 }) : reduce ? { opacity: 0 } : { opacity: 0, x: DISTANCE.panel * 0.5 }}
@@ -112,7 +112,7 @@ export function BookDrawer({
               <Dialog.Title className="line-clamp-2 text-base font-semibold text-ink">
                 {card.title || card.base_name}
               </Dialog.Title>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                 <span className={cn("rounded-full border px-2 py-0.5 font-medium", statusStyle[card.rank] ?? statusStyle.untranslated)}>
                   {statusLabel[card.rank] ?? card.rank}
                 </span>
@@ -184,7 +184,7 @@ export function BookDrawer({
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">{t("Lần dịch")}</h3>
                     <ul className="mt-2 space-y-1.5">
                       {(detail.data.jobs ?? []).map((job) => (
-                        <li key={job.id} className="flex items-center gap-2 text-[12px] text-muted">
+                        <li key={job.id} className="flex items-center gap-2 text-xs text-muted">
                           <Link className="font-mono text-accent hover:underline" to={`/jobs/${job.id}`}>
                             {job.id.slice(0, 8)}
                           </Link>
@@ -210,8 +210,8 @@ export function BookDrawer({
                     <ul className="mt-2 divide-y divide-line/60">
                       {chapters.map((chapter) => (
                         <li key={chapter.n} className="flex items-center gap-2 py-1.5">
-                          <span className="w-10 shrink-0 text-right font-mono text-[12px] text-faint">{chapter.n}</span>
-                          <span className="min-w-0 flex-1 truncate text-[12px] text-ink" title={chapter.title}>
+                          <span className="w-10 shrink-0 text-right font-mono text-xs text-faint">{chapter.n}</span>
+                          <span className="min-w-0 flex-1 truncate text-xs text-ink" title={chapter.title}>
                             {chapter.title || t("Chương {n}", { n: chapter.n })}
                           </span>
                           {chapter.audio ? (
@@ -219,7 +219,7 @@ export function BookDrawer({
                           ) : null}
                           {entryPath ? (
                             <Link
-                              className="shrink-0 text-[12px] text-accent hover:underline"
+                              className="shrink-0 text-xs text-accent hover:underline"
                               to={`/read?path=${encodeURIComponent(entryPath)}&n=${chapter.n}`}
                             >
                               {t("Đọc")}

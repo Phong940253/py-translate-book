@@ -63,7 +63,7 @@ export function DashboardPage() {
           <div className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent-soft px-3 py-1 text-xs font-medium text-accent">
             <Sparkles className="h-3.5 w-3.5" /> WebUI
           </div>
-          <h1 className="mt-4 text-3xl font-bold tracking-tight text-ink sm:text-5xl">{copy.dashboard.title}</h1>
+          <h1 className="hero-title mt-4">{copy.dashboard.title}</h1>
           <p className="mt-3 text-sm leading-6 text-muted sm:text-base">{copy.dashboard.subtitle}</p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Link to="/jobs/new" className="btn btn-primary">
@@ -91,7 +91,7 @@ export function DashboardPage() {
         ].map(({ label, value, icon: Icon }) => (
           <div key={label} className="card flex items-center justify-between gap-3 p-4 sm:p-5">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-[0.1em] text-faint sm:text-xs">{label}</p>
+              <p className="text-xs font-medium uppercase tracking-[0.1em] text-faint sm:text-xs">{label}</p>
               {library.isLoading ? (
                 <span className="mt-2 block h-8 w-14 animate-pulse rounded-md bg-surface-2 sm:h-9" aria-label={t("Đang tải")} />
               ) : (
@@ -109,10 +109,12 @@ export function DashboardPage() {
         <div className="flex items-center justify-between border-b border-line p-5">
           <h2 className="flex items-center gap-2 text-base font-semibold text-ink"><Activity className="h-4 w-4 text-accent" /> {t("Job gần đây")}</h2>
           <div className="flex items-center gap-3">
-            <Link to="/jobs" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink hover:underline">
+            {/* 32px tall: measured at 20px before, which is under half of what a
+                finger reliably hits, and these two are the card's main actions. */}
+            <Link to="/jobs" className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-muted hover:text-ink hover:underline">
               {t("Tất cả job")} <ArrowRight className="h-4 w-4" />
             </Link>
-            <Link to="/jobs/new" className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+            <Link to="/jobs/new" className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-accent hover:underline">
               {t("Tạo job")} <PlusCircle className="h-4 w-4" />
             </Link>
           </div>
@@ -131,15 +133,15 @@ export function DashboardPage() {
                       <div className="flex items-center gap-2">
                         <div className="min-w-0">
                           <span className="block truncate text-sm font-medium text-ink">{fileName(job.params.input) || job.id}</span>
-                          {job.params.description ? <span className="block truncate text-[12px] text-faint">{job.params.description}</span> : null}
+                          {job.params.description ? <span className="block truncate text-xs text-faint">{job.params.description}</span> : null}
                         </div>
-                        <span className={cn("shrink-0 text-[12px]", jobTone[job.status])}>{jobLabel[job.status] || job.status}</span>
+                        <span className={cn("shrink-0 text-xs", jobTone[job.status])}>{jobLabel[job.status] || job.status}</span>
                       </div>
                       <div className="mt-1 flex items-center gap-2">
                         <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-2">
                           <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
                         </div>
-                        <span className="shrink-0 text-[12px] tabular-nums text-faint">{pct}%</span>
+                        <span className="shrink-0 text-xs tabular-nums text-faint">{pct}%</span>
                       </div>
                     </div>
                     <ArrowRight className="h-4 w-4 shrink-0 text-faint" />
@@ -156,7 +158,7 @@ export function DashboardPage() {
       <section className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-line p-5">
           <h2 className="text-base font-semibold text-ink">{copy.dashboard.recent}</h2>
-          <Link to="/library" className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:underline">
+          <Link to="/library" className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-accent hover:underline">
             {copy.dashboard.openLibrary} <ArrowRight className="h-4 w-4" />
           </Link>
         </div>

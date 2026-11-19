@@ -325,6 +325,7 @@ _INJECT_CSS = """
 :root{--rd-fg:#1b1e22;--rd-bg:#fff;--rd-size:18px;--rd-lh:1.75;
 --rd-fam:Cambria,'Times New Roman',serif;--rd-w:760px;--rd-ls:0px;
 --rd-padx:16px;--rd-pad-y:24px;--rd-align:left;--rd-ow:normal;
+--rd-gap:0.75;--rd-indent:0px;
 --rd-pgw:640px;--rd-pggap:32px}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;background:var(--rd-bg);color:var(--rd-fg)}
@@ -334,7 +335,11 @@ letter-spacing:var(--rd-ls);text-align:var(--rd-align);overflow-wrap:var(--rd-ow
 .rd-content{max-width:var(--rd-w);margin:0 auto;padding:20px var(--rd-padx) 72px}
 .rd-content>:first-child{margin-top:0}
 h1,h2,h3,h4,h5,h6{line-height:1.3;margin:1.1em 0 .6em}
-p{margin:0 0 .8em}
+/* Paragraph rhythm is a reading setting, expressed in line-heights: the old gap
+   was a fixed 0.8em = 0.45× the line height (15 px against 34 px), which made
+   paragraph breaks disappear on a long page. Indentation is opt-in, because
+   translated web novels do not use it. */
+p{margin:0 0 calc(var(--rd-gap) * var(--rd-lh) * 1em);text-indent:var(--rd-indent)}
 img,picture{max-width:100%;height:auto}
 table{max-width:100%;border-collapse:collapse}
 pre{overflow-x:auto;white-space:pre-wrap}

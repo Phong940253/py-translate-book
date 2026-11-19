@@ -16,7 +16,7 @@ export function IllustrationsPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="label">{t("Thư viện ảnh")}</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">{t("Minh hoạ")}</h1>
+          <h1 className="page-title mt-2">{t("Minh hoạ")}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {t("Ảnh do pipeline minh hoạ tạo ra, lưu trong")} <span className="font-mono text-xs">{images.data?.dir || "images/generated"}</span>.
           </p>
@@ -56,7 +56,7 @@ export function IllustrationsPage() {
               <div className="aspect-[3/4] overflow-hidden bg-surface-2">
                 <img src={image.url} alt={image.name} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
               </div>
-              <div className="truncate px-3 py-2 font-mono text-[12px] text-muted">{image.name}</div>
+              <div className="truncate px-3 py-2 font-mono text-xs text-muted">{image.name}</div>
             </button>
           ))}
         </div>
@@ -74,7 +74,7 @@ export function IllustrationsPage() {
             </Dialog.Close>
             {selected ? (
               <>
-                <img src={selected.url} alt={selected.name} className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-2xl" />
+                <img src={selected.url} alt={selected.name} className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-float" />
                 <div className="mt-3 flex items-center gap-4 text-xs text-white/80">
                   <span className="font-mono">{selected.name}</span>
                   <a className="text-accent hover:underline" href={selected.url} target="_blank" rel="noreferrer">{t("Mở ảnh gốc")}</a>

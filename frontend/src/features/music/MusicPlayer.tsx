@@ -324,7 +324,7 @@ export function MusicPlayer() {
             // Same horizontal geometry as the reader's TTS bar (inset-x-3 +
             // max-w-3xl) so the two floating strips line up edge to edge;
             // only the vertical offset differs.
-            "fixed inset-x-3 z-40 mx-auto max-w-3xl rounded-2xl border border-line bg-surface/95 p-2 shadow-2xl shadow-black/30 backdrop-blur",
+            "fixed inset-x-3 z-40 mx-auto max-w-3xl rounded-2xl border border-line bg-surface/95 p-2 shadow-float shadow-black/30 backdrop-blur",
             inReader
               ? "bottom-[calc(0.75rem+env(safe-area-inset-bottom))]"
               : "bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-5 md:left-[17.5rem] md:right-6 md:max-w-none",
@@ -423,7 +423,7 @@ export function MusicPlayer() {
               onChange={(event) => setVolume(Number(event.target.value) / 100)}
               aria-label={t("Âm lượng nhạc")}
             />
-            <span className="w-8 shrink-0 text-right text-[12px] tabular-nums text-muted">{Math.round(volume * 100)}%</span>
+            <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted">{Math.round(volume * 100)}%</span>
             <button
               className={cn("focus-ring rounded-lg p-2 text-faint", shuffle && "bg-accent-soft text-accent")}
               onClick={() => setShuffle(!shuffle)}

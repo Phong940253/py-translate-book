@@ -55,7 +55,7 @@ function NotFound() {
   return (
     <div className="card p-10 text-center">
       <p className="label">404</p>
-      <h1 className="mt-2 text-2xl font-bold text-ink">{t("Không tìm thấy trang")}</h1>
+      <h1 className="page-title mt-2">{t("Không tìm thấy trang")}</h1>
       <Link to="/" className="btn btn-primary mt-5">{t("Về tổng quan")}</Link>
     </div>
   );

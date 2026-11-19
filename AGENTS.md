@@ -99,7 +99,7 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
 PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
 cd /f/learning/py-translate-book
 
-# test toàn bộ (603 OK, 1 skip là mức bình thường)
+# test toàn bộ (604 OK, 1 skip là mức bình thường)
 $PY -m unittest
 
 # một module test
@@ -116,7 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 48 pass / 2 fail, ~60 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 50 pass / 2 fail, ~90 s
 
 # smoke server mới (KHÔNG đụng cổng 5000)
 cd .. && WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 $PY -m webui.app
@@ -315,19 +315,40 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `rgb(110 180 255 / .45)`, hồng `rgb(255 140 200 / .45)`. Đổi màu thì phải sửa
   test 3 trong `reader-selection.e2e.mjs` (nó so computed style).
 
+## 10c. Bẫy khi làm giao diện / đo giao diện
+
+- **Server dev cũ giữ port thì phục vụ code cũ.** `webui.app` nạp
+  `_INJECT_CSS` lúc import; một tiến trình cũ (hoặc tiến trình không rõ chủ) vẫn
+  trả CSS cũ dù đã sửa file và `python -m unittest` đọc code mới. Kiểm tra bằng
+  `curl -s 'http://127.0.0.1:<port>/api/reader/doc?path=…&n=1' | grep rd-gap`
+  trước khi tin số đo. Đổi sang port khác (5058 → 5062) là cách nhanh nhất.
+- **Chrome từ chối một số port** (`ERR_UNSAFE_PORT`) — 5061 là một trong số đó,
+  Playwright sẽ chết ngay ở `page.goto`. Dùng 5058 / 5062.
+- **CLS của trang thư viện không chỉ do thẻ.** Kệ "Đọc tiếp" (126 px) và hàng
+  chip lọc (đổi bề rộng khi có số đếm) đều đẩy cả lưới xuống. Placeholder phải
+  cao **đúng** chiều cao thật, và hàng chip phải `flex-nowrap` + cuộn ngang.
+- **`smallTargets` phải đo `<label>` bọc checkbox**, không đo glyph 16 px bên
+  trong: target thật là cả hàng. Ngược lại, một nút thật bị bóp còn 6 px (tiêu đề
+  bài nhạc trên điện thoại) là lỗi bố cục, không phải "target nhỏ".
+- **Khoảng cách đoạn trong reader tính theo line-height**, không theo `em` của
+  font: `--rd-gap` là số không đơn vị (0,55/0,75/1) và CSS nhân với `--rd-lh`.
+  Đổi một bên mà quên bên kia thì 0,75 thành 0,75 px hoặc 14 px.
+- **Ảnh audit cũ nằm ở `shots/audit.json`, không phải `.tmp/audit.json`** —
+  đọc sai file sẽ thấy số đo của commit trước.
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: sau animation Phase 1+2 (`docs/ui-animations.md` §12) là fix resume
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **603 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **48 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
+- Test: **604 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
+  e2e **50 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 48 pass / 2 fail. Chạy full song
+  Chromium không có tiếng) — trần mong đợi là 50 pass / 2 fail. Chạy full song
   song (không `--test-concurrency`) thì thỉnh thoảng thêm 1 test timeout bất kỳ
   do tải; đó là flake, không phải regression — chạy lại riêng test đó để xác nhận.

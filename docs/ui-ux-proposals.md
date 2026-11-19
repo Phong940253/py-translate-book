@@ -268,3 +268,84 @@ padding:1px 0; box-decoration-break:clone` (đánh dấu trải qua dòng vẫn 
 
 Canh bằng test 3 của `reader-selection.e2e.mjs`: computed background phải đúng
 `rgba(255, 214, 91, 0.55)`, radius `3px`, padding `1px 0px`.
+
+## Hệ thống thiết kế: 8 mục đo được (đợt 8 mục, đã làm)
+
+Đo bằng `PerformanceObserver({type:"layout-shift"})` thật, Playwright 390×844 và
+1440×900, sau khi mọi request xong (`frontend/tests/layout-shift.e2e.mjs`).
+
+### Trước → sau
+
+| Mục | Trước | Sau |
+| --- | --- | --- |
+| CLS thư viện (điện thoại) | **0,229** | **0** |
+| CLS thống kê | 0,113 | 0,001 |
+| CLS keys / dashboard / nhạc / reader | 0 | 0 |
+| Cỡ chữ nhỏ nhất trong UI | 11 px ×14, 12 px ×69, 13 px ×6 | chỉ `text-xs` (12 px) |
+| Cỡ `h1` cùng vai trò | 48 / 36 / 30 / 24 px | **30 px**, dashboard 48 px |
+| Target bấm < 32 px | 20 chỗ (dashboard 20, nhạc 32×16, keys 16, job-new 16–19) | **0** |
+| Thẻ thư viện | cao thay đổi theo số dòng | **235 px cố định**, khung xương cùng cỡ |
+| Trang thư viện (điện thoại) | **7 611 px** | **4 070 px** |
+| Bóng đổ | 20 giá trị `shadow-*` rời rạc, đen tuyền trên nền tối | 3 mức `--shadow-1/2/3`, đổi theo theme |
+| Khoảng cách đoạn trong reader | 15,2 px = **0,45 × line-height** | **0,75 × LH** (0,55 / 0,75 / 1), thụt đầu dòng tuỳ chọn |
+
+### 1. Khung xương thay cho spinner (S)
+
+`components/Skeleton.tsx` (`Skeleton`, `LibraryCardSkeleton`, `ProviderCardSkeleton`).
+Thư viện: 6 thẻ xương cùng grid, cùng chiều cao 235 px. Keys: 3 thẻ provider.
+Dashboard: không đổi (đã đúng). Kệ "Đọc tiếp" có placeholder cao đúng 126 px —
+đây là thứ gây 0,10 CLS còn lại sau khi thẻ đã cố định chiều cao: kệ xuất hiện
+sau, đẩy thẻ tìm kiếm và cả lưới xuống 150 px.
+
+Thống kê: dòng phụ đề `min-h-10 sm:min-h-0` (hậu tố "· N thiết bị" đến sau).
+
+### 2. Một bậc chữ nhỏ (S)
+
+Toàn bộ `text-[11px]`, `text-[12px]`, `text-[13px]` → `text-xs`; `text-[15px]` →
+`text-base`; `text-[Npx]` còn **0** trong `frontend/src`. `font-variant-numeric:
+tabular-nums` cho mọi con số thống kê.
+
+### 3. Tiêu đề trang (S)
+
+`.page-title` (30 px/700, `-0.025em`) và `.hero-title` (30 → 48 px từ `sm`) trong
+`index.css`. Audit: `h1` = 30 px ở 10 route, 48 px ở dashboard desktop.
+
+### 4. Target bấm ≥ 32 px (S)
+
+Link trong câu ("API Keys", "YAML nâng cao", "Tất cả job", "Mở thư viện") thành
+`inline-flex min-h-8 items-center`. Ô checkbox lên 20 px và **nhãn bọc nó** mới là
+target (nhạc: `h-10 w-10`, keys: `min-h-11`, cài đặt: `py-2.5`); bản audit đo hộp
+`<label>` chứ không đo glyph 20 px bên trong.
+
+Hàng nhạc trên điện thoại: ẩn thời lượng và nút yêu thích dưới `sm`, tiêu đề
+`min-w-24` — trước đó 5 nút + checkbox ép tiêu đề còn **6 px** (chữ không đọc được).
+
+### 5. Hình học thẻ thư viện (M)
+
+Bìa `h-36 w-24` (96×144), tiêu đề `line-clamp-2 min-h-10`, **một** hàng pill không
+xuống dòng (trạng thái + tối đa 2 pill + `+N`), hai dòng meta `min-h-4`. Bỏ tên
+file khỏi thẻ (vẫn còn trong menu ⋯ và drawer). `<select>` phiên bản chuyển xuống
+footer thay vì cột chữ — vẫn là control thật (nhãn, link "Đọc tiếp chương N" và
+dòng "đọc tới" đều theo nó), nhưng không còn làm thẻ cao thấp khác nhau.
+
+### 6. Nhịp đoạn trong reader (M)
+
+`p{margin:0 0 calc(var(--rd-gap) * var(--rd-lh) * 1em)}` + `text-indent:var(--rd-indent)`.
+Ba nút "Chặt / Vừa / Rộng" (0,55 / 0,75 / 1 line-height, mặc định 0,75) và hai nút
+thụt đầu dòng (Không / 1,5 chữ, mặc định Không) trong bảng cài đặt đọc. Đo thật
+trên sách đang đọc: 25,4 px (0,75 × 33,82), "Rộng" 33,8 px, thụt 28,5 px.
+`reader-typography.e2e.mjs` + `test_reader_paragraph_gap_is_relative_to_the_line_height`.
+
+### 7. Trang thư viện ngắn hơn trên điện thoại (M)
+
+Điện thoại tải **12** thẻ/trang (`PAGE_SIZE_PHONE`), desktop giữ 24; đổi kích
+thước cửa sổ thì trang tự lùi về trang cuối còn tồn tại. Hàng chip lọc thành một
+dải cuộn ngang **không xuống dòng** và dính dưới header 56 px (`sticky top-14`) —
+vừa là thứ giữ CLS = 0 (chip dài thêm một chữ số từng đẩy cả lưới xuống một hàng),
+vừa để bộ lọc luôn trong tầm tay khi cuộn 4 000 px.
+
+### 8. Ba mức bóng đổ (S)
+
+`--shadow-1/2/3` đặt riêng cho nền tối, nền sáng/sepia (bóng ấm `rgb(76 62 40)`),
+và nền đen; ba class `.shadow-card` / `.shadow-float` / `.shadow-dialog` thay toàn
+bộ `shadow-lg shadow-black/10`, `shadow-2xl`, `shadow-2xl shadow-black/30`.

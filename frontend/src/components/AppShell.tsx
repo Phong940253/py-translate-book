@@ -81,7 +81,7 @@ function NavItem({ item, compact = false }: { item: NavItemDef; compact?: boolea
       className={({ isActive }) =>
         cn(
           "focus-ring flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors",
-          compact ? "flex-col gap-1 rounded-lg px-1 py-1.5 text-[12px]" : "",
+          compact ? "flex-col gap-1 rounded-lg px-1 py-1.5 text-xs" : "",
           isActive
             ? "bg-accent-soft text-accent"
             : "text-muted hover:bg-surface-2 hover:text-ink",
@@ -102,7 +102,7 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open:
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden" />
         <Dialog.Content
           data-testid="more-sheet"
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl md:hidden"
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-dialog md:hidden"
         >
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="text-sm font-bold text-ink">{t("Đi tới")}</Dialog.Title>
@@ -142,7 +142,7 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open:
               className="focus-ring flex min-h-11 items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm font-medium text-muted"
             >
               <SunMoon className="h-4 w-4 shrink-0" /> <span className="truncate">{copy.sidebar.theme}</span>
-              <span className="ml-auto rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] uppercase text-faint">{theme}</span>
+              <span className="ml-auto rounded-md bg-surface-2 px-1.5 py-0.5 text-xs uppercase text-faint">{theme}</span>
             </button>
           </div>
         </Dialog.Content>
@@ -170,7 +170,7 @@ export function AppShell() {
           </span>
           <div className="min-w-0">
             <div className="truncate text-sm font-bold tracking-tight text-ink">{copy.appName}</div>
-            <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-faint">{copy.appSub}</div>
+            <div className="text-xs font-medium uppercase tracking-[0.16em] text-faint">{copy.appSub}</div>
           </div>
         </div>
 
@@ -179,7 +179,7 @@ export function AppShell() {
         </nav>
 
         <div className="mt-7">
-          <p className="px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-faint">Cấu hình</p>
+          <p className="px-3 text-xs font-semibold uppercase tracking-[0.16em] text-faint">Cấu hình</p>
           <nav className="mt-2 space-y-1" aria-label="Cấu hình">
             {configNav.map((item) => <NavItem key={item.to} item={item} />)}
           </nav>
@@ -193,7 +193,7 @@ export function AppShell() {
             <BookMarked className="h-[18px] w-[18px] text-accent" />
             <span className="min-w-0">
               <span className="block font-medium">{copy.sidebar.reader}</span>
-              <span className="block truncate text-[12px] text-faint">TTS, tìm kiếm &amp; ghi chú</span>
+              <span className="block truncate text-xs text-faint">TTS, tìm kiếm &amp; ghi chú</span>
             </span>
           </Link>
           <button
@@ -202,9 +202,9 @@ export function AppShell() {
             className="focus-ring flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm text-muted hover:bg-surface-2 hover:text-ink"
           >
             <span className="flex items-center gap-3"><SunMoon className="h-[18px] w-[18px]" /> {copy.sidebar.theme}</span>
-            <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[11px] uppercase text-faint">{theme}</span>
+            <span className="rounded-md bg-surface-2 px-2 py-0.5 text-xs uppercase text-faint">{theme}</span>
           </button>
-          <p className="px-3 text-[11px] leading-5 text-faint">Translate Book Manager · port 5000</p>
+          <p className="px-3 text-xs leading-5 text-faint">Translate Book Manager · port 5000</p>
         </div>
       </aside>
 
@@ -214,7 +214,7 @@ export function AppShell() {
         </span>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-bold text-ink">{copy.appName}</div>
-          <div className="text-[11px] uppercase tracking-[0.16em] text-faint">{copy.appSub}</div>
+          <div className="text-xs uppercase tracking-[0.16em] text-faint">{copy.appSub}</div>
         </div>
         <button
           type="button"
@@ -239,7 +239,7 @@ export function AppShell() {
             type="button"
             onClick={() => setMoreOpen(true)}
             data-testid="mobile-more"
-            className="focus-ring flex flex-col items-center gap-1 rounded-lg px-1 py-1.5 text-[12px] text-muted hover:bg-surface-2 hover:text-ink"
+            className="focus-ring flex flex-col items-center gap-1 rounded-lg px-1 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-ink"
           >
             <Ellipsis className="h-5 w-5" />
             <span>{t("Khác")}</span>

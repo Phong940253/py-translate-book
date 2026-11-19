@@ -64,7 +64,7 @@ const percent = jobPercent;
 
 function JsonBlock({ value }: { value: unknown }) {
   return (
-    <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 font-mono text-[12px] leading-5 text-muted">
+    <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-surface-2 p-4 font-mono text-xs leading-5 text-muted">
       {JSON.stringify(value ?? null, null, 2)}
     </pre>
   );
@@ -400,7 +400,7 @@ export function JobPage() {
             <ArrowLeft className="h-4 w-4" /> {t("Quay lại")}
           </button>
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-ink">Job dịch</h1>
+            <h1 className="page-title">Job dịch</h1>
             <span className="font-mono text-sm text-muted">{job.id}</span>
             {/* Keyed by status: queued → running → done re-mounts the badge so
                 the CSS pop plays exactly once per transition, and screen readers
@@ -412,7 +412,7 @@ export function JobPage() {
             >
               {statusLabel[job.status] || job.status}
             </span>
-            <span className="text-[12px] text-faint">
+            <span className="text-xs text-faint">
               {connection === "live" ? t("SSE trực tiếp") : connection === "polling" ? t("Đang đồng bộ định kỳ") : t("Đang kết nối…")}
             </span>
           </div>
@@ -622,7 +622,7 @@ export function JobPage() {
           {tab === "diff" ? (
             diff?.lines?.length ? (
               <div className="overflow-auto rounded-xl bg-surface-2 p-3 font-mono text-xs leading-6">
-                <div className="mb-2 text-[12px] text-faint">+{diff.added_words || 0} từ · −{diff.removed_words || 0} từ</div>
+                <div className="mb-2 text-xs text-faint">+{diff.added_words || 0} từ · −{diff.removed_words || 0} từ</div>
                 {diff.lines.map((line, index) => (
                   <div key={index} className={line.kind === "ins" ? "text-ok" : line.kind === "del" ? "text-danger" : "text-muted"}>
                     {line.parts?.map((part, partIndex) => <span key={partIndex} className={part.op === "ins" ? "bg-ok/15" : part.op === "del" ? "bg-danger/15" : ""}>{part.text}</span>)}
@@ -633,7 +633,7 @@ export function JobPage() {
           ) : null}
           {tab === "side" ? (
             <div className="space-y-3">
-              <p className="text-[12px] text-faint">
+              <p className="text-xs text-faint">
                 Nguồn/Bản dịch bên dưới là <strong>markup trong file</strong> (để so
                 tag, koboSpan). Model <strong>{t("không")}</strong> nhận phần này — nó chỉ
                 nhận text đã đánh số, xem ô “Đã gửi model”.
@@ -661,9 +661,9 @@ export function JobPage() {
         <div className="mb-3 flex items-center gap-2 border-b border-line pb-3">
           <Terminal className="h-4 w-4 text-accent" />
           <h2 className="text-sm font-semibold text-ink">Log</h2>
-          <span className="ml-auto text-[12px] text-faint">{logs.length} dòng gần nhất</span>
+          <span className="ml-auto text-xs text-faint">{logs.length} dòng gần nhất</span>
         </div>
-        <pre ref={logRef} className="h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-4 font-mono text-[12px] leading-5 text-muted">
+        <pre ref={logRef} className="h-80 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-black/30 p-4 font-mono text-xs leading-5 text-muted">
           {logs.length ? logs.join("\n") : t("Đang chờ log…")}
         </pre>
       </section>

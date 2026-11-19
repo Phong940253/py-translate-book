@@ -215,7 +215,7 @@ export function NewJobPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="label">{t("Dịch sách")}</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">Job dịch mới</h1>
+          <h1 className="page-title mt-2">Job dịch mới</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {t("Chọn sách, engine và khoảng chương. Job chạy nền, có thể theo dõi log, dừng và tiếp tục.")}
           </p>
@@ -448,8 +448,8 @@ export function NewJobPage() {
       <div className="card flex items-start gap-3 p-4 text-sm text-muted">
         <Wand2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
         <p>
-          Cần cấu hình engine? Mở <Link className="text-accent hover:underline" to="/keys">API Keys</Link> hoặc{" "}
-          <Link className="text-accent hover:underline" to="/config">{t("YAML nâng cao")}</Link>.
+          Cần cấu hình engine? Mở <Link className="inline-flex min-h-8 items-center text-accent hover:underline" to="/keys">API Keys</Link> hoặc{" "}
+          <Link className="inline-flex min-h-8 items-center text-accent hover:underline" to="/config">{t("YAML nâng cao")}</Link>.
         </p>
       </div>
     </div>

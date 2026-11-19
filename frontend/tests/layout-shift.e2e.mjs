@@ -13,7 +13,10 @@ const routes = ["library", "statistics", "keys", "dashboard", "music"];
 
 async function measure(page, path) {
   await page.goto(`${baseUrl}${path}`, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(2500);
+  // Long enough that a failed request, a retry or a cold cache has landed: the
+  // shift is counted from navigation, so waiting less only hides real shifts
+  // under load. The suite runs four browsers at once.
+  await page.waitForTimeout(4000);
   return page.evaluate(() => {
     const shifts = window.__shifts || [];
     return {

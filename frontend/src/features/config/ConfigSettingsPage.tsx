@@ -60,7 +60,7 @@ function GroupCard({ group, values, onChange }: { group: ConfigGroup; values: Re
           <div key={field.path} className={field.kind === "text" ? "sm:col-span-2" : ""}>
             <label className="mb-2 block text-xs font-medium text-muted">{field.label_text}</label>
             <FieldInput field={field} value={values[field.path]} onChange={(value) => onChange(field.path, value)} />
-            <p className="mt-1 font-mono text-[12px] text-faint">{field.path}</p>
+            <p className="mt-1 font-mono text-xs text-faint">{field.path}</p>
           </div>
         ))}
       </div>
@@ -121,7 +121,7 @@ export function ConfigSettingsPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="label">Cấu hình</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">{t("Cài đặt dịch")}</h1>
+          <h1 className="page-title mt-2">{t("Cài đặt dịch")}</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {t("Các thiết lập không chứa API key. Thay đổi được lưu vào")} <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">config.yaml</code>.
           </p>

@@ -613,3 +613,18 @@ class ReaderTests(WebUITestCase):
         self.assertEqual(merged["books"]["F:/b/x.epub"]["seconds"], 660)
         self.assertEqual(merged["devices"], 2)
         self.assertEqual(self.client.post("/api/reading/sync", json={"days": {}}).status_code, 400)
+
+    def test_reader_paragraph_gap_is_relative_to_the_line_height(self):
+        """A fixed 0.8em gap is 0.45 lines on a 1.78 body — paragraphs merged.
+
+        The gap is a setting (`--rd-gap`, in line-heights) and so is the
+        first-line indent; both must reach the reader's own stylesheet, because
+        the parent document cannot style inside the sandboxed iframe.
+        """
+        from webui.reader_page import _INJECT_CSS
+
+        self.assertIn("--rd-gap:0.75", _INJECT_CSS)
+        self.assertIn("calc(var(--rd-gap) * var(--rd-lh) * 1em)", _INJECT_CSS)
+        self.assertIn("text-indent:var(--rd-indent)", _INJECT_CSS)
+        self.assertIn("--rd-indent:0px", _INJECT_CSS)
+        self.assertNotIn("p{margin:0 0 .8em}", _INJECT_CSS)

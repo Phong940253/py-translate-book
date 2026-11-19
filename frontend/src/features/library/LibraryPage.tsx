@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { Link, useSearchParams } from "react-router-dom";
-import { LibraryCardSkeleton } from "../../components/Skeleton";
+import { LibraryCardSkeleton, Skeleton } from "../../components/Skeleton";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   BookOpen,
@@ -61,6 +61,21 @@ import { BookDrawer } from "./BookDrawer";
 import { ContentSearch } from "./ContentSearch";
 
 const PAGE_SIZE = 24;
+// A phone shows one card per row, so 24 cards is ~5 600 px of scrolling before
+// the pager. Twelve keeps the same page in reach without changing the desktop
+// grid at all.
+const PAGE_SIZE_PHONE = 12;
+
+function usePhoneLayout() {
+  const [phone, setPhone] = useState(() => window.matchMedia("(max-width: 639px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639px)");
+    const onChange = () => setPhone(media.matches);
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+  return phone;
+}
 
 const statusStyle: Record<string, string> = {
   done: "bg-ok/12 text-ok border-ok/25",
@@ -150,17 +165,19 @@ export function LibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchDraft]);
 
+  const phone = usePhoneLayout();
   const itemsParams = useMemo(
     () => ({
       q: query,
       status: status === "all" ? "" : status,
       sort,
       page,
-      perPage: PAGE_SIZE,
+      perPage: phone ? PAGE_SIZE_PHONE : PAGE_SIZE,
       collection: collection ? Number(collection) : null,
     }),
-    [collection, page, query, sort, status],
+    [collection, page, phone, query, sort, status],
   );
+
 
   const library = useQuery({
     queryKey: ["library-items", itemsParams],
@@ -169,6 +186,13 @@ export function LibraryPage() {
     refetchInterval: (result) =>
       result.state.data?.indexing || result.state.data?.scanning ? 2000 : false,
   });
+
+  // Switching between the two page sizes can leave the URL on a page that no
+  // longer exists; fall back to the last real page instead of an empty grid.
+  useEffect(() => {
+    const pages = library.data?.pages;
+    if (pages && page > pages) update({ page: pages });
+  }, [library.data?.pages, page]);
 
   const continueShelf = useQuery({
     queryKey: ["library-continue"],
@@ -322,7 +346,7 @@ export function LibraryPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="label">EPUB library</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink sm:text-4xl">{copy.library.title}</h1>
+          <h1 className="page-title mt-2">{copy.library.title}</h1>
           <p className="mt-2 text-sm leading-6 text-muted">{copy.library.subtitle}</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -333,7 +357,7 @@ export function LibraryPage() {
             <HardDriveDownload className="h-4 w-4" />
             {copy.offline.manage}
             {offlineBooks.length ? (
-              <span className="ml-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-[12px] font-semibold text-accent">
+              <span className="ml-0.5 rounded-full bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent">
                 {offlineBooks.length}
               </span>
             ) : null}
@@ -350,7 +374,17 @@ export function LibraryPage() {
         </div>
       </div>
 
-      {showShelf && continueShelf.data?.items?.length ? (
+      {showShelf && continueShelf.isLoading ? (
+        // The shelf is 126px tall and arrives after the first paint; without a
+        // placeholder it pushed the search card — and the grid below it — down
+        // by exactly that much (0.10 CLS on a phone).
+        <section className="h-[126px] space-y-2" aria-hidden data-testid="continue-shelf-skeleton">
+          <Skeleton className="h-4 w-24" />
+          <div className="flex gap-3 overflow-hidden">
+            {Array.from({ length: 4 }).map((_, index) => <Skeleton key={index} className="h-[98px] w-56 shrink-0 rounded-xl" />)}
+          </div>
+        </section>
+      ) : showShelf && continueShelf.data?.items?.length ? (
         <section className="space-y-2" data-testid="continue-shelf">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">{t("Tiếp tục đọc")}</h2>
           <div className="flex gap-3 overflow-x-auto pb-1">
@@ -363,8 +397,8 @@ export function LibraryPage() {
                   to={`/read?path=${encodeURIComponent(reading.path || entry?.path || "")}${reading.chapter > 1 ? `&n=${reading.chapter}` : ""}`}
                   className="w-56 shrink-0 rounded-xl border border-line bg-surface-2/60 p-3 transition hover:border-accent/50 hover:bg-surface-2"
                 >
-                  <p className="line-clamp-2 text-[13px] font-medium leading-5 text-ink">{card.title || card.base_name}</p>
-                  <p className="mt-1 text-[12px] text-muted">
+                  <p className="line-clamp-2 text-xs font-medium leading-5 text-ink">{card.title || card.base_name}</p>
+                  <p className="mt-1 text-xs text-muted">
                     {t("Chương {n}", { n: reading.chapter })}
                     {reading.pct ? ` · ${reading.pct}%` : ""}
                   </p>
@@ -473,13 +507,18 @@ export function LibraryPage() {
             ) : null}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        {/* One scrolling row, never wrapping: the counts arrive with the
+            library request, and a chip that grows by a digit used to push the
+            whole grid down a row on a phone (0.10 CLS). On a phone it also
+            sticks under the 56 px header, because the grid below it is ~6 000 px
+            long and filtering at the top only would mean scrolling back. */}
+        <div className="sticky top-14 z-10 -mx-1 flex items-center gap-2 overflow-x-auto bg-surface px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:static md:bg-transparent md:py-0">
           {filters.map((item) => (
             <button
               key={item.id}
               type="button"
               className={cn(
-                "rounded-full border px-3 py-1.5 text-xs font-medium transition",
+                "shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition",
                 status === item.id
                   ? "border-accent bg-accent-soft text-accent"
                   : "border-line bg-surface-2 text-muted hover:border-line-strong hover:text-ink",
@@ -488,7 +527,7 @@ export function LibraryPage() {
               aria-pressed={status === item.id}
             >
               {item.label}
-              <span className="ml-1.5 text-[12px] opacity-70">{item.count}</span>
+              <span className="ml-1.5 text-xs tabular-nums opacity-70">{item.count}</span>
             </button>
           ))}
           <span className="mx-1 h-4 w-px bg-line" />
@@ -533,7 +572,7 @@ export function LibraryPage() {
           <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => setSelected([])}>
             {t("Bỏ chọn")}
           </button>
-          <span className="ml-auto text-[12px] text-faint">
+          <span className="ml-auto text-xs text-faint">
             {t("Bulk dịch / pre-cache để sau: mỗi bản dịch chiếm nhiều RAM.")}
           </span>
         </div>
@@ -577,6 +616,20 @@ export function LibraryPage() {
                 .sort((a, b) => (b.progress?.chapter || 0) - (a.progress?.chapter || 0))[0]
               : undefined;
             const isSelected = selected.includes(card.book_id);
+            // One row, at most two pills plus "+N": the card's pill row used to
+            // wrap to a second line for books with audio and a duplicate, which
+            // made every card in the grid a different height.
+            const pills: { key: string; content: ReactNode; className: string; title: string }[] = [
+              entry?.chapters
+                ? { key: "chapters", content: <>{entry.chapters} {t("chương")}</>, className: "bg-surface-3/70 text-faint", title: `${entry.chapters} ${t("chương")}` }
+                : null,
+              card.audio.chapters
+                ? { key: "audio", content: <><Headphones className="h-3 w-3" /> {card.audio.chapters}</>, className: "bg-ok/10 text-ok", title: formatBytes(card.audio.bytes) }
+                : null,
+              card.duplicate
+                ? { key: "duplicate", content: t("Trùng"), className: "border border-warning/25 bg-warning/10 text-warning", title: t("Có file khác cùng nội dung") }
+                : null,
+            ].filter((pill) => pill !== null);
             return (
               <m.article
                 key={card.book_id}
@@ -591,14 +644,20 @@ export function LibraryPage() {
                   delay: reduce ? 0 : Math.min(index, STAGGER_MAX_ITEMS - 1) * STAGGER,
                 }}
                 className={cn(
-                  "group relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-gradient-to-br from-surface via-surface to-surface-2/60 shadow-lg shadow-black/10 transition duration-200 hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/20",
+                  "group relative flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-gradient-to-br from-surface via-surface to-surface-2/60 shadow-card transition duration-200 hover:-translate-y-0.5 hover:shadow-float",
                   isSelected ? "border-accent/70 ring-1 ring-accent/40" : "border-line hover:border-accent/40",
                 )}
               >
+                {/* One card is: cover 96×144, title (always two lines), one pill
+                    row, one meta row, footer. The file name and the version
+                    <select> used to sit here too — nine elements in a 224 px
+                    column — and both are already one tap away in the card menu
+                    ("Phiên bản") or the drawer. A fixed height everywhere means
+                    the skeleton and the loaded grid do not resize. */}
                 <div className="flex min-w-0 gap-4 p-4 pb-3">
                   <button
                     type="button"
-                    className="relative h-32 w-[5.5rem] shrink-0 overflow-hidden rounded-xl border border-line-strong bg-gradient-to-br from-accent-soft via-surface-3 to-surface-2 shadow-inner text-left"
+                    className="relative h-36 w-24 shrink-0 overflow-hidden rounded-xl border border-line-strong bg-gradient-to-br from-accent-soft via-surface-3 to-surface-2 shadow-inner text-left"
                     onClick={() => (selecting ? toggleSelected(card.book_id) : openDrawer(card))}
                     aria-label={t("Xem chi tiết {name}", { name: card.title || card.base_name })}
                   >
@@ -619,54 +678,41 @@ export function LibraryPage() {
                     ) : null}
                   </button>
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <h2 className="line-clamp-2 text-base font-semibold leading-6 text-ink" title={card.title}>
+                    <h2
+                      className="line-clamp-2 min-h-10 text-base font-semibold leading-5 text-ink"
+                      title={entry?.name ? card.title + "\n" + entry.name : card.title || card.base_name}
+                    >
                       {card.title || card.base_name}
                     </h2>
-                    <div className="mt-1 line-clamp-2 text-[12px] leading-4 text-muted" title={entry?.name || card.base_name}>
-                      {entry?.name || card.base_name}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className={cn("rounded-full border px-2 py-0.5 text-[12px] font-medium", statusStyle[cardStatus])}>
+                    <div className="mt-2 flex flex-nowrap items-center gap-1.5 overflow-hidden">
+                      <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium", statusStyle[cardStatus])}>
                         {statusLabel[cardStatus] || cardStatus}
                       </span>
-                      {entry?.chapters ? (
-                        <span className="rounded-full bg-surface-3/70 px-2 py-0.5 text-[12px] text-faint">{entry.chapters} {t("chương")}</span>
-                      ) : null}
-                      {card.audio.chapters ? (
-                        <span className="flex items-center gap-1 rounded-full bg-ok/10 px-2 py-0.5 text-[12px] text-ok" title={formatBytes(card.audio.bytes)}>
-                          <Headphones className="h-3 w-3" /> {card.audio.chapters}
+                      {pills.slice(0, 2).map((pill) => (
+                        <span key={pill.key} className={cn("flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs", pill.className)} title={pill.title}>
+                          {pill.content}
                         </span>
-                      ) : null}
-                      {card.duplicate ? (
-                        <span className="rounded-full border border-warning/25 bg-warning/10 px-2 py-0.5 text-[12px] text-warning" title={t("Có file khác cùng nội dung")}>
-                          {t("Trùng")}
+                      ))}
+                      {pills.length > 2 ? (
+                        <span className="shrink-0 rounded-full bg-surface-3/70 px-2 py-0.5 text-xs text-faint" title={pills.slice(2).map((pill) => pill.title).join(" · ")}>
+                          +{pills.length - 2}
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-2 space-y-1 text-[12px] text-faint">
-                      <p className="flex items-center gap-1.5"><CalendarDays className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.modified_at)}</p>
+                    <p className="mt-2 flex min-h-4 items-center gap-1.5 truncate text-xs text-faint">
+                      <CalendarDays className="h-3 w-3 shrink-0" /> {formatFileDate(entry?.modified_at)}
+                    </p>
+                    <p className="mt-1 flex min-h-4 items-center gap-1.5 truncate text-xs">
                       {entry?.read && entry.read.chapter > 1 ? (
-                        <p className="flex items-center gap-1.5 text-accent/80">
+                        <span className="flex items-center gap-1.5 text-accent/80">
                           <BookOpen className="h-3 w-3 shrink-0" /> {t("Đọc tới chương {n}", { n: entry.read.chapter })}
-                        </p>
-                      ) : null}
-                    </div>
-                    {(card.entries?.length ?? 0) > 1 ? (
-                      <label className="mt-2 block">
-                        <span className="sr-only">{t("Chọn phiên bản")}</span>
-                        <select
-                          className="input min-h-8 rounded-lg border-line-strong bg-surface-2/80 py-1 text-[12px]"
-                          value={entry?.path || ""}
-                          onChange={(event) => setVersions((prev) => ({ ...prev, [card.book_id]: event.target.value }))}
-                        >
-                          {(card.entries ?? []).map((item) => (
-                            <option key={item.path} value={item.path}>
-                              {statusLabel[item.status] || item.status} · {item.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : null}
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1.5 text-faint">
+                          <BookOpen className="h-3 w-3 shrink-0" /> {t("Chưa đọc")}
+                        </span>
+                      )}
+                    </p>
                   </div>
                 </div>
                 {entry ? (
@@ -703,6 +749,24 @@ export function LibraryPage() {
                       >
                         <CircleCheck className="h-3.5 w-3.5" />
                       </span>
+                    ) : null}
+                    {/* The version picker lives in the footer: it is a real
+                        choice (label, link and "đọc tới" all follow it), but in
+                        the text column it made every multi-version card taller
+                        than its neighbours and broke the grid's rhythm. */}
+                    {(card.entries?.length ?? 0) > 1 ? (
+                      <select
+                        aria-label={t("Chọn phiên bản")}
+                        className="input min-h-9 w-24 shrink-0 rounded-lg border-line-strong bg-surface-2/80 px-1.5 text-xs"
+                        value={entry?.path || ""}
+                        onChange={(event) => setVersions((prev) => ({ ...prev, [card.book_id]: event.target.value }))}
+                      >
+                        {(card.entries ?? []).map((item) => (
+                          <option key={item.path} value={item.path}>
+                            {statusLabel[item.status] || item.status}
+                          </option>
+                        ))}
+                      </select>
                     ) : null}
                     <button
                       type="button"
@@ -758,7 +822,7 @@ export function LibraryPage() {
           <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" />
           <Dialog.Content
             data-testid="card-menu"
-            className="fixed inset-x-3 bottom-3 z-50 max-h-[85dvh] overflow-y-auto rounded-2xl border border-line bg-surface p-4 shadow-2xl outline-none sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[26rem] sm:-translate-x-1/2 sm:-translate-y-1/2"
+            className="fixed inset-x-3 bottom-3 z-50 max-h-[85dvh] overflow-y-auto rounded-2xl border border-line bg-surface p-4 shadow-dialog outline-none sm:bottom-auto sm:left-1/2 sm:right-auto sm:top-1/2 sm:w-[26rem] sm:-translate-x-1/2 sm:-translate-y-1/2"
           >
             {(() => {
               if (!menuFor) return null;
@@ -792,7 +856,7 @@ export function LibraryPage() {
 
                   {(card.entries?.length ?? 0) > 1 ? (
                     <div className="mb-3">
-                      <p className="mb-1.5 text-[12px] font-medium text-muted">{t("Phiên bản")}</p>
+                      <p className="mb-1.5 text-xs font-medium text-muted">{t("Phiên bản")}</p>
                       <div className="flex flex-wrap gap-1.5">
                         {(card.entries ?? []).map((item) => {
                           const active = item.path === (entry?.path || "");
@@ -803,7 +867,7 @@ export function LibraryPage() {
                               aria-pressed={active}
                               onClick={() => { setVersions((prev) => ({ ...prev, [card.book_id]: item.path })); setMenuFor({ card, path: item.path }); }}
                               className={cn(
-                                "focus-ring rounded-full border px-2.5 py-1 text-[12px] font-medium",
+                                "focus-ring rounded-full border px-2.5 py-1 text-xs font-medium",
                                 active ? "border-accent/50 bg-accent-soft text-accent" : "border-line text-muted hover:bg-surface-2 hover:text-ink",
                               )}
                               title={item.name}
@@ -876,11 +940,11 @@ export function LibraryPage() {
                       >
                         <Play className="h-4 w-4 shrink-0 text-muted" />
                         <span>{t("Dịch tiếp từ chương {n}", { n: resumeTarget.progress!.chapter + 1 })}</span>
-                        <span className="text-[12px] text-faint">{t("theo checkpoint bản dịch")}</span>
+                        <span className="text-xs text-faint">{t("theo checkpoint bản dịch")}</span>
                       </Link>
                     ) : null}
                   </div>
-                  <p className="mt-3 text-[12px] leading-5 text-muted">
+                  <p className="mt-3 text-xs leading-5 text-muted">
                     {t("Đọc tiếp tính theo vị trí đọc; dịch tiếp tính theo chương đã dịch xong.")}
                   </p>
                 </>
@@ -893,11 +957,11 @@ export function LibraryPage() {
       <Dialog.Root open={Boolean(preview)} onOpenChange={(open) => { if (!open) setPreview(null); }}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-3xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-dialog outline-none">
             <div className="flex items-start gap-3 border-b border-line p-4 pr-12">
               <div className="min-w-0 flex-1">
                 <Dialog.Title className="truncate text-base font-semibold text-ink">{preview?.title || t("Xem trước")}</Dialog.Title>
-                <p className="mt-1 truncate font-mono text-[12px] text-muted">{preview?.name}</p>
+                <p className="mt-1 truncate font-mono text-xs text-muted">{preview?.name}</p>
               </div>
               <Dialog.Close asChild>
                 <button className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}>
@@ -911,7 +975,7 @@ export function LibraryPage() {
               ) : previewQuery.isError ? (
                 <p className="text-sm text-danger">{previewQuery.error instanceof Error ? previewQuery.error.message : t("Không tải được chương.")}</p>
               ) : (
-                <pre className="whitespace-pre-wrap font-serif text-[15px] leading-7 text-ink">{previewQuery.data?.text || t("Chương trống.")}</pre>
+                <pre className="whitespace-pre-wrap font-serif text-base leading-7 text-ink">{previewQuery.data?.text || t("Chương trống.")}</pre>
               )}
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-line p-3">
@@ -941,11 +1005,11 @@ export function LibraryPage() {
       <Dialog.Root open={manageOpen} onOpenChange={setManageOpen}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
-          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl outline-none">
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-dialog outline-none">
             <div className="flex items-start gap-3 border-b border-line p-4 pr-12">
               <div className="min-w-0 flex-1">
                 <Dialog.Title className="text-base font-semibold text-ink">{copy.offline.manageTitle}</Dialog.Title>
-                <p className="mt-1 text-[12px] text-muted">
+                <p className="mt-1 text-xs text-muted">
                   {offlineBooks.length
                     ? `${offlineBooks.length} · ${copy.offline.total}: ${formatBytes(offlineTotal)}`
                     : copy.offline.empty}
@@ -966,7 +1030,7 @@ export function LibraryPage() {
                     <li key={book.path} className="flex items-center gap-3 rounded-xl border border-line bg-surface-2 p-3">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-ink">{book.name}</p>
-                        <p className="mt-0.5 truncate text-[12px] text-faint">
+                        <p className="mt-0.5 truncate text-xs text-faint">
                           {formatBytes(book.bytes)} · {book.files} {copy.offline.files}
                           {book.updatedAt ? ` · ${copy.offline.updatedAt} ${new Date(book.updatedAt).toLocaleDateString()}` : ""}
                           {book.complete ? "" : ` · ${copy.offline.incomplete}`}

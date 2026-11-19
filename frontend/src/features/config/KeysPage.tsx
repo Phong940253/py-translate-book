@@ -152,7 +152,7 @@ export function KeysPage() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <p className="label">Cấu hình</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-ink">API Keys</h1>
+        <h1 className="page-title mt-2">API Keys</h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
           {t("Key được lưu trong")} <code className="rounded bg-surface-2 px-1.5 py-0.5 text-xs">config.yaml</code>{t(". Để trống để giữ key hiện có.")}
         </p>
@@ -174,7 +174,7 @@ export function KeysPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <KeyRound className="h-4 w-4 text-accent" />
                 <h2 className="font-semibold text-ink">{provider.name}</h2>
-                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[12px] text-muted">{provider.type}</span>
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted">{provider.type}</span>
                 <span className={cn("text-xs", provider.ready ? "text-ok" : "text-warning")}>
                   {provider.ready ? (provider.needs_key ? t("Đã có key") : "Local") : t("Thiếu key")}
                 </span>
@@ -232,7 +232,8 @@ export function KeysPage() {
               </div>
 
               <details className="mt-4 rounded-xl border border-line bg-surface-2/40 p-3">
-                <summary className="cursor-pointer text-xs font-medium text-muted">{t("Danh sách model gợi ý")}</summary>
+                {/* 32px tall: the summary was a 16px text row (a real tap target). */}
+                <summary className="flex min-h-8 cursor-pointer items-center text-xs font-medium text-muted">{t("Danh sách model gợi ý")}</summary>
                 <div className="mt-3 space-y-2">
                   <textarea
                     className="input min-h-24 font-mono text-xs"
