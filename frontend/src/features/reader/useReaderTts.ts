@@ -25,6 +25,18 @@ type TtsChunk = { header: { s: number; e: number }; wav: Blob };
 const VOICE_KEY = "v2.tts.voice";
 const RATE_KEY = "v2.tts.rate";
 
+// `?ttsdebug=1` turns on a one-line readout of what the player believes, so a
+// report of "the highlight runs ahead of the voice" can be answered with
+// numbers instead of guesses. Off by default and no cost when off: the state
+// is only written inside timeupdate, and only when the flag is set.
+const DEBUG = (() => {
+  try {
+    return new URLSearchParams(window.location.search).has("ttsdebug");
+  } catch {
+    return false;
+  }
+})();
+
 /** Paragraphs buffered around the playing one so playback never waits on the
  *  network mid-chapter (the whole point of preloading the stream). */
 const PREFETCH_AHEAD = 3;
@@ -86,6 +98,7 @@ export function useReaderTts({
   const [currentItem, setCurrentItemState] = useState<number | null>(null);
   const [voice, setVoiceState] = useState(storedVoice);
   const [rate, setRateState] = useState(storedRate);
+  const [debugText, setDebugText] = useState("");
   const [testing, setTesting] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const testAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -93,6 +106,7 @@ export function useReaderTts({
   const itemsRef = useRef(items);
   const voiceRef = useRef(voice);
   const rateRef = useRef(rate);
+  const debugRef = useRef<{ at: number }>({ at: 0 });
   const pausedRef = useRef(false);
   const autoScrollRef = useRef(autoScroll);
   const currentItemRef = useRef<number | null>(null);
@@ -409,17 +423,35 @@ export function useReaderTts({
           const real = audio.duration;
           return Number.isFinite(real) && real > 0 && meta.total > 0 ? real / meta.total : 1;
         };
+        // Byte boundaries are exact where sample counts are estimates: a
+        // paragraph's audio is exactly its MP3. Mapping progress through the
+        // file as a fraction of its *bytes* therefore tracks the voice even if
+        // the cached manifest row is stale, which is what made the card run
+        // ahead of the audio and stop before the chapter ended.
+        const byBytes = meta.items.every((item) => typeof item.bstart === "number") &&
+          meta.items.some((item) => (item.blen || 0) > 0) &&
+          (meta.bytes || 0) > 0;
+        const position = (now: number) => {
+          const real = audio.duration;
+          if (byBytes && Number.isFinite(real) && real > 0) {
+            return (now / real) * (meta.bytes || 0);
+          }
+          return now / (scale() || 1);
+        };
+        // Which field the boundaries live in, so the same search serves both.
+        const boundary = (item: typeof meta.items[number]) =>
+          (byBytes ? item.bstart : item.start) || 0;
         let lastItem = -1;
         let lastPart = -1;
         const onTime = () => {
           if (token !== tokenRef.current) return;
-          const estimated = audio.currentTime / (scale() || 1);
+          const estimated = position(audio.currentTime);
           let low = 0;
           let high = items.length - 1;
           let found = 0;
           while (low <= high) {
             const mid = (low + high) >> 1;
-            if (items[mid].start <= estimated) {
+            if (boundary(items[mid]) <= estimated) {
               found = mid;
               low = mid + 1;
             } else {
@@ -428,8 +460,26 @@ export function useReaderTts({
           }
           const item = items[found];
           if (!item) return;
+          if (DEBUG) {
+            const now = Date.now();
+            if (now - (debugRef.current.at || 0) > 250) {
+              debugRef.current.at = now;
+              setDebugText(
+                `from=${first.i} i=${item.i} t=${audio.currentTime.toFixed(1)}` +
+                ` dur=${(audio.duration || 0).toFixed(1)} meta=${meta.total}` +
+                ` scale=${scale().toFixed(3)} rate=${audio.playbackRate}` +
+                ` est=${estimated.toFixed(1)} st=${stateRef.current}`,
+              );
+            }
+          }
           const element = blocksRef.current.byItem.get(item.i) || null;
           if (item.i !== lastItem) {
+            if (DEBUG) {
+              // eslint-disable-next-line no-console
+              console.info(`[tts] i=${item.i} t=${audio.currentTime.toFixed(2)}` +
+                ` est=${estimated.toFixed(2)} scale=${scale().toFixed(3)}` +
+                ` dur=${(audio.duration || 0).toFixed(2)} meta=${meta.total}`);
+            }
             lastItem = item.i;
             lastPart = -1;
             setCurrentItem(item.i);
@@ -439,15 +489,24 @@ export function useReaderTts({
               autoScrollRef.current && document.visibilityState === "visible",
             );
           }
+          // Sentence highlight: split the paragraph by the same measure that
+          // placed the card (bytes when available, sample seconds otherwise),
+          // proportionally to each sentence's share of the paragraph.
+          const span = byBytes
+            ? Math.max(0, estimated - (item.bstart || 0))
+            : Math.max(0, estimated - item.start);
+          const spanTotal = byBytes ? (item.blen || 0) : item.dur;
+          const word = spanTotal > 0 ? span / spanTotal : 0;
+          const totalSamples = item.parts.reduce((sum, p) => sum + (p[2] || 0), 0) || 1;
           let clock = item.start;
           let part = item.parts.length - 1;
           for (let index = 0; index < item.parts.length; index += 1) {
-            const dur = (item.parts[index][2] || 0) / sr;
-            if (estimated < clock + dur) {
+            const share = ((item.parts[index][2] || 0) / totalSamples) * item.dur;
+            if (word < (clock - item.start + share) / (item.dur || 1)) {
               part = index;
               break;
             }
-            clock += dur;
+            clock += share;
           }
           if (part !== lastPart) {
             lastPart = part;
@@ -747,6 +806,7 @@ export function useReaderTts({
   return {
     state,
     error,
+    debugText,
     currentItem,
     voice,
     setVoice,

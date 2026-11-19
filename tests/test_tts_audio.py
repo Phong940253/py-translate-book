@@ -71,6 +71,17 @@ class VirtualFileTest(unittest.TestCase):
         self.assertEqual(meta["total"], 1.5)
         self.assertEqual(meta["bytes"], 8)
 
+    def test_meta_carries_byte_boundaries_for_the_same_file(self):
+        # The card is placed by byte fraction, so every item needs its offset in
+        # the *served* file — the same slice the audio response walks.
+        meta = tts_audio.meta_payload(self.info)
+        self.assertEqual([item["bstart"] for item in meta["items"]], [0, 4, 8])
+        self.assertEqual([item["blen"] for item in meta["items"]], [4, 4, 4])
+        self.assertEqual(meta["bytes"], 12)
+        tail = tts_audio.meta_payload(self.info, 2)
+        self.assertEqual([item["bstart"] for item in tail["items"]], [0, 4])
+        self.assertEqual(tail["bytes"], 8)
+
     def test_from_past_the_end_keeps_the_last_paragraph(self):
         # An older bundle may stop short of the clicked paragraph; a tail is a
         # better answer than an empty file the browser refuses to play.

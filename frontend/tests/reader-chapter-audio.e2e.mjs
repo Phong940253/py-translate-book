@@ -198,6 +198,46 @@ test("a cached chapter plays as one audio source, and the card follows it", asyn
   );
 });
 
+test("the card follows the audio, not the manifest's estimate", async (t) => {
+  // A stale manifest row is the reason a highlight can run ahead of the voice
+  // and stop before the chapter does: the sample counts are estimates, the MP3
+  // lengths are not. Here the manifest claims three equal 3 s paragraphs while
+  // the file is really 1 s + 4 s + 4 s, so the byte boundaries and the sample
+  // boundaries disagree by seconds.
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+  const skew = {
+    available: true,
+    total: 9,
+    sr: 8000,
+    bytes: 144000,
+    items: [
+      { i: 1, start: 0, dur: 3, bstart: 0, blen: 16000, parts: [[0, 20, 3 * 8000]] },
+      { i: 2, start: 3, dur: 3, bstart: 16000, blen: 64000, parts: [[0, 20, 3 * 8000]] },
+      { i: 3, start: 6, dur: 3, bstart: 80000, blen: 64000, parts: [[0, 20, 3 * 8000]] },
+    ],
+  };
+  await page.unroute("**/api/tts/chapter-audio**");
+  await page.route("**/api/tts/chapter-audio**", (route) => {
+    if (route.request().url().includes("meta=1")) {
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(skew) });
+      return;
+    }
+    route.fulfill({ status: 200, contentType: "audio/wav", body: wav(9) });
+  });
+  await startReading(page);
+  const activeText = () =>
+    page.evaluate(() => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      return (doc?.querySelector(".rd-tts-active")?.textContent || "").slice(0, 20);
+    });
+  // 2.2 s in, the voice is well past the first (1 s) paragraph; the sample
+  // timeline would still be inside it (it ends at 3 s).
+  await page.waitForTimeout(2200);
+  assert.equal(await activeText(), PARAGRAPHS[1].slice(0, 20), "the card is still on the first paragraph");
+});
+
 test("a chapter with no bundle falls back to the sentence stream", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

@@ -167,28 +167,41 @@ def media_response(info: dict, from_index: int | None = None) -> Response:
 def meta_payload(info: dict, from_index: int | None = None) -> dict:
     """Paragraph timing for the reader's highlight.
 
-    ``start``/``dur`` are seconds from the beginning of *this* file; ``parts``
-    keeps the per-sentence ``(start_char, end_char, samples)`` triples so the
-    highlight can be updated from ``currentTime`` without touching the cache.
-    ``total`` and ``bytes`` describe the same slice the audio response serves.
+    ``start``/``dur`` are seconds from the beginning of *this* file, derived
+    from the manifest's sample counts; ``bstart``/``blen`` are the same
+    boundaries in *bytes*. The reader prefers the byte boundaries: a paragraph's
+    audio lasts exactly as long as its MP3, so bytes are never off, while the
+    sample counts in an old manifest row can be a few percent — or, after a
+    re-render, much more — away from the file that is actually served. Getting
+    that wrong is visible as a highlight that runs ahead of the voice and stops
+    somewhere before the end of the chapter.
+
+    ``parts`` keeps the per-sentence ``(start_char, end_char, samples)`` triples
+    for the sentence-level highlight; ``total``/``bytes`` describe the same
+    slice the audio response serves.
     """
     sr = float(info.get("sr") or 24000)
     items = []
     clock = 0.0
+    pushed = 0
     for item in _items(info, from_index):
         parts = [[int(p[0]), int(p[1]), int(p[2])] for p in item.get("parts") or []]
         dur = sum(p[2] for p in parts) / sr if sr else 0.0
+        length = int(item.get("len") or 0)
         items.append({
             "i": int(item["i"]),
             "start": round(clock, 3),
             "dur": round(dur, 3),
+            "bstart": pushed,
+            "blen": length,
             "parts": parts,
         })
         clock += dur
+        pushed += length
     return {
         "available": True,
         "sr": sr,
         "total": round(clock, 3),
-        "bytes": total_bytes(info, from_index),
+        "bytes": pushed,
         "items": items,
     }

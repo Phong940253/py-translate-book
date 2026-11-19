@@ -1382,6 +1382,15 @@ export function ReaderPage() {
         </div>
       ) : null}
 
+      {/* `?ttsdebug=1`: what the player believes, in one line. A report of
+          "the highlight runs ahead of the voice" is then answerable with
+          numbers (from / currentTime / duration / manifest total / scale). */}
+      {tts.debugText ? (
+        <div className="pointer-events-none fixed inset-x-3 top-2 z-50 mx-auto max-w-3xl rounded-lg bg-black/80 px-2 py-1 font-mono text-[11px] leading-tight text-white">
+          {tts.debugText}
+        </div>
+      ) : null}
+
       {tts.state !== "idle" ? (
         <div ref={ttsBarRef} className={cn(
           // Geometry must match MusicPlayer's in-reader branch (inset-x-3 +

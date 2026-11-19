@@ -817,7 +817,16 @@ export type ChapterAudioMeta = {
   total: number;
   sr: number;
   bytes: number;
-  items: { i: number; start: number; dur: number; parts: number[][] }[];
+  items: {
+    i: number;
+    start: number;
+    dur: number;
+    /** Cumulative byte offset of this paragraph in the virtual file. */
+    bstart?: number;
+    /** Byte length of this paragraph's audio. */
+    blen?: number;
+    parts: number[][];
+  }[];
 };
 
 export function chapterAudioUrl(

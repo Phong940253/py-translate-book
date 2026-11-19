@@ -116,7 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 55 pass / 3 fail, ~120 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 56 pass / 3 fail, ~120 s
 # (2 fail = AudioLines; layout-shift có thể flake dưới tải; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
@@ -381,6 +381,17 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   *trước* khi gán `src` (hoặc trước `loadedmetadata` của nguồn mới) thì mọi chương
   phát ở 1× dù setting là 1,5× — `playBundle` đặt lại rate trong `begin`, và
   `setRate` cập nhật cả `defaultPlaybackRate`.
+- **Card highlight đặt theo *byte*, không theo sample.** `meta.items[]` mang
+  `bstart`/`blen` (offset trong chính file đang phát) và reader tìm đoạn bằng
+  `currentTime / duration * bytes`; `start`/`dur` chỉ là ước lượng từ manifest và
+  lệch thật: chương 138 của `重生之邻家双子初长成` ước lượng 494,4 s trong khi file
+  dài 426,2 s. Dùng ước lượng thì card chạy nhanh hơn tiếng và dừng trước cuối
+  chương (đúng lỗi "highlight nhảy liên tục, không chờ TTS"). Test
+  `the card follows the audio, not the manifest's estimate` dựng hẳn một manifest
+  lệch để giữ điều này.
+- **`?ttsdebug=1` in ra một dòng `from/i/t/dur/meta/scale/rate/est` ở đầu trang
+  đọc** kèm `console.info("[tts] …")` mỗi lần đổi đoạn. Khi người dùng báo lệch
+  nhịp highlight, xin đúng dòng đó thay vì đoán.
 - **Engine lạnh thì không `fill` được**: `chapter_audio(fill=…)` trả nguyên
   `missing` khi `state != "ready"`, và frontend rơi về stream. Muốn đo đường
   liền mạch thật thì phải có engine ấm (hoặc dùng số đo đã ghi trong
@@ -393,8 +404,8 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **613 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **55 pass / 3 fail** (2 AudioLines + `layout-shift` dưới tải, chạy
-  `--test-concurrency=4`). Python **616 OK (1 skip)**.
+  e2e **56 pass / 3 fail** (2 AudioLines + `layout-shift` dưới tải, chạy
+  `--test-concurrency=4`). Python **617 OK (1 skip)**.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim

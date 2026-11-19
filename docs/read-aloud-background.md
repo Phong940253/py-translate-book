@@ -149,6 +149,15 @@ gesture — và trong trình duyệt thật nó thua, nên chương lại phát 
 bắt đầu đúng chỗ thì không thể thua. Reader đánh số item theo cả mảng `items` nên
 `items[].i` cũng phải là index đó (tiêu đề cũng là một item).
 
+**Nhịp highlight đi theo byte, không theo ước lượng.** `meta` giờ mang
+`bstart`/`blen` cho từng đoạn — offset thật trong file đang phát — và reader tìm
+đoạn bằng `currentTime / duration × bytes`. `start`/`dur` lấy từ sample trong
+manifest và lệch có hệ thống: chương 138 đo được 494,4 s ước lượng trên file
+426,2 s (14 %). Với ước lượng đó card chạy nhanh hơn tiếng rồi dừng trước cuối
+chương — đúng hiện tượng "highlight nhảy liên tục, không chờ TTS". Byte thì không
+lệch, vì độ dài một đoạn đúng bằng file MP3 của nó. Bật `?ttsdebug=1` để xem
+`from/i/t/dur/meta/scale/rate/est`.
+
 Cùng lúc sửa một lỗi tốc độ: gán `audio.src` reset `playbackRate` về
 `defaultPlaybackRate`, nên đặt rate trước khi gán `src` làm mọi chương phát ở 1×.
 `begin` đặt lại rate sau `loadedmetadata`.
