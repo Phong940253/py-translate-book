@@ -48,7 +48,7 @@ nếu làm thẳng:
 Seam đã có sẵn: `frontend/src/features/mediaController.mjs` (registry source +
 `installMediaToggle`). Vì vậy thêm **P0** thay vì sửa rải rác:
 
-### P0 — Phân xử media session (một người ghi duy nhất)
+### P0 — Phân xử media session (một người ghi duy nhất) — **xong** (`6146e4f`)
 - TTS đăng ký như một source: `registerMediaSource("tts", { isPlaying, pause, resume })`
   → `installMediaToggle()` vẫn là nơi **duy nhất** gắn `play`/`pause`, và nút cứng
   dừng/phát **cả hai** (đọc + nhạc) mà không cần handler thứ hai.
@@ -71,7 +71,7 @@ về giá trị người dùng; (c) `pause` trên khoá dừng cả hai và `pla
 
 ## 3. Thiết kế
 
-### P1 — MediaSession + metadata (nhỏ nhất, giá trị lớn nhất) — sau P0
+### P1 — MediaSession + metadata (nhỏ nhất, giá trị lớn nhất) — **xong** (`6146e4f`)
 `useReaderTts.ts` (hoặc hook mới `useReaderMediaSession.ts`):
 - `navigator.mediaSession.metadata = new MediaMetadata({title: "Chương 12 — <tên>", artist: "<tên sách>", album: "Đọc truyện"})` khi bắt đầu phát, cập nhật khi đổi chương/đoạn.
 - `setActionHandler` cho `play`, `pause`, `stop`, `nexttrack` (chương kế), `previoustrack` (chương trước), `seekbackward`/`seekforward` (±1 đoạn).
@@ -169,3 +169,30 @@ metadata/next/prev thì notification và nút tai nghe sẽ nhấp nháy hoặc 
 
 Mỗi phase = một commit xanh: `tsc`, `npm run build`, unit, e2e (mức bình thường
 **43 pass / 2 fail** AudioLines), Python không đổi.
+
+## 7. Trạng thái
+
+Đã xong trong `6146e4f` (P0 + P1):
+
+- `mediaController.mjs`: `claimMediaOwner(id, payload)` / `releaseMediaOwner(id)` /
+  `setMediaOwnerPlaybackState(id, state)` / `mediaOwner()`; ưu tiên `tts 20 > bgm 10`,
+  người thắng ghi metadata + `next/previoustrack/seek/stop` + `playbackState`,
+  người thua nhận lại ngay khi người thắng release.
+- `MusicPlayer.tsx`: không còn ghi `navigator.mediaSession` trực tiếp; claim `"bgm"`.
+  Volume ra = `volume × (ducked ? 0.22 : 1)`; `ducked` là state **runtime, không
+  persist** (không thể kẹt 22% sau khi reload).
+- `useReaderTts.ts`: claim `"tts"` suốt thời gian có phiên đọc (playing/loading/paused),
+  metadata `"12. <tên sách>"` + `artist` = tác giả, key `next/prev` → chương ±1,
+  `seek` → đoạn ±1, `stop` → dừng đọc. `playbackState` cập nhật riêng để pause không
+  làm mất notification.
+- `ReaderPage.tsx`: `jumpChapter(±1)` dùng chung cho auto-advance và phím khoá màn hình;
+  `setMusicDucked(tts.state !== "idle")` (có cleanup khi unmount).
+- Test: 4 test mới trong `frontend/tests/media-controller.test.mjs`; kiểm tra thật
+  bằng Playwright với session giả (metadata/playbackState/5 handler, `stop` từ khoá
+  màn hình → metadata về `null`).
+
+Đo lại: frontend unit **85 pass**, e2e **43 pass / 2 fail** (AudioLines), Python
+**602 OK (1 skip)**, entry gzip **131,91 kB** (không tăng), `ReaderPage` chunk
+83,24 kB. Đã kiểm: claim/release chạy trong page thật. **Chưa kiểm**: tắt màn
+hình trên máy thật (Android Chrome/Firefox) — vẫn cần checklist thủ công §5, và
+P2–P4 mới là phần chống freeze.

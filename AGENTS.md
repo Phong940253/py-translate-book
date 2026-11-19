@@ -99,7 +99,7 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
 PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
 cd /f/learning/py-translate-book
 
-# test toàn bộ (594 OK, 1 skip là mức bình thường)
+# test toàn bộ (602 OK, 1 skip là mức bình thường)
 $PY -m unittest
 
 # một module test
@@ -114,7 +114,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 
 # frontend: build vào webui/static/app/ rồi test
 cd frontend && npx tsc --noEmit && npm run build
-node --test frontend/tests/*.test.mjs        # 81 unit test, phải timeout vì node hay treo
+node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
 
 # smoke server mới (KHÔNG đụng cổng 5000)
@@ -271,6 +271,15 @@ walk store.
   (đo: 11 261 hit cho một tên trong sách 911 chương); chỉ snippet mỗi chương bị
   giới hạn 8 (`per=0` để lấy hết). Trần 200 cũ dừng scan giữa sách nên các
   chương sau trông như "không có kết quả".
+- **Một document chỉ có một `navigator.mediaSession`**: không component nào được
+  ghi thẳng `navigator.mediaSession.metadata`/`setActionHandler("nexttrack")`.
+  Mọi thứ đi qua `frontend/src/features/mediaController.mjs`:
+  `claimMediaOwner(id, payload)` (ưu tiên `tts 20 > bgm 10`), release khi unmount,
+  và `setMediaOwnerPlaybackState()` cho playing/paused — release mỗi lần
+  play/pause sẽ làm notification nhấp nháy.
+- **Nhạc nền bị *duck* (×0,22) chứ không pause khi đọc aloud**: `ducked` là state
+  runtime **không persist** (`playerStore.partialize` không có nó), để reload
+  không bao giờ kẹt nhạc ở 22%.
 - **`git commit` thiếu `--no-gpg-sign` sẽ fail** (gpg hỏng trên máy này).
 
 ---
