@@ -814,6 +814,8 @@ export type ChapterAudioMeta = {
   available: boolean;
   reason?: "not-cached" | "partial";
   missing?: number[];
+  /** `start`/`dur` come from the MP3 frame count, not from a sample estimate. */
+  exact?: boolean;
   total: number;
   sr: number;
   bytes: number;

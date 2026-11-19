@@ -442,41 +442,93 @@ export function useReaderTts({
           const now = total();
           return now > 0 && meta.total > 0 ? now / meta.total : 1;
         };
-        // Byte boundaries are exact where sample counts are estimates: a
-        // paragraph's audio is exactly its MP3. Mapping progress through the
-        // file as a fraction of its *bytes* therefore tracks the voice even if
-        // the cached manifest row is stale, which is what made the card run
-        // ahead of the audio and stop before the chapter ended.
-        const byBytes = meta.items.every((item) => typeof item.bstart === "number") &&
-          meta.items.some((item) => (item.blen || 0) > 0) &&
-          (meta.bytes || 0) > 0;
-        const position = (now: number) => {
-          const size = total();
-          if (byBytes && size > 0) {
-            return Math.min(1, now / size) * (meta.bytes || 0);
-          }
-          return Math.min(now, size || now) / (scale() || 1);
-        };
-        // Which field the boundaries live in, so the same search serves both.
-        const boundary = (item: typeof meta.items[number]) =>
-          (byBytes ? item.bstart : item.start) || 0;
-        let lastItem = -1;
-        let lastPart = -1;
-        const onTime = () => {
-          if (token !== tokenRef.current) return;
-          const estimated = position(audio.currentTime);
+        // Two independent answers to "which paragraph is this?":
+        //
+        //   * bytes: a paragraph's audio is exactly its MP3, so its share of the
+        //     file's bytes is exact. This is what stopped the card running ahead
+        //     of the voice and halting before the end of the chapter.
+        //   * seconds: `currentTime` against the manifest's sample timeline,
+        //     with the element's own duration trusted only inside a plausible
+        //     band (see `total`).
+        //
+        // Either can be wrong for a moment (a stale manifest row, a duration
+        // the browser re-estimates mid-stream) and a wrong one either races or
+        // lands on the last paragraph. Taking the *earlier* answer means a bad
+        // number can only hold the card back briefly, never teleport it — which
+        // is what "the highlight sometimes jumps straight to the bottom" was.
+        // Byte offsets must *increase* with every paragraph (an empty one is
+        // dropped server-side). A table where they are all zero still "looks"
+        // like a valid table and every position then resolves to the last
+        // paragraph — the card jumps to the bottom of the chapter at once.
+        const increasing = items.every((item, index) => index === 0 ||
+          (item.bstart || 0) > (items[index - 1].bstart || 0));
+        // `exact` means the server counted MP3 frames, so `start`/`dur` are the
+        // playing time itself: no estimate, no clamp, no drift. Bytes stay the
+        // fallback for an older response.
+        const exact = meta.exact === true;
+        const byteTotal = meta.items.reduce((sum, item) => sum + (item.blen || 0), 0);
+        const byBytes = !exact && meta.items.length > 0 &&
+          meta.items.every((item) => typeof item.bstart === "number" && (item.blen || 0) > 0) &&
+          (meta.bytes || 0) > 0 &&
+          // The table has to describe the file that is being served: a response
+          // built from a different, older manifest is worse than no byte table.
+          Math.abs(byteTotal - (meta.bytes || 0)) <= 1 &&
+          increasing;
+        const byteBoundary = (item: (typeof items)[number]) => item.bstart || 0;
+        const timeBoundary = (item: (typeof items)[number]) => item.start || 0;
+
+        const indexAt = (value: number, field: (item: (typeof items)[number]) => number) => {
           let low = 0;
           let high = items.length - 1;
           let found = 0;
           while (low <= high) {
             const mid = (low + high) >> 1;
-            if (boundary(items[mid]) <= estimated) {
+            if (field(items[mid]) <= value) {
               found = mid;
               low = mid + 1;
             } else {
               high = mid - 1;
             }
           }
+          return found;
+        };
+
+        const bytePosition = () => {
+          const size = total();
+          if (!byBytes || !(size > 0)) return Number.POSITIVE_INFINITY;
+          return Math.min(1, audio.currentTime / size) * (meta.bytes || 0);
+        };
+        const secondPosition = () => {
+          if (exact) return Math.min(audio.currentTime, meta.total || audio.currentTime);
+          const size = total();
+          const now = size > 0 ? Math.min(audio.currentTime, size) : audio.currentTime;
+          return now / (scale() || 1);
+        };
+
+        let lastItem = -1;
+        let lastPart = -1;
+        let lastIndex = -1;
+        const onTime = () => {
+          if (token !== tokenRef.current) return;
+          const byTime = indexAt(secondPosition(), timeBoundary);
+          const byByte = byBytes ? indexAt(bytePosition(), byteBoundary) : byTime;
+          // Bytes are exact, so they answer; the timeline is the sanity bound.
+          let found = byByte;
+          if (byBytes && byByte > byTime + 4) found = byTime;
+          if (lastIndex >= 0) {
+            // A single continuous source never rewinds, and one `timeupdate`
+            // (a few per second) cannot cover more than a paragraph or two.
+            // A candidate that is far from both the card and the timeline is a
+            // bad number, not playback — which is what "the highlight sometimes
+            // jumps straight to the bottom" was. Hold the card and let the next
+            // tick, recomputed from currentTime, catch up.
+            if (found > lastIndex + 3) {
+              found = Math.abs(byTime - lastIndex) <= 3 ? byTime : lastIndex;
+            }
+            if (found < lastIndex) found = lastIndex;
+            if (found > lastIndex + 3) found = lastIndex;
+          }
+          lastIndex = found;
           const item = items[found];
           if (!item) return;
           if (DEBUG) {
@@ -489,19 +541,12 @@ export function useReaderTts({
                 `from=${first.i} i=${item.i} t=${audio.currentTime.toFixed(1)}/${dur.toFixed(0)}s` +
                 ` pos=${(pos * 100).toFixed(1)}% meta=${meta.total}s` +
                 ` scale=${scale().toFixed(3)} rate=${audio.playbackRate}` +
-                ` st=${stateRef.current}`,
+                ` byte=${byBytes ? byByte : "-"} time=${byTime} st=${stateRef.current}`,
               );
             }
           }
           const element = blocksRef.current.byItem.get(item.i) || null;
           if (item.i !== lastItem) {
-            if (DEBUG) {
-              // eslint-disable-next-line no-console
-              console.info(`[tts] i=${item.i} t=${audio.currentTime.toFixed(2)}` +
-                ` pos=${byBytes ? item.bstart : item.start} of ` +
-                `${byBytes ? meta.bytes : meta.total} scale=${scale().toFixed(3)}` +
-                ` dur=${(audio.duration || 0).toFixed(2)} meta=${meta.total}`);
-            }
             lastItem = item.i;
             lastPart = -1;
             setCurrentItem(item.i);
@@ -512,19 +557,17 @@ export function useReaderTts({
             );
           }
           // Sentence highlight: split the paragraph by the same measure that
-          // placed the card (bytes when available, sample seconds otherwise),
-          // proportionally to each sentence's share of the paragraph.
-          const span = byBytes
-            ? Math.max(0, estimated - (item.bstart || 0))
-            : Math.max(0, estimated - item.start);
-          const spanTotal = byBytes ? (item.blen || 0) : item.dur;
-          const word = spanTotal > 0 ? span / spanTotal : 0;
+          // placed the card (bytes when they are usable, sample seconds
+          // otherwise), in proportion to each sentence's share of the item.
+          const word = byBytes
+            ? (Math.max(0, bytePosition() - (item.bstart || 0)) / ((item.blen || 0) || 1))
+            : (Math.max(0, secondPosition() - item.start) / (item.dur || 1));
           const totalSamples = item.parts.reduce((sum, p) => sum + (p[2] || 0), 0) || 1;
-          let clock = item.start;
+          let clock = 0;
           let part = item.parts.length - 1;
           for (let index = 0; index < item.parts.length; index += 1) {
-            const share = ((item.parts[index][2] || 0) / totalSamples) * item.dur;
-            if (word < (clock - item.start + share) / (item.dur || 1)) {
+            const share = (item.parts[index][2] || 0) / totalSamples;
+            if (word < clock + share) {
               part = index;
               break;
             }
@@ -536,7 +579,31 @@ export function useReaderTts({
             if (span) highlightSentence(frameRef.current?.contentDocument, element, span[0], span[1]);
           }
         };
+        // `timeupdate` only fires a few times per second, so a card that waits
+        // for it lands up to a quarter of a second after the voice. While the
+        // page is visible the position is sampled every frame instead; the
+        // event stays as the ticker for a hidden page, where the browser stops
+        // animation frames entirely (see docs/read-aloud-background.md).
+        let frame = 0;
+        const pump = () => {
+          onTime();
+          frame = requestAnimationFrame(pump);
+        };
+        const startPump = () => {
+          if (!frame && document.visibilityState === "visible") frame = requestAnimationFrame(pump);
+        };
+        const stopPump = () => {
+          if (frame) cancelAnimationFrame(frame);
+          frame = 0;
+        };
+        const onVisibility = () => {
+          if (document.visibilityState === "visible") startPump();
+          else stopPump();
+        };
+        document.addEventListener("visibilitychange", onVisibility);
         const cleanup = () => {
+          stopPump();
+          document.removeEventListener("visibilitychange", onVisibility);
           audio.removeEventListener("timeupdate", onTime);
           audio.removeEventListener("ended", onEnded);
           audio.removeEventListener("error", onError);
@@ -576,6 +643,7 @@ export function useReaderTts({
           // rate the reader chose is applied again here — otherwise every
           // bundled chapter played at 1× whatever the setting said.
           audio.playbackRate = rateRef.current;
+          startPump();
           setState("playing");
           setCurrentItem(first.i);
           highlightParagraph(

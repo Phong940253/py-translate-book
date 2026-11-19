@@ -237,6 +237,132 @@ test("the card advances one paragraph at a time, never in a burst", async (t) =>
   }
 });
 
+test("an exact timeline wins over the element's own duration", async (t) => {
+  // The case that was measured on a real chapter: the browser claims 426 s for
+  // a file that contains 499 s of frames (an MP3 duration is a bitrate
+  // estimate). Dividing by the claim put the card ~15 paragraphs ahead on an
+  // 89-paragraph chapter. When the server has counted the frames it says so,
+  // and the timeline is then used as-is.
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"] });
+  t.after(() => browser.close());
+  const page = await openReader(browser, t);
+  const exact = { ...META, exact: true, bytes: 0, items: META.items.map(({ bstart, blen, ...rest }) => rest) };
+  await page.unroute("**/api/tts/chapter-audio**");
+  await page.route("**/api/tts/chapter-audio**", (route) => {
+    if (route.request().url().includes("meta=1")) {
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(exact) });
+      return;
+    }
+    route.fulfill({ status: 200, contentType: "audio/wav", body: wav(9) });
+  });
+  await startReading(page);
+  // A lie inside the band `total()` accepts (±60 %), so a reader that asks the
+  // element would divide every position by 1.33.
+  await lieAboutDuration(page, 12);
+
+  await page.waitForTimeout(2500);
+  assert.equal(await activeIndex(page), 0, "the exact timeline was not used for the first paragraph");
+  await page.waitForTimeout(2000);
+  assert.equal(await activeIndex(page), 1, "the exact timeline was not used 4.5 s in");
+  await page.waitForTimeout(3000);
+  assert.equal(await activeIndex(page), 2, "the exact timeline was not used 7.5 s in");
+});
+
+test("a byte table with no offsets cannot park the card on the last paragraph", async (t) => {
+  // Reported bug: "now and then the highlight jumps straight to the bottom".
+  // A manifest whose byte offsets are all zero passes a "is it non-decreasing"
+  // check, sums to the right total, and resolves *every* position to the last
+  // paragraph. The table has to be strictly increasing or it is not usable.
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"] });
+  t.after(() => browser.close());
+  const page = await openReader(browser, t);
+  const flat = {
+    ...META,
+    items: META.items.map((item) => ({ ...item, bstart: 0 })),
+  };
+  await page.unroute("**/api/tts/chapter-audio**");
+  await page.route("**/api/tts/chapter-audio**", (route) => {
+    if (route.request().url().includes("meta=1")) {
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(flat) });
+      return;
+    }
+    route.fulfill({ status: 200, contentType: "audio/wav", body: wav(9) });
+  });
+  await startReading(page);
+
+  await page.waitForTimeout(800);
+  assert.equal(await activeIndex(page), 0, "the card jumped off the first paragraph");
+  await page.waitForTimeout(1500);
+  assert.equal(await activeIndex(page), 0, "the card jumped down the chapter");
+});
+
+test("a byte table that disagrees with the audio cannot teleport the card", async (t) => {
+  // Six paragraphs, so a jump to the bottom is far from where the voice is. The
+  // table claims almost all of the file belongs to the last paragraph, which
+  // resolves every early position to it — the "jumps straight to the bottom"
+  // report. The runner must distrust a jump no tick could have covered.
+  const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"] });
+  t.after(() => browser.close());
+  const page = await openReader(browser, t);
+  const SIX = ["Đoạn 1.", "Đoạn 2.", "Đoạn 3.", "Đoạn 4.", "Đoạn 5.", "Đoạn 6."];
+  const skewed = {
+    available: true,
+    total: 18,
+    sr: 8000,
+    bytes: 143000,
+    items: SIX.map((text, index) => ({
+      i: index + 1,
+      start: index * 3,
+      dur: 3,
+      bstart: index < 5 ? index * 1000 : 4000,
+      blen: index < 5 ? 1000 : 138000,
+      parts: [[0, text.length, 3 * 8000]],
+    })),
+  };
+  await page.unroute("**/api/reader/doc**");
+  await page.route("**/api/reader/doc**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: `<html><body class="rd"><h2>Chương 1</h2>${SIX.map((p) => `<p>${p}</p>`).join("")}</body></html>`,
+    }),
+  );
+  await page.unroute("**/api/reader/chapter**");
+  await page.route("**/api/reader/chapter**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        n: 1,
+        title: "Chương 1",
+        items: [
+          { i: 0, type: "h2", text: "Chương 1" },
+          ...SIX.map((text, index) => ({ i: index + 1, type: "p", text })),
+        ],
+        chars: 200,
+      }),
+    }),
+  );
+  await page.unroute("**/api/tts/chapter-audio**");
+  await page.route("**/api/tts/chapter-audio**", (route) => {
+    if (route.request().url().includes("meta=1")) {
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(skewed) });
+      return;
+    }
+    route.fulfill({ status: 200, contentType: "audio/wav", body: wav(18) });
+  });
+
+  await page.goto(`${baseUrl}read?path=test.epub&n=1`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("iframe");
+  await page.frameLocator("iframe").locator("p").first().waitFor({ state: "visible" });
+  await startReading(page);
+
+  await page.waitForTimeout(1000);
+  assert.equal(await activeIndex(page), 0, "the card teleported down the chapter within a second");
+  await page.waitForTimeout(3000);
+  assert.equal(await activeIndex(page), 1, "the card is not on the second paragraph 4 s in");
+});
+
 // A live chapter from the real library, when one is named. The bundle is
 // minutes long, so a card that finishes it quickly is unmistakable.
 const liveBook = process.env.E2E_LIVE_BOOK;

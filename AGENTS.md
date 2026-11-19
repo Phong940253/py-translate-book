@@ -389,6 +389,28 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   chương (đúng lỗi "highlight nhảy liên tục, không chờ TTS"). Test
   `the card follows the audio, not the manifest's estimate` dựng hẳn một manifest
   lệch để giữ điều này.
+- **Thời lượng thật phải đếm khung MP3, ở server.** Cả hai con số sẵn có đều sai:
+  manifest (số sample của synthesiser) báo 494,4 s cho chương 138, còn
+  `audio.duration` báo 426,2 s — và ffprobe cũng báo 426,2 s vì nó suy từ bitrate
+  khung đầu; nhưng giải mã thật (`nb_read_frames`) là **20 806 khung × 1152 / 48 kHz
+  = 499,4 s**. Nên `src/pytb/tts/mp3.py` đếm khung trong đúng byte range của từng
+  paragraph, cache lại (LRU), và `TTSChapterCache.chapter_audio` trả `items[].dur` +
+  `"exact": true`; `webui/tts_audio.meta_payload` chuyển tiếp `exact`. Khi có
+  `exact`, `useReaderTts` so `currentTime` trực tiếp với `start` — không duration,
+  không clamp, không trôi. Test `an exact timeline wins over the element's own
+  duration` fail nếu bỏ nhánh `exact` (card trễ ở 7,5 s).
+- **Card phải được lấy mẫu mỗi frame, không chờ `timeupdate`.**
+  `timeupdate` chỉ bắn ~4 lần/giây nên card trễ tới 250 ms (đúng phản hồi "highlight
+  chậm hơn giọng đọc một xíu"). `playBundle` chạy `requestAnimationFrame` khi trang
+  visible; khi ẩn thì dừng (trình duyệt ngừng rAF) và `timeupdate` tiếp quản — xem
+  `docs/read-aloud-background.md`.
+- **Bảng byte không tăng dần = bảng hỏng, không dùng.** `bstart` toàn 0 (hoặc
+  không tăng) làm *mọi* vị trí rơi vào paragraph cuối — card nhảy thẳng xuống đáy
+  chương ngay giây đầu. Điều kiện dùng byte mapping: `exact` false, `blen > 0` cho
+  mọi item, `Σ blen == meta.bytes`, và `bstart` **tăng nghiêm ngặt**. Thêm nữa, một
+  tick nhảy quá `lastIndex + 3` đoạn thì coi là số rác: giữ card (hoặc dùng
+  timeline), tick sau tự đuổi kịp. Test `a byte table with no offsets cannot park
+  the card on the last paragraph` và `… cannot teleport the card`.
 - **`audio.duration` chỉ là con số *đoán* — phải chặn lại.** Với MP3 (nhất là bundle
   = nhiều MP3 ghép), element báo duration suy từ bitrate khung đầu × số byte, và nó
   còn tăng dần khi stream đang tải. Chia vị trí cho một duration sai (ví dụ 0,4 s
@@ -415,9 +437,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **613 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **61 pass / 2 fail** (chỉ AudioLines; `layout-shift` có lúc flake dưới tải),
-  chạy `--test-concurrency=4`. Python **617 OK (1 skip)**.
+- Test: **630 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
+  e2e **67 test / 64 pass / 2 fail** (chỉ AudioLines; `layout-shift` route `music`
+  flake dưới tải, chạy riêng thì 0), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim

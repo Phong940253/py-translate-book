@@ -167,14 +167,14 @@ def media_response(info: dict, from_index: int | None = None) -> Response:
 def meta_payload(info: dict, from_index: int | None = None) -> dict:
     """Paragraph timing for the reader's highlight.
 
-    ``start``/``dur`` are seconds from the beginning of *this* file, derived
-    from the manifest's sample counts; ``bstart``/``blen`` are the same
-    boundaries in *bytes*. The reader prefers the byte boundaries: a paragraph's
-    audio lasts exactly as long as its MP3, so bytes are never off, while the
-    sample counts in an old manifest row can be a few percent — or, after a
-    re-render, much more — away from the file that is actually served. Getting
-    that wrong is visible as a highlight that runs ahead of the voice and stops
-    somewhere before the end of the chapter.
+    ``start``/``dur`` are seconds from the beginning of *this* file, and
+    ``bstart``/``blen`` are the same boundaries in *bytes*. ``dur`` comes from
+    the MP3 frame count when the cache could measure it (``exact``), which is
+    the only number that matches what the decoder plays; ``sr``-based samples
+    are the fallback, and they can be well away from the file that is served
+    (measured: 494 s claimed, 426 s played). ``exact`` is what lets the reader
+    use the timeline directly, with no dependence on ``audio.duration``, which
+    is only ever an estimate for a progressive MP3.
 
     ``parts`` keeps the per-sentence ``(start_char, end_char, samples)`` triples
     for the sentence-level highlight; ``total``/``bytes`` describe the same
@@ -186,7 +186,9 @@ def meta_payload(info: dict, from_index: int | None = None) -> dict:
     pushed = 0
     for item in _items(info, from_index):
         parts = [[int(p[0]), int(p[1]), int(p[2])] for p in item.get("parts") or []]
-        dur = sum(p[2] for p in parts) / sr if sr else 0.0
+        dur = float(item.get("dur") or 0.0)
+        if dur <= 0:
+            dur = sum(p[2] for p in parts) / sr if sr else 0.0
         length = int(item.get("len") or 0)
         items.append({
             "i": int(item["i"]),
@@ -200,6 +202,7 @@ def meta_payload(info: dict, from_index: int | None = None) -> dict:
         pushed += length
     return {
         "available": True,
+        "exact": bool(info.get("exact")),
         "sr": sr,
         "total": round(clock, 3),
         "bytes": pushed,

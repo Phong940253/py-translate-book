@@ -73,6 +73,28 @@ CREATE TABLE IF NOT EXISTS total(
 INSERT OR IGNORE INTO total(id, files, bytes) VALUES(1, 0, 0);
 """
 
+def _annotate_durations(items, paths) -> bool:
+    """Give every item its exact playing time, and say whether all of them got it.
+
+    Counted from MPEG frame headers rather than from the manifest's sample
+    counts, which are what the *synthesiser* wrote and can be well away from the
+    MP3 that is actually served (measured on one chapter: 494 s claimed, 499 s
+    of frames, and the browser guessing 426 s from the first frame's bitrate).
+    The reader divides the audio position by this, so it has to be the number
+    the decoder produces.
+    """
+    from . import mp3
+
+    exact = True
+    for item in items:
+        seconds = mp3.duration_of(paths[item["file"]], item["off"], item["len"])
+        if seconds > 0:
+            item["dur"] = round(seconds, 3)
+        else:
+            exact = False
+    return exact
+
+
 class TTSChapterCache:
     """Chapter audio bundles on disk plus a SQLite manifest for the lookups.
 
@@ -680,6 +702,7 @@ class TTSChapterCache:
             "paths": paths,
             "sr": float(sr or _SAMPLE_RATE),
             "items": items,
+            "exact": _annotate_durations(items, paths),
         }
 
     # -- inventory per book ------------------------------------------------

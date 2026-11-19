@@ -94,6 +94,29 @@ class VirtualFileTest(unittest.TestCase):
         self.assertEqual([item["i"] for item in tts_audio.meta_payload(self.info, 0)["items"]],
                          [1, 2, 3])
 
+    def test_an_exact_duration_wins_over_the_sample_estimate(self):
+        # The manifest's samples are what the synthesiser wrote, and they can be
+        # well away from the file that is served (measured on one chapter: 494 s
+        # claimed, 499 s of frames). `exact` is what lets the reader use the
+        # timeline directly instead of trusting `audio.duration`.
+        info = dict(self.info)
+        info["exact"] = True
+        info["items"] = [
+            {"i": 1, "file": "a", "off": 0, "len": 4, "dur": 4.944, "parts": [[0, 4, 500]]},
+            {"i": 2, "file": "b", "off": 0, "len": 4, "dur": 5.904, "parts": [[0, 4, 500]]},
+        ]
+        meta = tts_audio.meta_payload(info)
+        self.assertTrue(meta["exact"])
+        self.assertEqual(meta["items"][0]["dur"], 4.944)
+        self.assertEqual(meta["items"][1]["start"], 4.944)
+        self.assertEqual(meta["total"], 10.848)
+
+    def test_without_an_exact_measure_the_samples_still_answer(self):
+        meta = tts_audio.meta_payload(self.info)
+        self.assertFalse(meta["exact"])
+        self.assertEqual(meta["items"][0]["dur"], 0.5)
+        self.assertEqual(meta["total"], 2.0)
+
     def test_zero_length_slices_are_skipped(self):
         info = {
             "paths": {"a": self.a},

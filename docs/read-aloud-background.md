@@ -149,6 +149,27 @@ gesture — và trong trình duyệt thật nó thua, nên chương lại phát 
 bắt đầu đúng chỗ thì không thể thua. Reader đánh số item theo cả mảng `items` nên
 `items[].i` cũng phải là index đó (tiêu đề cũng là một item).
 
+**Thời lượng thật: đếm khung MP3, không hỏi ai.** Chương 138 của
+`重生之邻家双子初长成` là ví dụ chuẩn cho cả ba con số sai:
+
+| nguồn | giá trị | vì sao |
+|---|---|---|
+| manifest (`samples / sr`) | 494,4 s | số sample của synthesiser, không phải của encoder |
+| `audio.duration` trong Chrome | 426,2 s | bitrate khung đầu × số byte |
+| ffprobe `format.duration` | 426,2 s | cùng một phép ước lượng |
+| **`ffprobe -count_frames`** | **20 806 khung → 499,4 s** | giải mã thật, 48 kHz, 1152 sample/khung |
+
+Vì vậy server tự đếm khung: `src/pytb/tts/mp3.py` đi qua header MPEG trong đúng
+byte range của từng paragraph (0,3–1 ms mỗi file, cache LRU), và
+`TTSChapterCache.chapter_audio` trả `items[].dur` cùng `"exact": true`. Khi
+`meta.exact` bật, reader so `currentTime` thẳng với `start` — không cần
+`audio.duration`, không clamp, không trôi 14 %.
+
+Cũng vì thế mà card phải lấy mẫu **mỗi frame**: `timeupdate` chỉ bắn ~4 lần/giây
+nên card trễ tới 250 ms. `playBundle` chạy vòng `requestAnimationFrame` khi trang
+visible, dừng khi ẩn (trình duyệt ngừng rAF) và `timeupdate` tiếp quản — đúng ca
+"tắt màn hình vẫn đọc".
+
 **Nhịp highlight đi theo byte, không theo ước lượng.** `meta` giờ mang
 `bstart`/`blen` cho từng đoạn — offset thật trong file đang phát — và reader tìm
 đoạn bằng `currentTime / duration × bytes`. `start`/`dur` lấy từ sample trong
@@ -164,7 +185,9 @@ duration sai cỡ 0,4 s cho chương 9 phút làm card quét hết chương tron
 đứng ở đoạn cuối trong khi giọng vẫn đọc. `total()` chỉ nhận duration khi nó nằm
 trong `[0,6, 1,6] × meta.total`; ngoài band thì dùng `meta.total` (lệch ~14 %, chậm
 một chút, không bao giờ chạy trước). `reader-chapter-pacing.e2e.mjs` dựng đúng ba
-kiểu sai (quá ngắn, quá dài, NaN) và đo nhịp bằng thời gian thật.
+kiểu sai (quá ngắn, quá dài, NaN) và đo nhịp bằng thời gian thật; thêm hai test cho
+bảng byte hỏng (`bstart` toàn 0 → card nhảy xuống paragraph cuối; bảng lệch file →
+card teleport) và một test cho `exact` (bỏ nhánh `exact` là card trễ).
 
 Cùng lúc sửa một lỗi tốc độ: gán `audio.src` reset `playbackRate` về
 `defaultPlaybackRate`, nên đặt rate trước khi gán `src` làm mọi chương phát ở 1×.
