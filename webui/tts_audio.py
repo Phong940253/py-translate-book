@@ -24,6 +24,17 @@ byte-addressable MP3: ``Range: bytes=0-`` gives the whole chapter,
 ``bytes=5242880-`` gives the tail, and a seek is one more range request.
 
 Nothing is copied to disk and nothing is re-encoded.
+
+``from``
+=======
+
+"Read from here" is expressed as a *different virtual file*, not as a client
+seek: ``?from=20`` serves the chapter starting at the first paragraph whose
+item index is at least 20, and the timing is rebased so that paragraph starts at
+0. A seek has to win a race (the element must have metadata, the write must
+land, the media must not be reloaded afterwards) and loses it in real browsers —
+which looked exactly like "it plays the chapter from the top again". A file that
+starts where the reader asked cannot lose.
 """
 
 from __future__ import annotations
@@ -40,15 +51,31 @@ _READ_CHUNK = 256 * 1024
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 
 
-def _slices(info: dict) -> list[tuple[str, int, int]]:
+def _items(info: dict, from_index: int | None = None) -> list[dict]:
+    """The paragraphs of this virtual file: all of them, or from ``from_index``.
+
+    ``from_index`` is a *document item index* (the reader's numbering). When it
+    points past the last bundled paragraph the tail of the chapter is still the
+    honest answer, so the last one wins instead of an empty file.
+    """
+    items = [item for item in info["items"] if int(item.get("len") or 0) > 0]
+    if from_index is None or from_index <= 0:
+        return items
+    for position, item in enumerate(items):
+        if int(item["i"]) >= from_index:
+            return items[position:]
+    return items[-1:] if items else []
+
+
+def _slices(info: dict, from_index: int | None = None) -> list[tuple[str, int, int]]:
     """``(file, offset, length)`` of every paragraph, in reading order."""
     paths = info["paths"]
     return [(paths[item["file"]], int(item["off"]), int(item["len"]))
-            for item in info["items"] if int(item.get("len") or 0) > 0]
+            for item in _items(info, from_index)]
 
 
-def total_bytes(info: dict) -> int:
-    return sum(length for _path, _off, length in _slices(info))
+def total_bytes(info: dict, from_index: int | None = None) -> int:
+    return sum(length for _path, _off, length in _slices(info, from_index))
 
 
 def parse_range(header: str | None, size: int):
@@ -73,12 +100,12 @@ def parse_range(header: str | None, size: int):
     return start, min(end, size - 1)
 
 
-def iter_bytes(info: dict, start: int, end: int):
+def iter_bytes(info: dict, start: int, end: int, from_index: int | None = None):
     """Yield the virtual file's bytes from ``start`` to ``end`` inclusive."""
     cursor = 0
     handles: dict[str, object] = {}
     try:
-        for path, off, length in _slices(info):
+        for path, off, length in _slices(info, from_index):
             block_end = cursor + length
             if block_end <= start:
                 cursor = block_end
@@ -109,9 +136,9 @@ def iter_bytes(info: dict, start: int, end: int):
                 pass
 
 
-def media_response(info: dict) -> Response:
+def media_response(info: dict, from_index: int | None = None) -> Response:
     """The chapter as an ``audio/mpeg`` response that honours Range."""
-    size = total_bytes(info)
+    size = total_bytes(info, from_index)
     wanted = parse_range(request.headers.get("Range"), size)
     if wanted is False:
         return Response(status=416, headers={
@@ -133,20 +160,22 @@ def media_response(info: dict) -> Response:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     if request.method == "HEAD":
         return Response(status=status, headers=headers)
-    return Response(iter_bytes(info, start, end), status=status, headers=headers)
+    return Response(iter_bytes(info, start, end, from_index), status=status,
+                    headers=headers)
 
 
-def meta_payload(info: dict) -> dict:
+def meta_payload(info: dict, from_index: int | None = None) -> dict:
     """Paragraph timing for the reader's highlight.
 
-    ``start``/``dur`` are seconds from the beginning of the chapter; ``parts``
+    ``start``/``dur`` are seconds from the beginning of *this* file; ``parts``
     keeps the per-sentence ``(start_char, end_char, samples)`` triples so the
     highlight can be updated from ``currentTime`` without touching the cache.
+    ``total`` and ``bytes`` describe the same slice the audio response serves.
     """
     sr = float(info.get("sr") or 24000)
     items = []
     clock = 0.0
-    for item in info["items"]:
+    for item in _items(info, from_index):
         parts = [[int(p[0]), int(p[1]), int(p[2])] for p in item.get("parts") or []]
         dur = sum(p[2] for p in parts) / sr if sr else 0.0
         items.append({
@@ -160,6 +189,6 @@ def meta_payload(info: dict) -> dict:
         "available": True,
         "sr": sr,
         "total": round(clock, 3),
-        "bytes": total_bytes(info),
+        "bytes": total_bytes(info, from_index),
         "items": items,
     }

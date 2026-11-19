@@ -820,9 +820,17 @@ export type ChapterAudioMeta = {
   items: { i: number; start: number; dur: number; parts: number[][] }[];
 };
 
-export function chapterAudioUrl(path: string, n: number, voice?: string | null) {
+export function chapterAudioUrl(
+  path: string,
+  n: number,
+  voice?: string | null,
+  from = 0,
+) {
   const query = new URLSearchParams({ path, n: String(n) });
   if (voice) query.set("voice", voice);
+  // `from` is a document item index: the file then *begins* at that paragraph,
+  // so "read from here" needs no client-side seek (see webui/tts_audio.py).
+  if (from > 0) query.set("from", String(from));
   return `/api/tts/chapter-audio?${query.toString()}`;
 }
 
@@ -831,8 +839,9 @@ export async function getChapterAudioMeta(
   path: string,
   n: number,
   voice?: string | null,
+  from = 0,
 ): Promise<ChapterAudioMeta | null> {
-  const response = await fetch(`${chapterAudioUrl(path, n, voice)}&meta=1`);
+  const response = await fetch(`${chapterAudioUrl(path, n, voice, from)}&meta=1`);
   if (!response.ok) return null;
   const data = (await response.json()) as ChapterAudioMeta;
   return data?.available && data.items?.length ? data : null;

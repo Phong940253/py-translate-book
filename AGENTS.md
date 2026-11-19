@@ -371,13 +371,16 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   người dùng bấm, không phải ở đầu chương. Tương tự, `playFrom` phải lùi về đoạn
   trước khi `paragraphAt` trả `null` (bôi đen ở blockquote/footnote cuối chương),
   thay vì `index ?? 0`.
-- **Seek chỉ tin được sau `loadedmetadata` của *nguồn mới*.** Một `readyState >= 1`
-  còn sót từ nguồn trước làm seek rơi vào media cũ và bị reset khi media mới load
-  xong → phát từ 0. Vì vậy `playBundle` luôn `pause` + bỏ `src` + `load()` trước,
-  và giữ `pending` để re-seek (tối đa 40 lần) đồng thời **không** cập nhật card
-  theo `currentTime` cho tới khi element thật sự nằm ở đó.
-- **iOS/Safari bỏ qua `currentTime = x` ngoài user gesture** → thêm `#t=<giây>` vào
-  `src` như lần seek thứ hai (mốc này theo sample nên sớm vài %; seek JS sửa lại).
+- **"Đọc từ đây" là một file khác, không phải một seek.** `?from=<item>` cắt virtual
+  file ngay tại đoạn đó (`webui/tts_audio._items`) và rebase `start` về 0; audio
+  *bắt đầu* ở đó nên không có seek nào để thua cuộc. Đã bỏ hẳn `currentTime = …`
+  trong `playBundle`: seek phải thắng một cuộc đua (element có metadata, cú ghi
+  không bị nguồn mới reset, iOS không bỏ qua vì ngoài user gesture) và trong trình
+  duyệt thật nó thua — đúng triệu chứng "vẫn đọc từ đầu chương". `#t=` cũng đã bỏ.
+- **Gán `audio.src` reset `playbackRate` về `defaultPlaybackRate`.** Đặt rate
+  *trước* khi gán `src` (hoặc trước `loadedmetadata` của nguồn mới) thì mọi chương
+  phát ở 1× dù setting là 1,5× — `playBundle` đặt lại rate trong `begin`, và
+  `setRate` cập nhật cả `defaultPlaybackRate`.
 - **Engine lạnh thì không `fill` được**: `chapter_audio(fill=…)` trả nguyên
   `missing` khi `state != "ready"`, và frontend rơi về stream. Muốn đo đường
   liền mạch thật thì phải có engine ấm (hoặc dùng số đo đã ghi trong
@@ -391,7 +394,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **613 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
   e2e **55 pass / 3 fail** (2 AudioLines + `layout-shift` dưới tải, chạy
-  `--test-concurrency=4`).
+  `--test-concurrency=4`). Python **616 OK (1 skip)**.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim

@@ -59,6 +59,30 @@ class VirtualFileTest(unittest.TestCase):
         # A window that only touches one of the two files still works.
         self.assertEqual(self.read(4, 7), b"bbbb")
 
+    def test_from_starts_the_file_at_that_item(self):
+        # "Read from here" is a different virtual file, not a seek: the bytes
+        # begin at item 2 and the timing is rebased so that item starts at 0.
+        self.assertEqual(tts_audio.total_bytes(self.info, 2), 8)
+        self.assertEqual(b"".join(tts_audio.iter_bytes(self.info, 0, 7, 2)), b"bbbbAAAA")
+        meta = tts_audio.meta_payload(self.info, 2)
+        self.assertEqual([item["i"] for item in meta["items"]], [2, 3])
+        self.assertEqual(meta["items"][0]["start"], 0.0)
+        self.assertEqual(meta["items"][1]["start"], 0.5)
+        self.assertEqual(meta["total"], 1.5)
+        self.assertEqual(meta["bytes"], 8)
+
+    def test_from_past_the_end_keeps_the_last_paragraph(self):
+        # An older bundle may stop short of the clicked paragraph; a tail is a
+        # better answer than an empty file the browser refuses to play.
+        meta = tts_audio.meta_payload(self.info, 99)
+        self.assertEqual([item["i"] for item in meta["items"]], [3])
+        self.assertEqual(tts_audio.total_bytes(self.info, 99), 4)
+
+    def test_from_zero_is_the_whole_chapter(self):
+        self.assertEqual(tts_audio.total_bytes(self.info, 0), 12)
+        self.assertEqual([item["i"] for item in tts_audio.meta_payload(self.info, 0)["items"]],
+                         [1, 2, 3])
+
     def test_zero_length_slices_are_skipped(self):
         info = {
             "paths": {"a": self.a},

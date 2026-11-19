@@ -140,15 +140,22 @@ Bốn điều học được, ghi lại để lần sau không phải đo lại:
    `audio.duration / meta.total` (sai số còn lại ~1 paragraph ở cuối chương), thay
    vì tin tuyệt đối vào sample.
 
-**"Đọc từ đây" trên đường bundle.** Nút này gửi index của block người dùng bôi đen;
-reader đánh số item theo cả mảng `items` (tiêu đề chương cũng là một item), nên
-`items[].i` của route phải là **index trong mảng items**, không phải thứ tự đoạn —
-lệch một chỗ là click vào đoạn cuối không khớp gì và chương phát lại từ đầu. Seek
-được đặt sau `loadedmetadata` của *nguồn mới* (một `readyState` cũ làm seek rơi vào
-media trước), giữ lại bằng `pending` cho tới khi `currentTime` thật sự ở đó, và có
-thêm `#t=<giây>` trong URL vì iOS bỏ qua `currentTime` ngoài user gesture. Đo trên
-chương 1282 (`学姐别怕，我来保护你`, 5,9 MB): click đoạn 30 → `currentTime` = 109,2 s
-(mốc sample 120,48 × 0,899), card nhảy đúng đoạn 31 rồi sang 32 khi phát tiếp.
+**"Đọc từ đây" trên đường bundle.** Nút này gửi index của block người dùng bôi đen,
+và đường bundle **không seek**: `?from=<item>` là một virtual file khác, cắt ngay
+tại đoạn đó rồi rebase `start` về 0 (`webui/tts_audio._items`). Seek trên media
+đang stream phải thắng một cuộc đua — element phải có metadata, cú ghi
+`currentTime` phải không bị nguồn mới reset, iOS phải không bỏ qua vì ngoài user
+gesture — và trong trình duyệt thật nó thua, nên chương lại phát từ đầu. Một file
+bắt đầu đúng chỗ thì không thể thua. Reader đánh số item theo cả mảng `items` nên
+`items[].i` cũng phải là index đó (tiêu đề cũng là một item).
+
+Cùng lúc sửa một lỗi tốc độ: gán `audio.src` reset `playbackRate` về
+`defaultPlaybackRate`, nên đặt rate trước khi gán `src` làm mọi chương phát ở 1×.
+`begin` đặt lại rate sau `loadedmetadata`.
+
+Đo trên chương 138 (`重生之邻家双子初长成`, 494 s / 6,8 MB cho cả chương): bấm "Đọc từ
+đây" ở đoạn 20 → request `…&from=21`, file dài **340 s**, `playbackRate` 1,5 khi
+setting là 1,5×, card ở đúng đoạn 21 rồi 22 khi phát tiếp.
 
 Chương thiếu ≤ 12 paragraph thì engine **render nốt** trước khi trả lời
 (`chapter_audio(..., fill=12)`, ~0,5 s/paragraph, một lần cho mỗi chương); thiếu

@@ -352,12 +352,23 @@ export function useReaderTts({
     [frameRef, setCurrentItem],
   );
 
-  /** The chapter's paragraph timing, or null when it has no warm bundle. */
-  const loadBundle = useCallback(async (chapterNow: number, voiceNow: string) => {
+  /**
+   * The chapter's paragraph timing, or null when it has no warm bundle.
+   *
+   * `from` is part of the key because it selects a different virtual file: the
+   * server serves the chapter *starting* at that item, so the timing is rebased
+   * and the audio really begins there instead of relying on a seek.
+   */
+  const loadBundle = useCallback(async (
+    chapterNow: number,
+    voiceNow: string,
+    from = 0,
+  ) => {
     if (!path) return null;
-    const key = `${chapterNow}|${voiceNow}`;
+    const key = `${chapterNow}|${voiceNow}|${from}`;
     if (bundleRef.current.key === key) return bundleRef.current.meta;
-    const meta = await getChapterAudioMeta(path, chapterNow, voiceNow || null).catch(() => null);
+    const meta = await getChapterAudioMeta(path, chapterNow, voiceNow || null, from)
+      .catch(() => null);
     bundleRef.current = { key, meta };
     return meta;
   }, [path]);
@@ -400,24 +411,8 @@ export function useReaderTts({
         };
         let lastItem = -1;
         let lastPart = -1;
-        // Where playback has to start, in the element's own seconds. A seek set
-        // before the media is seekable is dropped silently, and the chapter then
-        // plays from the top — which is what "Đọc từ đây" looked like. Until the
-        // element actually sits there, the card must not follow currentTime
-        // either, or it snaps back to the first paragraph.
-        let pending: number | null = null;
-        let pendingTries = 0;
         const onTime = () => {
           if (token !== tokenRef.current) return;
-          if (pending != null) {
-            const away = Math.abs(audio.currentTime - pending);
-            if (away > 0.75) {
-              pendingTries += 1;
-              if (pendingTries < 40) audio.currentTime = pending;
-              return;
-            }
-            pending = null;
-          }
           const estimated = audio.currentTime / (scale() || 1);
           let low = 0;
           let high = items.length - 1;
@@ -480,10 +475,8 @@ export function useReaderTts({
           cleanup();
           resolve("failed");
         };
-        // Drop the previous source first: a leftover `readyState` made the
-        // "metadata already here" shortcut fire before this chapter existed, so
-        // every "Đọc từ đây" seek was applied to the old (or no) media and the
-        // chapter started from the top.
+        // Drop the previous source first: a leftover `readyState` used to make
+        // an "already loaded" shortcut fire against the old media.
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
@@ -492,17 +485,16 @@ export function useReaderTts({
         audio.addEventListener("error", onError);
         playResolveRef.current = interrupted;
         audio.preservesPitch = true;
-        audio.playbackRate = rateRef.current;
         const begin = () => {
           if (token !== tokenRef.current) {
             cleanup();
             resolve("failed");
             return;
           }
-          const at = first.start * scale();
-          pending = at;
-          pendingTries = 0;
-          audio.currentTime = at;
+          // Assigning `src` resets playbackRate to defaultPlaybackRate, so the
+          // rate the reader chose is applied again here — otherwise every
+          // bundled chapter played at 1× whatever the setting said.
+          audio.playbackRate = rateRef.current;
           setState("playing");
           setCurrentItem(first.i);
           highlightParagraph(
@@ -516,13 +508,10 @@ export function useReaderTts({
           });
         };
         audio.addEventListener("loadedmetadata", begin, { once: true });
-        // The media fragment is a second chance at the same seek: Safari (and
-        // iOS in particular) drops a `currentTime` write that is not inside a
-        // user gesture, and the chapter then plays from the top. The estimate
-        // here is sample-based (a few percent early), and `begin` corrects it
-        // once the element reports its real duration.
-        const startAt = first.start > 0 ? `#t=${first.start.toFixed(2)}` : "";
-        audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null) + startAt;
+        // The file *starts* at the requested paragraph (`from`), so there is no
+        // seek to lose: the reader asked the server for a slice, not for a jump
+        // inside the whole chapter.
+        audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
       }),
     [blocksRef, frameRef, path, setCurrentItem],
   );
@@ -558,7 +547,7 @@ export function useReaderTts({
       // playing while the screen is off (see playBundle). A cold chapter, a
       // chapter rendered by an older voice or a decode error all resolve
       // "failed" and drop through to the sentence stream below.
-      const meta = await loadBundle(chapterNow, voiceRef.current);
+      const meta = await loadBundle(chapterNow, voiceRef.current, index);
       if (token !== tokenRef.current) return;
       if (meta) {
         setCurrentItem(index);
@@ -682,7 +671,10 @@ export function useReaderTts({
     const clamped = Math.min(2, Math.max(0.6, next));
     setRateState(clamped);
     try { localStorage.setItem(RATE_KEY, String(clamped)); } catch { /* ignore */ }
-    if (audioRef.current) audioRef.current.playbackRate = clamped;
+    if (audioRef.current) {
+      audioRef.current.defaultPlaybackRate = clamped;
+      audioRef.current.playbackRate = clamped;
+    }
   }, []);
 
   pauseRef.current = pause;

@@ -363,6 +363,8 @@ def api_tts_chapter_audio():
 
     ``?meta=1`` answers the paragraph timing instead of the audio, so the
     reader can map ``currentTime`` back to a paragraph for the highlight.
+    ``?from=<item>`` starts the virtual file at that document item ("read from
+    here"), which is a different file rather than a client-side seek.
     A chapter that is not fully pre-rendered answers 409 — the reader then keeps
     the sentence-by-sentence stream, which needs no cache.
     """
@@ -371,8 +373,11 @@ def api_tts_chapter_audio():
         return err
     try:
         n = int(request.args.get("n", "1"))
+        start_index = int(request.args.get("from", "0") or 0)
     except (TypeError, ValueError):
-        return jsonify({"error": "n must be an integer"}), 400
+        return jsonify({"error": "n and from must be integers"}), 400
+    if start_index < 0:
+        start_index = 0
     voice = request.args.get("voice") or None
     try:
         info = tts.ENGINE.chapter_audio(doc, n, voice, fill=_CHAPTER_FILL_MAX)
@@ -384,8 +389,8 @@ def api_tts_chapter_audio():
         return jsonify({"available": False, "reason": "partial",
                         "missing": info["missing"][:20]}), 409
     if request.args.get("meta"):
-        return jsonify(tts_audio.meta_payload(info))
-    return tts_audio.media_response(info)
+        return jsonify(tts_audio.meta_payload(info, start_index))
+    return tts_audio.media_response(info, start_index)
 
 @bp.route("/api/tts/cache/status")
 def api_tts_cache_status():

@@ -111,13 +111,33 @@ async function openReader(browser, t) {
   );
   // The bundle endpoint: timing JSON for `meta=1`, a decodable WAV for the
   // media request (a real one answers MP3; the element does not care).
+  //
+  // `from=<item>` is a different *file*, starting at that paragraph, exactly
+  // like the server: "read from here" is a slice, not a seek, so the timing is
+  // rebased and the audio really begins there.
   await page.route("**/api/tts/chapter-audio**", (route) => {
-    const url = route.request().url();
-    if (url.includes("meta=1")) {
-      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(META) });
+    const url = new URL(route.request().url());
+    const from = Number(url.searchParams.get("from") || 0);
+    const items = META.items.filter((item) => item.i >= from);
+    if (url.searchParams.get("meta")) {
+      let clock = 0;
+      const sliced = items.map((item) => {
+        const out = { ...item, start: clock };
+        clock += item.dur;
+        return out;
+      });
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ...META, total: clock, items: sliced }),
+      });
       return;
     }
-    route.fulfill({ status: 200, contentType: "audio/wav", body: wav(9) });
+    route.fulfill({
+      status: 200,
+      contentType: "audio/wav",
+      body: wav(Math.max(0.5, items.length * 3)),
+    });
   });
   // The sentence stream must NOT be used while a bundle exists.
   await page.route("**/api/tts/stream**", (route) => {
@@ -248,7 +268,7 @@ async function selectParagraph(page, index) {
 test("\"Đọc từ đây\" starts at that paragraph, not at the top of the chapter", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const { page } = await openReader(browser, t);
+  const { page, requests } = await openReader(browser, t);
 
   // Third paragraph: 3 s per paragraph in the synthetic bundle, so a playback
   // from the top would put the card on the first paragraph within a second.
@@ -258,6 +278,13 @@ test("\"Đọc từ đây\" starts at that paragraph, not at the top of the chap
     const doc = document.querySelector("iframe")?.contentDocument;
     return Boolean(doc?.querySelector(".rd-tts-active"));
   }, null, { timeout: 15000 });
+
+  // The request itself is the fix: the file begins at item 3 (the third
+  // paragraph), so there is no seek that could be dropped.
+  assert.ok(
+    requests.some((url) => url.includes("from=3") && !url.includes("meta=1")),
+    `the media request does not start at the clicked paragraph: ${requests.join(" ")}`,
+  );
 
   const activeText = () =>
     page.evaluate(() => {
@@ -271,19 +298,23 @@ test("\"Đọc từ đây\" starts at that paragraph, not at the top of the chap
   assert.equal(await activeText(), PARAGRAPHS[2].slice(0, 20), "playback restarted from the top of the chapter");
 });
 
-test("\"Đọc từ đây\" after the source is already loaded still seeks", async (t) => {
+test("\"Đọc từ đây\" after the chapter is already playing starts at the paragraph", async (t) => {
   // The first version seeked as soon as `readyState` looked ready, which is
   // stale while the previous chapter's media is still in the element: the seek
   // was applied to nothing and playback started at the top.
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const { page } = await openReader(browser, t);
+  const { page, requests } = await openReader(browser, t);
   await startReading(page);
   await page.waitForTimeout(600);
 
   await selectParagraph(page, 2);
   await page.getByRole("button", { name: "Đọc từ đây" }).click();
   await page.waitForTimeout(1500);
+  assert.ok(
+    requests.some((url) => url.includes("from=3") && !url.includes("meta=1")),
+    `the second play did not ask for a slice at the clicked paragraph: ${requests.join(" ")}`,
+  );
   const activeText = () =>
     page.evaluate(() => {
       const doc = document.querySelector("iframe")?.contentDocument;
