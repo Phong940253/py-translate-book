@@ -383,6 +383,7 @@ export function ReaderPage() {
   }, []);
 
   const tts = useReaderTts({
+    path,
     chapter,
     items,
     frameRef,

@@ -606,6 +606,82 @@ class TTSChapterCache:
                 return False
             return True
 
+    # -- whole chapter ------------------------------------------------------
+    def chapter_audio(self, book: str, voice: str, ch, texts) -> dict | None:
+        """The chapter's paragraphs as one playable stream, plus its timing.
+
+        ``texts`` are the chapter's paragraph texts in reading order. Returns
+        ``None`` when the chapter has no bundle file at all, and
+        ``{"missing": [...]}`` for paragraphs that are in no bundle yet — the
+        reader then keeps the sentence-by-sentence stream, which needs no
+        cache.
+
+        Each item carries the *file* it lives in, because a paragraph is
+        bundled under whichever chapter rendered it first (repeated lines are
+        shared), and byte ranges are in append order, not reading order. The
+        caller must therefore serve ``items`` in order from these ranges; see
+        ``webui.tts_audio``.
+
+        ``parts`` per paragraph are ``(s, e, samples)`` and seconds are
+        ``samples / sr``. One (voice, hash) query per paragraph — index seeks,
+        a few ms for a whole chapter.
+        """
+        texts = list(texts)
+        with self._lock:
+            self._ensure_ready_locked()
+            row = self._db.execute(
+                "SELECT audio FROM chapter"
+                " WHERE book = ? AND voice = ? AND ch = ? AND ver = ?",
+                (book or "", voice or "", int(ch), _CACHE_VER),
+            ).fetchone()
+            if row is None or not self._bundle_present_locked(row[0]):
+                return None
+            rows = {}
+            for index, text in enumerate(texts):
+                if not text:
+                    continue
+                hit = self._db.execute(
+                    "SELECT c.audio, p.off, p.len, p.parts, c.sr"
+                    " FROM para AS p JOIN chapter AS c ON c.id = p.chap"
+                    " WHERE p.voice = ? AND p.hash = ?",
+                    (voice or "", self._para_hash(text)),
+                ).fetchone()
+                if hit is not None:
+                    rows[index] = hit
+        items = []
+        missing = []
+        sr = None
+        for index, text in enumerate(texts):
+            hit = rows.get(index)
+            pieces = _unpack_parts(hit[3]) if hit else []
+            if not hit or not pieces:
+                # A punctuation-only line ("……") renders no audio at all, so it
+                # is never bundled — omitting it loses nothing.
+                if not any(char.isalnum() for char in text):
+                    continue
+                missing.append(index)
+                continue
+            audio_rel, off, length, _parts, row_sr = hit
+            sr = sr or float(row_sr or _SAMPLE_RATE)
+            items.append({"i": index, "file": audio_rel,
+                          "off": int(off or 0), "len": int(length or 0),
+                          "parts": [list(p) for p in pieces]})
+        if missing:
+            return {"missing": missing}
+        files = {}
+        for item in items:
+            files.setdefault(item["file"], None)
+        paths = {}
+        for rel in files:
+            paths[rel] = os.path.join(self.root, rel) + _AUDIO_EXT
+            if not os.path.isfile(paths[rel]):
+                return None
+        return {
+            "paths": paths,
+            "sr": float(sr or _SAMPLE_RATE),
+            "items": items,
+        }
+
     # -- inventory per book ------------------------------------------------
     def cached_chapters(self, book: str, voice: str) -> list[dict]:
         """List chapter bundles for one book and voice (index seek, no walk)."""

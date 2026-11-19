@@ -59,6 +59,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
     "tts": (
         "/api/tts",
         "/api/tts/cache/chapters",
+        "/api/tts/chapter-audio",
         "/api/tts/cache/clear",
         "/api/tts/cache/delete",
         "/api/tts/cache/inspect",

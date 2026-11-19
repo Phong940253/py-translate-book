@@ -59,6 +59,7 @@ import webui.reader as reader
 import webui.library_db as library_db
 import webui.lookup as lookup
 import webui.i18n as i18n
+import webui.tts_audio as tts_audio
 
 from pytb.job import (
     list_supported_engines,
@@ -350,6 +351,41 @@ def api_tts_stream():
 _CACHE_CHAPTERS_MAX = 999
 
 _CACHE_WORKERS_MAX = 4        # pre-render engine instances (0 = auto)
+
+# A chapter that is a few paragraphs short of its bundle renders those first
+# (~0.5 s each) instead of falling back: the fallback takes seconds per chapter
+# anyway and never survives the screen going off.
+_CHAPTER_FILL_MAX = 12
+
+@bp.route("/api/tts/chapter-audio")
+def api_tts_chapter_audio():
+    """A whole cached chapter as one seekable MP3 (see ``webui.tts_audio``).
+
+    ``?meta=1`` answers the paragraph timing instead of the audio, so the
+    reader can map ``currentTime`` back to a paragraph for the highlight.
+    A chapter that is not fully pre-rendered answers 409 — the reader then keeps
+    the sentence-by-sentence stream, which needs no cache.
+    """
+    doc, err = _reader_doc()
+    if err:
+        return err
+    try:
+        n = int(request.args.get("n", "1"))
+    except (TypeError, ValueError):
+        return jsonify({"error": "n must be an integer"}), 400
+    voice = request.args.get("voice") or None
+    try:
+        info = tts.ENGINE.chapter_audio(doc, n, voice, fill=_CHAPTER_FILL_MAX)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    if info is None:
+        return jsonify({"available": False, "reason": "not-cached"}), 409
+    if "missing" in info:
+        return jsonify({"available": False, "reason": "partial",
+                        "missing": info["missing"][:20]}), 409
+    if request.args.get("meta"):
+        return jsonify(tts_audio.meta_payload(info))
+    return tts_audio.media_response(info)
 
 @bp.route("/api/tts/cache/status")
 def api_tts_cache_status():

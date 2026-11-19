@@ -99,7 +99,7 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
 PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
 cd /f/learning/py-translate-book
 
-# test toàn bộ (604 OK, 1 skip là mức bình thường)
+# test toàn bộ (613 OK, 1 skip là mức bình thường)
 $PY -m unittest
 
 # một module test
@@ -116,7 +116,8 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 51 pass / 2 fail, ~90 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 54 pass / 2 fail, ~110 s
+# (2 fail = AudioLines; layout-shift có thể flake dưới tải; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
 cd .. && WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 $PY -m webui.app
@@ -339,19 +340,48 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - **Ảnh audit cũ nằm ở `shots/audit.json`, không phải `.tmp/audit.json`** —
   đọc sai file sẽ thấy số đo của commit trước.
 
+## 10d. Bẫy khi phát audio cả chương từ cache TTS
+
+- **Route mới phải khai trong `webui/links.py`**, không thì
+  `tests/test_links.py` fail (`/api/tts/chapter-audio`). Cùng lượt: `broad_except`
+  là ratchet — `except Exception` trong đường phát audio bị tính là +1; bắt
+  `(RuntimeError, OSError, ValueError)` là đủ và vẫn không làm chết phát lại.
+- **Dòng chỉ có dấu câu ("……") không bao giờ nằm trong bundle**, vì render ra
+  im lặng và `_save_item` bỏ qua. Coi chúng là "thiếu" thì *mọi* chương đều
+  `partial` và đường phát liền mạch không bao giờ chạy. Bỏ qua = không mất tiếng.
+- **Một paragraph có thể nằm trong bundle của chương khác** (câu lặp được chia
+  sẻ): tra `(voice, hash)` toàn cache, đừng lọc `chap = ch`.
+- **`dur` trong manifest là số sample, không phải thời lượng giải mã**: lệch hệ
+  thống ~6% vì mỗi paragraph là một file MP3 riêng. Frontend phải nhân mốc với
+  `audio.duration / meta.total`, đừng tin sample tuyệt đối.
+- **Phần tử `<audio>` được tạo bằng `new Audio()`**, không nằm trong DOM: e2e
+  không thể `document.querySelector("audio")` để seek — phải khẳng định qua
+  request (`meta=1` + request media, không có `/api/tts/stream`) và để card
+  highlight tự chạy sang paragraph kế.
+- **`Content-Length` của file ảo phải bằng tổng byte thật.** Cửa sổ `end` là
+  inclusive còn biên block là exclusive; lệch một byte mỗi đoạn làm browser
+  dừng sớm (~9 kB ở chương 370) — nhìn y như "audio bị cắt".
+- **Engine lạnh thì không `fill` được**: `chapter_audio(fill=…)` trả nguyên
+  `missing` khi `state != "ready"`, và frontend rơi về stream. Muốn đo đường
+  liền mạch thật thì phải có engine ấm (hoặc dùng số đo đã ghi trong
+  `docs/read-aloud-background.md` §P2b).
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: sau animation Phase 1+2 (`docs/ui-animations.md` §12) là fix resume
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
-- Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
+- Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **604 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **51 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
+- Test: **613 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
+  e2e **54 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 51 pass / 2 fail. Chạy full song
+  Chromium không có tiếng) — trần mong đợi là 54 pass / 2 fail; dưới tải nặng
+  `layout-shift.e2e.mjs` báo route `music` shift 0,135 (một `div.space-y-5` chuyển
+  từ 358×124 xuống 0×0 — chunk lazy của route bị thay thế), chạy riêng thì 0.
+  Chạy full song
   song (không `--test-concurrency`) thì thỉnh thoảng thêm 1 test timeout bất kỳ
   do tải; đó là flake, không phải regression — chạy lại riêng test đó để xác nhận.

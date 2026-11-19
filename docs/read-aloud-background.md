@@ -111,6 +111,40 @@ cả chương): ít dữ liệu 3,5×, giải mã nhẹ hơn (không cắt WAV t
 thường (đúng đường sống sót khi tắt màn hình). Chỉ chương **chưa** có bundle mới
 rơi về đường stream WAV hiện tại.
 
+**Đã làm** (`/api/tts/chapter-audio` + `webui/tts_audio.py` + `useReaderTts.playBundle`).
+Đo trên chương 370 của `重生后才发现我有青梅1` (giọng Ngọc Huyền), bundle thật:
+
+| | giá trị đo được |
+|---|---|
+| kích thước "file ảo" | 7 362 000 B (104 paragraph, 4 bundle khác nhau) |
+| thời lượng | 497,1 s (`ffprobe`) → **118 kbps** ≈ 53 MB/giờ |
+| `Content-Length` khai báo vs bytes thật | bằng nhau (7 362 000) |
+| `Range: bytes=1000-2000` | 206, `Content-Range: bytes 1000-2000/7362000` |
+| `Range: bytes=99999999-` | 416, `bytes */7362000` |
+| chương thiếu 1–14 paragraph (render lỗi, câu sửa) — 28/30 chương liền kề chương 370 | |
+
+Bốn điều học được, ghi lại để lần sau không phải đo lại:
+
+1. **Byte của paragraph không nằm theo thứ tự đọc** — pre-render append theo thứ tự
+   render xong. Vì vậy route phục vụ một *file ảo*: đi `items` theo thứ tự đọc, mỗi
+   đoạn `seek` vào bundle chứa nó. Không copy, không encode lại.
+2. **Một paragraph có thể nằm trong bundle của chương khác** (câu lặp lại được chia
+   sẻ), nên tra cứu phải theo `(voice, hash)` trên toàn cache, không lọc `chap = ch`
+   — lọc theo chương làm 20+ paragraph của mỗi chương bị coi là "thiếu".
+3. **Dòng chỉ có dấu câu ("……") không bao giờ được bundle** (nó render ra im lặng,
+   `_save_item` bỏ qua). Nếu tính chúng là "thiếu" thì *không chương nào* đủ để phát
+   liền mạch; bỏ qua chúng không mất âm thanh nào.
+4. **`dur` trong manifest là số sample, không phải thời lượng giải mã thật**: lệch
+   hệ thống ~6% (7 362 000 B / 118 kbps = 497 s, còn tổng sample = 527 s) vì mỗi
+   paragraph là một file MP3 riêng. Vì vậy frontend nhân mọi mốc với
+   `audio.duration / meta.total` (sai số còn lại ~1 paragraph ở cuối chương), thay
+   vì tin tuyệt đối vào sample.
+
+Chương thiếu ≤ 12 paragraph thì engine **render nốt** trước khi trả lời
+(`chapter_audio(..., fill=12)`, ~0,5 s/paragraph, một lần cho mỗi chương); thiếu
+nhiều hơn thì coi như chưa pre-render và rơi về stream WAV — mà stream tự ghi vào
+cache, nên **lần nghe thứ hai** của chương đó đã có bundle.
+
 ### P3 — Background mode
 - `document.visibilitychange` → `hidden`: bật `backgroundMode = true`.
   - Buffer sâu hơn: nạp trước **toàn bộ paragraph còn lại của chương** (thay vì 2–3),
@@ -173,7 +207,7 @@ Thủ công (không tự động hoá được, ghi vào checklist khi release):
 | P0 phân xử media | `frontend/src/features/mediaController.mjs`, `MusicPlayer.tsx`, `playerStore.ts` | trung bình (đụng nhạc đang chạy) | ~120 dòng + 1 e2e |
 | P1 MediaSession | `frontend/src/features/reader/useReaderMediaSession.ts` (mới), `useReaderTts.ts` | thấp | ~150 dòng + 1 e2e |
 | P2 gapless | `frontend/src/lib/audioQueue.ts` (mới), `useReaderTts.ts` | trung bình (highlight theo `timeupdate` phải theo element đang phát) | ~200 dòng + 1 e2e + unit |
-| P2b phát MP3 bundle (Range) | `webui/api/reader.py` (`/api/tts/chapter-audio`), `useReaderTts.ts` | trung bình (thêm route + Range) | ~120 dòng + 1 e2e |
+| P2b phát MP3 bundle (Range) | ✅ `webui/tts_audio.py`, `/api/tts/chapter-audio`, `useReaderTts.playBundle` | xong | +560 dòng (backend + hook) + 9 unit + 2 e2e |
 | P3 background | `useReaderTts.ts`, `ReaderPage.tsx` (prefetch chương) | trung bình (RAM, gọi API sớm) | ~120 dòng + e2e |
 | P4 watchdog | `useReaderTts.ts` | thấp | ~50 dòng + unit |
 | P5 controls | `useReaderMediaSession.ts` | thấp | ~40 dòng |

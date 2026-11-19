@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getTtsStatus, synthesizeTts, synthesizeTtsStream } from "../../lib/api";
+import {
+  chapterAudioUrl,
+  getChapterAudioMeta,
+  getTtsStatus,
+  synthesizeTts,
+  synthesizeTtsStream,
+  type ChapterAudioMeta,
+} from "../../lib/api";
 import { claimMediaOwner, registerMediaSource, setMediaOwnerPlaybackState } from "../mediaController.mjs";
 import {
   clearMarks,
@@ -41,6 +48,7 @@ function storedRate() {
 }
 
 export function useReaderTts({
+  path = "",
   chapter,
   items,
   frameRef,
@@ -52,6 +60,8 @@ export function useReaderTts({
   onNextChapter,
   onPrevChapter,
 }: {
+  /** EPUB path of the open book (chapter-audio is per file). */
+  path?: string;
   chapter: number | null;
   items: ReaderItem[];
   frameRef: React.RefObject<HTMLIFrameElement | null>;
@@ -96,6 +106,9 @@ export function useReaderTts({
   // Bumped on chapter change so an in-flight fetch from the previous chapter
   // never writes its chunks into the fresh buffer (indices collide).
   const cacheEpochRef = useRef(0);
+  // Paragraph timing of the whole cached chapter, keyed by chapter+voice. A
+  // cold chapter answers 409 and stays `null` until the next attempt.
+  const bundleRef = useRef<{ key: string; meta: ChapterAudioMeta | null }>({ key: "", meta: null });
 
   const setCurrentItem = useCallback((index: number | null) => {
     currentItemRef.current = index;
@@ -339,7 +352,147 @@ export function useReaderTts({
     [frameRef, setCurrentItem],
   );
 
+  /** The chapter's paragraph timing, or null when it has no warm bundle. */
+  const loadBundle = useCallback(async (chapterNow: number, voiceNow: string) => {
+    if (!path) return null;
+    const key = `${chapterNow}|${voiceNow}`;
+    if (bundleRef.current.key === key) return bundleRef.current.meta;
+    const meta = await getChapterAudioMeta(path, chapterNow, voiceNow || null).catch(() => null);
+    bundleRef.current = { key, meta };
+    return meta;
+  }, [path]);
+
+  /**
+   * Play the whole cached chapter from one `<audio src>`, seeking the reader to
+   * `fromIndex`.
+   *
+   * This is the path that survives the screen going off: one continuous MP3
+   * keeps the media element "audible", which is what stops Chrome from freezing
+   * the page after a few minutes hidden. The sentence-per-blob path pauses and
+   * re-points the element between sentences, and the freeze lands in one of
+   * those gaps.
+   *
+   * Resolves "ended" when the chapter finished, "failed" when it could not
+   * start (no bundle, decode error) — the caller then streams as before.
+   */
+  const playBundle = useCallback(
+    (chapterNow: number, meta: ChapterAudioMeta, fromIndex: number, token: number) =>
+      new Promise<"ended" | "failed">((resolve) => {
+        const audio = audioRef.current;
+        if (!audio || !meta.items.length) {
+          resolve("failed");
+          return;
+        }
+        const items = meta.items;
+        const first = items.find((item) => item.i >= fromIndex) || items[0];
+        const sr = meta.sr || 1;
+        // The manifest's sample counts are not the decoder's exact lengths
+        // (each paragraph is its own MP3), so boundaries are scaled by the real
+        // duration the browser reports: a systematic few percent, not a drift
+        // that grows with the chapter.
+        const scale = () => {
+          const real = audio.duration;
+          return Number.isFinite(real) && real > 0 && meta.total > 0 ? real / meta.total : 1;
+        };
+        let lastItem = -1;
+        let lastPart = -1;
+        const onTime = () => {
+          if (token !== tokenRef.current) return;
+          const estimated = audio.currentTime / (scale() || 1);
+          let low = 0;
+          let high = items.length - 1;
+          let found = 0;
+          while (low <= high) {
+            const mid = (low + high) >> 1;
+            if (items[mid].start <= estimated) {
+              found = mid;
+              low = mid + 1;
+            } else {
+              high = mid - 1;
+            }
+          }
+          const item = items[found];
+          if (!item) return;
+          const element = blocksRef.current.byItem.get(item.i) || null;
+          if (item.i !== lastItem) {
+            lastItem = item.i;
+            lastPart = -1;
+            setCurrentItem(item.i);
+            highlightParagraph(
+              frameRef.current?.contentDocument,
+              element,
+              autoScrollRef.current && document.visibilityState === "visible",
+            );
+          }
+          let clock = item.start;
+          let part = item.parts.length - 1;
+          for (let index = 0; index < item.parts.length; index += 1) {
+            const dur = (item.parts[index][2] || 0) / sr;
+            if (estimated < clock + dur) {
+              part = index;
+              break;
+            }
+            clock += dur;
+          }
+          if (part !== lastPart) {
+            lastPart = part;
+            const span = item.parts[part];
+            if (span) highlightSentence(frameRef.current?.contentDocument, element, span[0], span[1]);
+          }
+        };
+        const cleanup = () => {
+          audio.removeEventListener("timeupdate", onTime);
+          audio.removeEventListener("ended", onEnded);
+          audio.removeEventListener("error", onError);
+          if (playResolveRef.current === interrupted) playResolveRef.current = null;
+        };
+        const onEnded = () => {
+          cleanup();
+          resolve("ended");
+        };
+        const onError = () => {
+          cleanup();
+          resolve("failed");
+        };
+        // `stop()` resolves this to unwind a pending play — it must not look
+        // like the chapter finished, or every stop would advance the chapter.
+        const interrupted = () => {
+          cleanup();
+          resolve("failed");
+        };
+        audio.addEventListener("timeupdate", onTime);
+        audio.addEventListener("ended", onEnded);
+        audio.addEventListener("error", onError);
+        playResolveRef.current = interrupted;
+        audio.preservesPitch = true;
+        audio.playbackRate = rateRef.current;
+        audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null);
+        // Position only once the duration is known, otherwise the seek lands at
+        // 0 and the chapter restarts from the top.
+        const begin = () => {
+          audio.removeEventListener("loadedmetadata", begin);
+          if (token !== tokenRef.current) {
+            cleanup();
+            resolve("failed");
+            return;
+          }
+          audio.currentTime = first.start * scale();
+          setState("playing");
+          setCurrentItem(first.i);
+          onTime();
+          void audio.play().catch(() => {
+            cleanup();
+            resolve("failed");
+          });
+        };
+        if (audio.readyState >= 1) begin();
+        else audio.addEventListener("loadedmetadata", begin);
+      }),
+    [blocksRef, frameRef, path, setCurrentItem],
+  );
+
   const playFrom = useCallback(async (start: number) => {
+    const chapterNow = chapter ?? 1;
     const itemsNow = itemsRef.current;
     const first = Math.max(0, start);
     if (first >= itemsNow.length) return;
@@ -350,6 +503,25 @@ export function useReaderTts({
     setState("loading");
     try {
       let index = paragraphAt(first);
+
+      // Prefer the chapter's cached bundle: one continuous source that keeps
+      // playing while the screen is off (see playBundle). A cold chapter, a
+      // chapter rendered by an older voice or a decode error all resolve
+      // "failed" and drop through to the sentence stream below.
+      const meta = await loadBundle(chapterNow, voiceRef.current);
+      if (token !== tokenRef.current) return;
+      if (meta) {
+        setCurrentItem(index);
+        const result = await playBundle(chapterNow, meta, index ?? 0, token);
+        if (token !== tokenRef.current) return;
+        if (result === "ended") {
+          setState("idle");
+          setCurrentItem(null);
+          clearLook();
+          onEndRef.current?.();
+          return;
+        }
+      }
 
       while (index != null) {
         if (token !== tokenRef.current) return;
@@ -388,7 +560,8 @@ export function useReaderTts({
       setError(err instanceof Error ? err.message : "Không phát được audio.");
       setState("idle");
     }
-  }, [blocksRef, clearLook, frameRef, paragraphAt, paragraphAudio, playBlob, primeCache, setCurrentItem]);
+  }, [blocksRef, chapter, clearLook, frameRef, loadBundle, paragraphAt, paragraphAudio,
+      playBlob, playBundle, primeCache, setCurrentItem]);
 
   const play = useCallback(() => {
     if (state === "paused") {
@@ -499,6 +672,27 @@ export function useReaderTts({
     if (!active) return;
     setMediaOwnerPlaybackState("tts", state === "playing" ? "playing" : "paused");
   }, [active, state]);
+
+  // Freeze watchdog. A hidden page may be frozen by the browser; when it thaws
+  // (or on the first event after the screen comes back) the media element is
+  // sitting paused while the session still says "playing". Nothing else would
+  // restart it, and the user heard silence since the freeze.
+  useEffect(() => {
+    const wake = () => {
+      const audio = audioRef.current;
+      if (!audio || pausedRef.current || stateRef.current !== "playing") return;
+      if (!audio.paused) return;
+      void audio.play().catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("pageshow", wake);
+    window.addEventListener("focus", wake);
+    return () => {
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("pageshow", wake);
+      window.removeEventListener("focus", wake);
+    };
+  }, []);
 
   useEffect(() => () => { stop(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

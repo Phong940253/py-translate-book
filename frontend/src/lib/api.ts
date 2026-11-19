@@ -809,6 +809,35 @@ export function getTtsStatus() {
   return request<TtsStatus>("/api/tts/voices");
 }
 
+/** One cached chapter as a single seekable MP3 (see webui/tts_audio.py). */
+export type ChapterAudioMeta = {
+  available: boolean;
+  reason?: "not-cached" | "partial";
+  missing?: number[];
+  total: number;
+  sr: number;
+  bytes: number;
+  items: { i: number; start: number; dur: number; parts: number[][] }[];
+};
+
+export function chapterAudioUrl(path: string, n: number, voice?: string | null) {
+  const query = new URLSearchParams({ path, n: String(n) });
+  if (voice) query.set("voice", voice);
+  return `/api/tts/chapter-audio?${query.toString()}`;
+}
+
+/** Paragraph timing of the same URL; throws-free (a cold chapter answers 409). */
+export async function getChapterAudioMeta(
+  path: string,
+  n: number,
+  voice?: string | null,
+): Promise<ChapterAudioMeta | null> {
+  const response = await fetch(`${chapterAudioUrl(path, n, voice)}&meta=1`);
+  if (!response.ok) return null;
+  const data = (await response.json()) as ChapterAudioMeta;
+  return data?.available && data.items?.length ? data : null;
+}
+
 export function getTtsCacheStatus() {
   return request<TtsCacheStatus>("/api/tts/cache/status");
 }
