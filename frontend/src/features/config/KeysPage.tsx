@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { KeyRound, Loader2, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { ProviderCardSkeleton } from "../../components/Skeleton";
 import {
   addProvider,
   fetchModels,
@@ -161,6 +162,11 @@ export function KeysPage() {
       {keys.isError ? <div className="rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm text-danger">{keys.error instanceof Error ? keys.error.message : "Không tải được cấu hình."}</div> : null}
 
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+        {keys.isLoading ? (
+          <div className="space-y-4" data-testid="keys-skeleton">
+            {Array.from({ length: 3 }).map((_, index) => <ProviderCardSkeleton key={index} />)}
+          </div>
+        ) : null}
         {providers.map((provider) => {
           const draft = drafts[provider.name] || toDraft(provider);
           return (

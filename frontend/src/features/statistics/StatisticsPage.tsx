@@ -88,7 +88,7 @@ export function StatisticsPage() {
         <div>
           <p className="label">KOReader-style</p>
           <h1 className="mt-1 text-3xl font-bold tracking-tight text-ink">{t("Thống kê đọc")}</h1>
-          <p className="mt-2 text-sm text-muted">
+          <p className="mt-2 min-h-10 text-sm text-muted sm:min-h-0">
             {t("Thói quen đọc của bạn, gộp từ mọi thiết bị đã đồng bộ.")}
             {(remote.data?.devices ?? 0) > 1 ? ` · ${t("{n} thiết bị", { n: remote.data!.devices })}` : ""}
           </p>
@@ -105,9 +105,9 @@ export function StatisticsPage() {
         ].map(({ label, value, icon: Icon, note }) => (
           <div className="card p-4 sm:p-5" key={label}>
             <Icon className="h-5 w-5 text-accent" />
-            <p className="mt-4 text-[11px] uppercase tracking-[0.1em] text-faint">{label}</p>
-            <p className="mt-1 text-2xl font-bold text-ink">{value}</p>
-            <p className="mt-1 text-[11px] text-faint">{note}</p>
+            <p className="mt-4 text-xs uppercase tracking-[0.1em] text-faint">{label}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-ink">{value}</p>
+            <p className="mt-1 truncate text-xs text-faint" title={note}>{note}</p>
           </div>
         ))}
       </div>
@@ -163,7 +163,7 @@ export function StatisticsPage() {
               {days.map((day, index) => (
                 <div key={day.key} className="min-w-0 flex-1 text-center">
                   {labels.includes(index) ? (
-                    <span className="block truncate text-[11px] leading-3 text-faint">{dayLabel(day.key, true)}</span>
+                    <span className="block truncate text-xs leading-3 text-faint">{dayLabel(day.key, true)}</span>
                   ) : null}
                 </div>
               ))}
@@ -216,7 +216,7 @@ export function StatisticsPage() {
                       {chapterRowsFor.length ? (
                         <div className="max-h-72 overflow-y-auto">
                           <table className="w-full text-left text-xs">
-                            <thead className="text-[11px] uppercase tracking-wide text-faint">
+                            <thead className="text-xs uppercase tracking-wide text-faint">
                               <tr>
                                 <th className="py-1 pr-2 font-medium">{t("Chương")}</th>
                                 <th className="py-1 pr-2 font-medium">Thời gian</th>
