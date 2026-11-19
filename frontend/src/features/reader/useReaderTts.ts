@@ -464,11 +464,13 @@ export function useReaderTts({
             const now = Date.now();
             if (now - (debugRef.current.at || 0) > 250) {
               debugRef.current.at = now;
+              const dur = audio.duration || 0;
+              const pos = byBytes ? (dur > 0 ? audio.currentTime / dur : 0) : 0;
               setDebugText(
-                `from=${first.i} i=${item.i} t=${audio.currentTime.toFixed(1)}` +
-                ` dur=${(audio.duration || 0).toFixed(1)} meta=${meta.total}` +
+                `from=${first.i} i=${item.i} t=${audio.currentTime.toFixed(1)}/${dur.toFixed(0)}s` +
+                ` pos=${(pos * 100).toFixed(1)}% meta=${meta.total}s` +
                 ` scale=${scale().toFixed(3)} rate=${audio.playbackRate}` +
-                ` est=${estimated.toFixed(1)} st=${stateRef.current}`,
+                ` st=${stateRef.current}`,
               );
             }
           }
@@ -477,7 +479,8 @@ export function useReaderTts({
             if (DEBUG) {
               // eslint-disable-next-line no-console
               console.info(`[tts] i=${item.i} t=${audio.currentTime.toFixed(2)}` +
-                ` est=${estimated.toFixed(2)} scale=${scale().toFixed(3)}` +
+                ` pos=${byBytes ? item.bstart : item.start} of ` +
+                `${byBytes ? meta.bytes : meta.total} scale=${scale().toFixed(3)}` +
                 ` dur=${(audio.duration || 0).toFixed(2)} meta=${meta.total}`);
             }
             lastItem = item.i;
