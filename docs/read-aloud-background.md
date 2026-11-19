@@ -158,6 +158,14 @@ chương — đúng hiện tượng "highlight nhảy liên tục, không chờ 
 lệch, vì độ dài một đoạn đúng bằng file MP3 của nó. Bật `?ttsdebug=1` để xem
 `from/i/t/dur/meta/scale/rate/est`.
 
+**Không tin `audio.duration`.** Với MP3, element chỉ *đoán* độ dài (bitrate khung
+đầu × số byte) và còn tăng dần khi đang tải; bundle lại là nhiều MP3 ghép. Một
+duration sai cỡ 0,4 s cho chương 9 phút làm card quét hết chương trong ~3 giây rồi
+đứng ở đoạn cuối trong khi giọng vẫn đọc. `total()` chỉ nhận duration khi nó nằm
+trong `[0,6, 1,6] × meta.total`; ngoài band thì dùng `meta.total` (lệch ~14 %, chậm
+một chút, không bao giờ chạy trước). `reader-chapter-pacing.e2e.mjs` dựng đúng ba
+kiểu sai (quá ngắn, quá dài, NaN) và đo nhịp bằng thời gian thật.
+
 Cùng lúc sửa một lỗi tốc độ: gán `audio.src` reset `playbackRate` về
 `defaultPlaybackRate`, nên đặt rate trước khi gán `src` làm mọi chương phát ở 1×.
 `begin` đặt lại rate sau `loadedmetadata`.

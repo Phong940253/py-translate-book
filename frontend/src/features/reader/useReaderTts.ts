@@ -415,13 +415,32 @@ export function useReaderTts({
         // nearest cached one after it, never at the top of the chapter.
         const first = items.find((item) => item.i >= fromIndex) || items[items.length - 1];
         const sr = meta.sr || 1;
-        // The manifest's sample counts are not the decoder's exact lengths
-        // (each paragraph is its own MP3), so boundaries are scaled by the real
-        // duration the browser reports: a systematic few percent, not a drift
-        // that grows with the chapter.
-        const scale = () => {
+        // How long is this file, really?
+        //
+        // `audio.duration` is the best answer when it is plausible, and a
+        // trap when it is not: a media element reports a *guess* for an MP3
+        // (derived from the first frame's bitrate and the byte count), it grows
+        // while a progressive stream is still downloading, and a bundle is a
+        // concatenation of many small MP3s, so the guess can be off by orders
+        // of magnitude. Dividing by such a value walked a whole chapter in
+        // about three seconds and parked the highlight on the last paragraph
+        // while the voice kept reading. The manifest's sample estimate is
+        // never off by more than ~15% on real chapters, so anything outside a
+        // generous band around it is discarded: then progress is measured in
+        // manifest seconds, which lag slightly instead of racing.
+        const total = () => {
           const real = audio.duration;
-          return Number.isFinite(real) && real > 0 && meta.total > 0 ? real / meta.total : 1;
+          const estimate = meta.total || 0;
+          if (!Number.isFinite(real) || real <= 0) return estimate;
+          if (estimate > 0) {
+            const ratio = real / estimate;
+            if (ratio < 0.6 || ratio > 1.6) return estimate;
+          }
+          return real;
+        };
+        const scale = () => {
+          const now = total();
+          return now > 0 && meta.total > 0 ? now / meta.total : 1;
         };
         // Byte boundaries are exact where sample counts are estimates: a
         // paragraph's audio is exactly its MP3. Mapping progress through the
@@ -432,11 +451,11 @@ export function useReaderTts({
           meta.items.some((item) => (item.blen || 0) > 0) &&
           (meta.bytes || 0) > 0;
         const position = (now: number) => {
-          const real = audio.duration;
-          if (byBytes && Number.isFinite(real) && real > 0) {
-            return (now / real) * (meta.bytes || 0);
+          const size = total();
+          if (byBytes && size > 0) {
+            return Math.min(1, now / size) * (meta.bytes || 0);
           }
-          return now / (scale() || 1);
+          return Math.min(now, size || now) / (scale() || 1);
         };
         // Which field the boundaries live in, so the same search serves both.
         const boundary = (item: typeof meta.items[number]) =>
@@ -464,8 +483,8 @@ export function useReaderTts({
             const now = Date.now();
             if (now - (debugRef.current.at || 0) > 250) {
               debugRef.current.at = now;
-              const dur = audio.duration || 0;
-              const pos = byBytes ? (dur > 0 ? audio.currentTime / dur : 0) : 0;
+              const dur = total();
+              const pos = dur > 0 ? Math.min(1, audio.currentTime / dur) : 0;
               setDebugText(
                 `from=${first.i} i=${item.i} t=${audio.currentTime.toFixed(1)}/${dur.toFixed(0)}s` +
                 ` pos=${(pos * 100).toFixed(1)}% meta=${meta.total}s` +

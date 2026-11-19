@@ -116,7 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 56 pass / 3 fail, ~120 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 61 pass / 2-3 fail, ~150 s
 # (2 fail = AudioLines; layout-shift có thể flake dưới tải; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
@@ -389,6 +389,18 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   chương (đúng lỗi "highlight nhảy liên tục, không chờ TTS"). Test
   `the card follows the audio, not the manifest's estimate` dựng hẳn một manifest
   lệch để giữ điều này.
+- **`audio.duration` chỉ là con số *đoán* — phải chặn lại.** Với MP3 (nhất là bundle
+  = nhiều MP3 ghép), element báo duration suy từ bitrate khung đầu × số byte, và nó
+  còn tăng dần khi stream đang tải. Chia vị trí cho một duration sai (ví dụ 0,4 s
+  cho chương 9 phút) làm **card quét hết chương trong ~3 giây** rồi đứng ở đoạn cuối
+  trong khi giọng vẫn đọc. `total()` trong `useReaderTts` chỉ nhận `audio.duration`
+  khi `0,6 ≤ duration / meta.total ≤ 1,6`, ngoài band thì dùng `meta.total`. Test
+  `reader-chapter-pacing.e2e.mjs` ghim cả 3 kiểu sai (quá ngắn, quá dài, NaN): bỏ
+  clamp là fail ngay (`two card changes 315 ms apart`).
+- **Test nhịp highlight phải đo *thời gian*, không phải "có highlight".** Chạy live
+  bằng `E2E_LIVE_BOOK=<path> E2E_LIVE_CHAPTER=<n> node --test
+  frontend/tests/reader-chapter-pacing.e2e.mjs`: lấy mẫu mỗi 250 ms trong 20 s và
+  khẳng định card không tới đoạn cuối chương.
 - **`?ttsdebug=1` in ra một dòng `from/i/t/dur/meta/scale/rate/est` ở đầu trang
   đọc** kèm `console.info("[tts] …")` mỗi lần đổi đoạn. Khi người dùng báo lệch
   nhịp highlight, xin đúng dòng đó thay vì đoán.
@@ -404,8 +416,8 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **613 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **56 pass / 3 fail** (2 AudioLines + `layout-shift` dưới tải, chạy
-  `--test-concurrency=4`). Python **617 OK (1 skip)**.
+  e2e **61 pass / 2 fail** (chỉ AudioLines; `layout-shift` có lúc flake dưới tải),
+  chạy `--test-concurrency=4`. Python **617 OK (1 skip)**.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
