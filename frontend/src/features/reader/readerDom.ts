@@ -310,7 +310,7 @@ export function selectionInfo(frame: HTMLIFrameElement | null, blockMap: BlockMa
 }
 
 export const READER_MARK_CSS = `
-.rd-tts-active{background:color-mix(in srgb, var(--rd-fg) 6%, transparent);border-radius:3px}
+.rd-tts-active{padding:4px 8px;margin-left:-8px;margin-right:-8px;background:rgb(127 145 255 / .20);box-shadow:inset 3px 0 0 #6f8cff;border-radius:5px}
 .rd-tts-sent{background:rgba(250,204,21,.45);border-radius:2px;box-shadow:0 0 0 1px rgba(250,204,21,.25)}
 .rd-ann-mark{background:rgba(250,204,21,.28);border-radius:2px;cursor:pointer}
 .rd-ann-yellow{background:rgba(250,204,21,.32)}

@@ -191,3 +191,27 @@ một chương không thể gộp mà không bịa dữ liệu).
 
 Nếu chỉ làm một việc: **#3 (contrast + sàn 12px)** — nó sửa 100+ chỗ trong một
 lần đổi 4 dòng CSS và là thứ duy nhất ở đây khiến người dùng không đọc được.
+
+## TTS highlight đoạn đang đọc (làm sau đợt 19 mục)
+
+Đo trên page thật bằng Playwright, `/api/tts/stream` được thay bằng khung WAV
+giả (engine không warm trong automation):
+
+| | trước | sau |
+|---|---|---|
+| Nền đoạn đang đọc | `color-mix(--rd-fg 6%)` → `rgba(23,32,43,.06)` | `rgba(127,145,255,.20)` |
+| Viền trái | không | `inset 3px 0 0 #6f8cff` |
+| Padding | 0 | `4px 8px` + `margin -8px` bù lại |
+| Câu đang đọc | vàng 45% | giữ nguyên |
+
+Nguyên nhân: bản React dùng class mới `.rd-tts-active` với nền 6% trong khi CSS
+card-style của reader cũ (`.rd-speaking`, đúng độ đậm + viền + padding) vẫn nằm
+trong `webui/reader_page.py` nhưng không còn ai dùng — dead CSS.
+
+Bỏ `transition:background .12s` khỏi rule mới: đo được ngay sau khi thêm class
+thì computed trả `rgba(0,0,0,0)` (transition bắt đầu từ trong suốt), tức highlight
+hiện ra chậm và nhạt trong đúng khoảnh khắc người dùng cần thấy nó.
+
+Canh bằng `frontend/tests/reader-tts-highlight.e2e.mjs`: (1) đoạn đang đọc có nền
+alpha ≥ 0,15, có viền inset, padding 4px 8px, và card đi theo playhead (đoạn trước
+mất class); (2) dừng đọc xoá cả card lẫn dấu câu.

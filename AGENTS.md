@@ -116,6 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 45 pass / 2 fail, ~60 s
 
 # smoke server mới (KHÔNG đụng cổng 5000)
 cd .. && WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 $PY -m webui.app
@@ -303,10 +304,12 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **410,74 kB / gzip 131,92**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **594 OK, 1 skip**. Frontend: 81 unit OK, `tsc` + `vite build` sạch,
-  e2e **43 pass / 2 fail** (chỉ AudioLines).
+  e2e **45 pass / 2 fail** (chỉ AudioLines, chạy `--test-concurrency=4`).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 43 pass / 2 fail.
+  Chromium không có tiếng) — trần mong đợi là 45 pass / 2 fail. Chạy full song
+  song (không `--test-concurrency`) thì thỉnh thoảng thêm 1 test timeout bất kỳ
+  do tải; đó là flake, không phải regression — chạy lại riêng test đó để xác nhận.
