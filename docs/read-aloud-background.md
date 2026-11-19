@@ -95,6 +95,22 @@ element phát xong (revoke sau `ended`).
 liên tiếp 3 câu, `paused` không bao giờ true và `currentTime` không nhảy lùi; unit
 test cho scheduler.
 
+### P2b — Phát từ bundle MP3 bằng HTTP Range (đo được: ít pin hơn 3,5×)
+`/api/tts/stream` trả **WAV 48 kHz mono** (96 kB/s), trong khi bundle trên đĩa là
+**MP3 ~220 kbps**. Đo trên 4 chapter cache thật:
+
+| | mỗi chương (≈3,3 phút) | mỗi giờ nghe |
+|---|---|---|
+| WAV từ `/api/tts/stream` | 19 MB | ~345 MB |
+| MP3 trong `cache/tts/*.mp3` | 5,5 MB | ~99 MB |
+
+Radio là phần tốn pin nhất khi nghe ngoài màn hình, nên chương đã pre-render nên
+được phát **thẳng file MP3 của bundle** với `Range` (`<audio src=…>` một lần cho
+cả chương): ít dữ liệu 3,5×, giải mã nhẹ hơn (không cắt WAV thành blob từng câu),
+`setPositionState` có duration thật, và Chrome coi đây là media element bình
+thường (đúng đường sống sót khi tắt màn hình). Chỉ chương **chưa** có bundle mới
+rơi về đường stream WAV hiện tại.
+
 ### P3 — Background mode
 - `document.visibilitychange` → `hidden`: bật `backgroundMode = true`.
   - Buffer sâu hơn: nạp trước **toàn bộ paragraph còn lại của chương** (thay vì 2–3),
@@ -157,6 +173,7 @@ Thủ công (không tự động hoá được, ghi vào checklist khi release):
 | P0 phân xử media | `frontend/src/features/mediaController.mjs`, `MusicPlayer.tsx`, `playerStore.ts` | trung bình (đụng nhạc đang chạy) | ~120 dòng + 1 e2e |
 | P1 MediaSession | `frontend/src/features/reader/useReaderMediaSession.ts` (mới), `useReaderTts.ts` | thấp | ~150 dòng + 1 e2e |
 | P2 gapless | `frontend/src/lib/audioQueue.ts` (mới), `useReaderTts.ts` | trung bình (highlight theo `timeupdate` phải theo element đang phát) | ~200 dòng + 1 e2e + unit |
+| P2b phát MP3 bundle (Range) | `webui/api/reader.py` (`/api/tts/chapter-audio`), `useReaderTts.ts` | trung bình (thêm route + Range) | ~120 dòng + 1 e2e |
 | P3 background | `useReaderTts.ts`, `ReaderPage.tsx` (prefetch chương) | trung bình (RAM, gọi API sớm) | ~120 dòng + e2e |
 | P4 watchdog | `useReaderTts.ts` | thấp | ~50 dòng + unit |
 | P5 controls | `useReaderMediaSession.ts` | thấp | ~40 dòng |
@@ -196,3 +213,24 @@ Mỗi phase = một commit xanh: `tsc`, `npm run build`, unit, e2e (mức bình 
 83,24 kB. Đã kiểm: claim/release chạy trong page thật. **Chưa kiểm**: tắt màn
 hình trên máy thật (Android Chrome/Firefox) — vẫn cần checklist thủ công §5, và
 P2–P4 mới là phần chống freeze.
+
+## 8. Pin: cái gì tốn, cái gì không
+
+- **MediaSession (metadata + handler)**: ~0. Không poll, không timer; chỉ là
+  vài event handler. `setPositionState` cũng chỉ gọi khi đổi trạng thái.
+- **Ducking nhạc**: ~0 thêm. Nhân gain trên graph có sẵn; nhạc vẫn giải mã y như
+  khi nghe nhạc một mình. Phần thêm duy nhất là giải mã giọng đọc (vài % một core).
+- **Nghe khi tắt màn hình rẻ hơn nhiều so với để màn hình sáng**: màn hình thường
+  là thứ ngốn pin nhất (≈10–20 %/giờ), audio + radio ≈2–5 %/giờ.
+- **Chỗ tốn thật**: dữ liệu truyền. WAV 96 kB/s ≈ 345 MB/giờ so với MP3 bundle
+  ≈99 MB/giờ (3,5×) — xem P2b.
+- **Chỗ tốn trên máy chủ, không phải điện thoại**: synthesize TTS khi chương
+  chưa cache (VieNeu ONNX), và pre-render nền. Điện thoại chỉ giải mã.
+- **P3 buffer sâu**: thêm RAM (WAV ~19 MB cho 3,3 phút) và một ít GC — không
+  đáng kể về pin, nhưng nên giới hạn theo cửa sổ.
+- **Không làm**: Wake Lock (giữ màn hình sáng — tốn nhất), silent keep-alive
+  (Chrome phạt "inaudible media"), `setInterval` cập nhật position.
+
+Chưa đo trên máy thật (máy này không có điện thoại): cách đo khi cần là
+`adb shell dumpsys batterystats --reset`, nghe 30 phút tắt màn hình, so với
+30 phút chỉ nghe nhạc và 30 phút đọc màn hình sáng.
