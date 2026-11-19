@@ -549,6 +549,12 @@ export function useReaderTts({
       // "failed" and drop through to the sentence stream below.
       const meta = await loadBundle(chapterNow, voiceRef.current, index);
       if (token !== tokenRef.current) return;
+      if (!meta) {
+        // A 409 is often transient (the pre-render is still filling this
+        // chapter, or the voice was not known yet): forget it, so the next
+        // press tries the bundle again instead of streaming forever.
+        bundleRef.current = { key: "", meta: null };
+      }
       if (meta) {
         setCurrentItem(index);
         const result = await playBundle(chapterNow, meta, index, token);
