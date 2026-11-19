@@ -34,6 +34,7 @@ import time
 
 from tqdm import tqdm
 
+from crawler.titles import clean_chapter_title
 from crawler.to_epub import build_epub
 
 SOURCES = {
@@ -216,7 +217,10 @@ def main():
             for attempt in range(4):
                 try:
                     page_title, paras = src.fetch_chapter(session, ch["url"])
-                    title = page_title or ch["title"]
+                    # A mirror's <h1> often carries the book name in front of
+                    # the chapter title ("<book> 第1章 …"); the TOC title is the
+                    # source's own numbering, so the heading is reduced to it.
+                    title = clean_chapter_title(page_title, book_title, ch["title"])
                     # safety net: drop leading dup of the final title as well
                     while paras and _norm(paras[0]) == _norm(title):
                         paras = paras[1:]
@@ -250,8 +254,11 @@ def main():
             continue  # not in selected range
         with open(raw_path, encoding="utf-8") as f:
             lines = f.read().splitlines()
+        # Rebuilds run over raw files written by older runs, so the heading is
+        # normalised here too — a rebuild must be able to repair a title.
+        title = clean_chapter_title(lines[0] if lines else "", book_title, ch["title"])
         epub_chapters.append(
-            {"title": lines[0] if lines else ch["title"], "paragraphs": [ln.strip() for ln in lines[1:] if ln.strip()]}
+            {"title": title, "paragraphs": [ln.strip() for ln in lines[1:] if ln.strip()]}
         )
     out = args.output or os.path.join(workdir, f"{book_title}.epub")
     build_epub(book_title, author, epub_chapters, out)

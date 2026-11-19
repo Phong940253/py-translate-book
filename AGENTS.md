@@ -189,7 +189,15 @@ turn bằng mỗi kế hoạch.
 2. **TOC** → `data/<bid>/chapters.json` (merge chương thêm tay, `--title` override).
 3. **Tải chương** → `raw/NNNN.txt` (dòng 1 = tiêu đề, thụt `　　`), checkpoint
    `progress.json`, retry 4 lần backoff, `strip_leading_blob` sửa HTML hỏng của
-   mirror, `--delay` 1,2 s.
+   mirror, `--delay` 1,2 s. Tiêu đề đi qua
+   `crawler.titles.clean_chapter_title`: `<h1>` của mirror thường dính tên truyện
+   ("都重生了谁谈恋爱啊 第1章 …" — 756/756 chương của `data/511279`, 669/669 của
+   `data/378110`), nên tên truyện bị cắt và tiêu đề TOC (`chapters.json`, đánh số
+   gốc) được ưu tiên khi hai bên nói cùng một chương. `--rebuild-only` cũng chuẩn
+   hoá lại, nên rebuild sửa được tiêu đề cũ; sửa raw có sẵn bằng
+   `python tools/strip_book_prefix.py --workdir data/<bid> [--apply]` rồi rebuild.
+   Đừng để tên truyện vào tiêu đề chương: reader hiện nó trên mọi chương và mỗi job
+   dịch trả tiền cho những chữ đó.
 4. **Dựng EPUB** — `crawler/to_epub.py`: mỗi chương 1 XHTML (`h2` + `p`),
    metadata `zh`, nav do ebooklib sinh.
 5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta}.py`,
