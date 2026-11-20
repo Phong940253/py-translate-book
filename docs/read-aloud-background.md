@@ -197,6 +197,17 @@ Cùng lúc sửa một lỗi tốc độ: gán `audio.src` reset `playbackRate` 
 đây" ở đoạn 20 → request `…&from=21`, file dài **340 s**, `playbackRate` 1,5 khi
 setting là 1,5×, card ở đúng đoạn 21 rồi 22 khi phát tiếp.
 
+**Bundle thiếu đoạn đích thì đừng kẹp về đoạn cuối.** Cache của một chương chỉ có
+những paragraph mà pre-render đã chạm tới (`items[-1:]` ở server, và
+`items.find(i >= from) || items[last]` ở `playBundle`). Khi đoạn được hỏi nằm ngoài
+phần đó — pre-render dừng trước cuối chương, hoặc một đoạn không render được (dòng
+chỉ có `……`) — cả hai đầu đều kẹp về đoạn *có audio* gần nhất, và nếu quá cuối thì
+đó là **đoạn cuối chương**: bấm "Đoạn sau" thỉnh thoảng ném card thẳng xuống đáy
+chương và đọc lại đúng đoạn cuối. `playFrom` giờ chỉ dùng bundle khi
+`meta.items[0].i === index`; lệch thì đọc bằng đường stream từng câu (đúng đoạn, và
+ghi luôn vào cache nên lần sau có bundle). Test `"Đoạn sau" plays the next paragraph
+even when the bundle stops short`.
+
 Chương thiếu ≤ 12 paragraph thì engine **render nốt** trước khi trả lời
 (`chapter_audio(..., fill=12)`, ~0,5 s/paragraph, một lần cho mỗi chương); thiếu
 nhiều hơn thì coi như chưa pre-render và rơi về stream WAV — mà stream tự ghi vào

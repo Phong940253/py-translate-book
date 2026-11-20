@@ -698,13 +698,26 @@ export function useReaderTts({
       // "failed" and drop through to the sentence stream below.
       const meta = await loadBundle(chapterNow, voiceRef.current, index);
       if (token !== tokenRef.current) return;
+      // A bundle only answers for the paragraph it was asked from. When its
+      // first item sits *after* the requested one, the cache does not hold that
+      // paragraph: the pre-render stopped short of the chapter's end, or the
+      // paragraph was never rendered. Both this path and the server then clamp
+      // to the nearest cached paragraph, and past the end that is the chapter's
+      // last one — pressing "Đoạn sau" threw the card to the bottom of the
+      // chapter and replayed the last paragraph. The sentence stream plays
+      // exactly the paragraph that was asked for, and writes it through, so the
+      // next attempt finds a bundle.
+      const covered = Boolean(meta && meta.items.length > 0 && meta.items[0].i === index);
+      if (meta && !covered) {
+        bundleRef.current = { key: "", meta: null };
+      }
       if (!meta) {
         // A 409 is often transient (the pre-render is still filling this
         // chapter, or the voice was not known yet): forget it, so the next
         // press tries the bundle again instead of streaming forever.
         bundleRef.current = { key: "", meta: null };
       }
-      if (meta) {
+      if (meta && covered) {
         setCurrentItem(index);
         const result = await playBundle(chapterNow, meta, index, token);
         if (token !== tokenRef.current) return;

@@ -198,6 +198,74 @@ test("a cached chapter plays as one audio source, and the card follows it", asyn
   );
 });
 
+test("\"Đoạn sau\" plays the next paragraph even when the bundle stops short", async (t) => {
+  // Reported: pressing "Đoạn sau" sometimes threw the highlight straight to the
+  // bottom of the chapter instead of the next paragraph. A chapter bundle only
+  // covers the paragraphs the pre-render reached; when the next paragraph is not
+  // in it, both the server and the player clamp to the nearest cached paragraph,
+  // and past the last one that is the chapter's end. The reader must play the
+  // paragraph that was asked for (the sentence stream synthesizes it) instead of
+  // jumping to the end of the chapter.
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, requests } = await openReader(browser, t);
+  // The harness only records bundle URLs; which path spoke is the point here.
+  const all = [];
+  page.on("request", (request) => all.push(request.url()));
+  // A bundle that stops short: from the second paragraph on, the cache only has
+  // the last one — the shape `items[-1:]` produces on the server.
+  await page.unroute("**/api/tts/chapter-audio**");
+  await page.route("**/api/tts/chapter-audio**", (route) => {
+    const url = new URL(route.request().url());
+    const from = Number(url.searchParams.get("from") || 0);
+    const served = from >= 2 ? [META.items[META.items.length - 1]] : META.items;
+    if (url.searchParams.get("meta")) {
+      let clock = 0;
+      const items = served.map((item) => {
+        const out = { ...item, start: clock };
+        clock += item.dur;
+        return out;
+      });
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ...META, total: clock, items }),
+      });
+      return;
+    }
+    route.fulfill({ status: 200, contentType: "audio/wav", body: wav(Math.max(0.5, served.length * 3)) });
+  });
+  await startReading(page);
+
+  const activeText = () =>
+    page.evaluate(() => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      return (doc?.querySelector(".rd-tts-active")?.textContent || "").slice(0, 20);
+    });
+  assert.equal(await activeText(), PARAGRAPHS[0].slice(0, 20), "starts on the first paragraph");
+
+  await page.getByRole("button", { name: "Đoạn sau" }).first().click();
+  // The card must land on paragraph 2 — not on the last one the bundle has.
+  await page.waitForFunction(
+    (expected) => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      return (doc?.querySelector(".rd-tts-active")?.textContent || "").startsWith(expected);
+    },
+    PARAGRAPHS[1].slice(0, 20),
+    { timeout: 15000 },
+  );
+  assert.notEqual(await activeText(), PARAGRAPHS[2].slice(0, 20), "the card jumped to the last paragraph");
+  assert.ok(
+    all.some((url) => url.includes("/api/tts/stream")),
+    "the paragraph the bundle does not hold is spoken by the sentence stream",
+  );
+  assert.ok(
+    !requests.some((url) => String(url).includes("chapter-audio") && !String(url).includes("meta=1")
+      && String(url).includes("from=2")),
+    "the clamped slice must not be played",
+  );
+});
+
 test("the card follows the audio, not the manifest's estimate", async (t) => {
   // A stale manifest row is the reason a highlight can run ahead of the voice
   // and stop before the chapter does: the sample counts are estimates, the MP3

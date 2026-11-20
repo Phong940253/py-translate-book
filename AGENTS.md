@@ -421,6 +421,16 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   tick nhảy quá `lastIndex + 3` đoạn thì coi là số rác: giữ card (hoặc dùng
   timeline), tick sau tự đuổi kịp. Test `a byte table with no offsets cannot park
   the card on the last paragraph` và `… cannot teleport the card`.
+- **Bundle không *bắt đầu* đúng paragraph được hỏi thì nó không có paragraph đó.**
+  Pre-render dừng trước cuối chương (hoặc một đoạn không render được, ví dụ dòng chỉ
+  có `……`), nên `items[]` của cache thiếu đoạn đích; lúc đó *cả server* (`_items`
+  trả `items[-1:]`) *lẫn* `playBundle` (`items.find(i >= from) || items[last]`) đều
+  kẹp về đoạn có audio gần nhất — quá cuối thì đó là đoạn **cuối chương**, nên bấm
+  "Đoạn sau" thỉnh thoảng ném card thẳng xuống đáy chương và đọc lại đúng đoạn cuối.
+  `playFrom` giờ đòi `meta.items[0].i === index` mới dùng bundle; lệch thì nói bằng
+  đường stream từng câu (đọc đúng đoạn được hỏi và ghi luôn vào cache, lần sau có
+  bundle). Test `"Đoạn sau" plays the next paragraph even when the bundle stops
+  short` fail nếu bỏ điều kiện này (card nhảy sang đoạn cuối).
 - **`audio.duration` chỉ là con số *đoán* — phải chặn lại.** Với MP3 (nhất là bundle
   = nhiều MP3 ghép), element báo duration suy từ bitrate khung đầu × số byte, và nó
   còn tăng dần khi stream đang tải. Chia vị trí cho một duration sai (ví dụ 0,4 s
@@ -447,8 +457,8 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **630 OK, 1 skip**. Frontend: 85 unit OK, `tsc` + `vite build` sạch,
-  e2e **67 test / 64 pass / 2 fail** (chỉ AudioLines; `layout-shift` route `music`
+- Test: **641 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
+  e2e **68 test / 65 pass / 2 fail** (chỉ AudioLines; `layout-shift` route `music`
   flake dưới tải, chạy riêng thì 0), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
