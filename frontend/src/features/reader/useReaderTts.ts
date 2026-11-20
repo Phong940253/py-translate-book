@@ -96,6 +96,9 @@ export function useReaderTts({
   stateRef.current = state;
   const [error, setError] = useState("");
   const [currentItem, setCurrentItemState] = useState<number | null>(null);
+  // Where a fresh "play" picks up after the session was torn down: the chapter
+  // and paragraph the reader last heard. Reset on a chapter change.
+  const [resumeItem, setResumeItem] = useState<number | null>(null);
   const [voice, setVoiceState] = useState(storedVoice);
   const [rate, setRateState] = useState(storedRate);
   const [debugText, setDebugText] = useState("");
@@ -109,7 +112,13 @@ export function useReaderTts({
   const debugRef = useRef<{ at: number }>({ at: 0 });
   const pausedRef = useRef(false);
   const autoScrollRef = useRef(autoScroll);
+  const chapterRef = useRef(chapter);
   const currentItemRef = useRef<number | null>(null);
+  const resumeItemRef = useRef<number | null>(null);
+  // Playhead at the moment of a pause. A pause long enough for the browser to
+  // drop the media resource comes back with `currentTime === 0`, and `play()`
+  // then restarts the chapter from its first second.
+  const pausedAtRef = useRef<{ src: string; time: number } | null>(null);
   const playResolveRef = useRef<(() => void) | null>(null);
   const onEndRef = useRef<(() => void) | undefined>(onEnd);
   // Frontend audio buffer: WAV chunks per paragraph so /api/tts/stream is
@@ -127,12 +136,24 @@ export function useReaderTts({
   const setCurrentItem = useCallback((index: number | null) => {
     currentItemRef.current = index;
     setCurrentItemState(index);
+    if (index != null) {
+      resumeItemRef.current = index;
+      setResumeItem(index);
+    }
   }, []);
 
   useEffect(() => { itemsRef.current = items; }, [items]);
   useEffect(() => { voiceRef.current = voice; }, [voice]);
   useEffect(() => { rateRef.current = rate; }, [rate]);
   useEffect(() => { autoScrollRef.current = autoScroll; }, [autoScroll]);
+  useEffect(() => {
+    chapterRef.current = chapter;
+    // A resume point belongs to one chapter: after a chapter change the next
+    // play starts at the top of the new one.
+    resumeItemRef.current = null;
+    setResumeItem(null);
+    pausedAtRef.current = null;
+  }, [chapter]);
   useEffect(() => { onEndRef.current = onEnd; }, [onEnd]);
   useEffect(() => { nextChapterRef.current = onNextChapter; }, [onNextChapter]);
   useEffect(() => { prevChapterRef.current = onPrevChapter; }, [onPrevChapter]);
@@ -194,6 +215,7 @@ export function useReaderTts({
     pausedRef.current = false;
     playResolveRef.current?.();
     playResolveRef.current = null;
+    pausedAtRef.current = null;
     const audio = audioRef.current;
     if (audio) {
       audio.pause();
@@ -209,6 +231,7 @@ export function useReaderTts({
     const audio = audioRef.current;
     if (!audio || state !== "playing") return;
     pausedRef.current = true;
+    pausedAtRef.current = { src: audio.currentSrc || audio.src, time: audio.currentTime };
     audio.pause();
     setState("paused");
   }, [state]);
@@ -218,6 +241,25 @@ export function useReaderTts({
     if (!audio) return;
     pausedRef.current = false;
     setState("playing");
+    const saved = pausedAtRef.current;
+    pausedAtRef.current = null;
+    // A long pause lets the browser drop the resource, and the element comes
+    // back with `currentTime` at 0 — so "tiếp tục" restarted the chapter from
+    // its first second while the card followed along. Put the playhead back on
+    // the same source before play() runs.
+    const restore = () => {
+      if (!saved || saved.time < 1) return;
+      if (audio.currentTime >= saved.time - 1) return;
+      const src = audio.currentSrc || audio.src;
+      if (!src || (saved.src && src !== saved.src)) return;
+      try {
+        audio.currentTime = saved.time;
+      } catch {
+        // not seekable yet (metadata still loading) — the next resume fixes it
+      }
+    };
+    if (audio.readyState >= 1) restore();
+    else audio.addEventListener("loadedmetadata", restore, { once: true });
     void audio.play().catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Không phát được audio.");
       setState("paused");
@@ -775,7 +817,11 @@ export function useReaderTts({
       resume();
       return;
     }
-    const current = currentItemRef.current;
+    // Not paused, but a session may have been torn down while it *was* paused
+    // (the OS/media-session "stop" action, a sync jump, a panel change). The
+    // card is still on the paragraph being read, so start again from there —
+    // the reader pressed "play", not "read the chapter from the top".
+    const current = currentItemRef.current ?? resumeItemRef.current;
     void playFrom(current == null ? 0 : current);
   }, [playFrom, resume, state]);
 
@@ -911,6 +957,7 @@ export function useReaderTts({
     error,
     debugText,
     currentItem,
+    resumeItem,
     voice,
     setVoice,
     rate,

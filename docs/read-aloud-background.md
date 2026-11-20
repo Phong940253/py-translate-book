@@ -213,6 +213,17 @@ Chương thiếu ≤ 12 paragraph thì engine **render nốt** trước khi tr�
 nhiều hơn thì coi như chưa pre-render và rơi về stream WAV — mà stream tự ghi vào
 cache, nên **lần nghe thứ hai** của chương đó đã có bundle.
 
+**Tạm dừng không được biến thành "đọc lại từ đầu chương".** Có hai đường dẫn tới
+lỗi đó: (1) pause đủ lâu thì trình duyệt nhả media resource và element trở lại với
+`currentTime = 0`, nên `play()` phát lại từ giây đầu trong khi card vẫn chạy theo
+bình thường — `pause()` ghi `{src, time}`, `resume()` đặt lại `currentTime` trước khi
+play nếu nguồn vẫn seekable; (2) phiên bị xoá *trong lúc pause* (media-session
+`stop` của OS, đồng bộ vị trí hai thiết bị) → `stop()` xoá `currentItem` nên nút
+play quay về đoạn 1 — `resumeItemRef` giữ đoạn đang đọc qua `stop()` (reset khi đổi
+chương) và `play()` dùng nó, nhãn panel đổi thành "Tiếp tục". Test
+`frontend/tests/reader-tts-resume.e2e.mjs` (2 test, mock chapter-audio có hỗ trợ
+HTTP Range vì nguồn không seekable thì không đặt lại được playhead).
+
 ### P3 — Background mode
 - `document.visibilitychange` → `hidden`: bật `backgroundMode = true`.
   - Buffer sâu hơn: nạp trước **toàn bộ paragraph còn lại của chương** (thay vì 2–3),

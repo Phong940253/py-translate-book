@@ -421,6 +421,16 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   tick nhảy quá `lastIndex + 3` đoạn thì coi là số rác: giữ card (hoặc dùng
   timeline), tick sau tự đuổi kịp. Test `a byte table with no offsets cannot park
   the card on the last paragraph` và `… cannot teleport the card`.
+- **Tạm dừng phải sống qua một lần chờ dài.** Hai lỗi riêng biệt cùng cho ra "ấn
+  tiếp tục thì đọc lại từ đầu chương": (1) pause đủ lâu thì trình duyệt nhả media
+  resource, element trở lại với `currentTime = 0` nên `play()` phát lại từ giây đầu
+  — `pause()` ghi `pausedAtRef {src, time}`, `resume()` đặt lại `currentTime` trước
+  khi play (chỉ khi nguồn còn seekable); (2) một thứ gì đó xoá phiên *trong lúc đang
+  pause* (media-session `stop` của OS, đồng bộ vị trí hai thiết bị) → `stop()` xoá
+  `currentItem` nên nút play bắt đầu lại từ đoạn 1 — `resumeItemRef` giữ đoạn đang
+  đọc qua `stop()` (chỉ reset khi đổi chương) và `play()` dùng nó, panel đổi nhãn
+  "Đọc chương" → "Tiếp tục". Test `frontend/tests/reader-tts-resume.e2e.mjs` (2):
+  bỏ nhánh restore là fail (`played from 0s`), bỏ `resumeItemRef` là fail (`from=0`).
 - **Bundle không *bắt đầu* đúng paragraph được hỏi thì nó không có paragraph đó.**
   Pre-render dừng trước cuối chương (hoặc một đoạn không render được, ví dụ dòng chỉ
   có `……`), nên `items[]` của cache thiếu đoạn đích; lúc đó *cả server* (`_items`
@@ -458,7 +468,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **641 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
-  e2e **68 test / 65 pass / 2 fail** (chỉ AudioLines; `layout-shift` route `music`
+  e2e **70 test / 67 pass / 3 fail** (2 AudioLines; `layout-shift` route `music`
   flake dưới tải, chạy riêng thì 0), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.

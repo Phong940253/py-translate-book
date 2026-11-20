@@ -1527,7 +1527,7 @@ export function ReaderPage() {
                 <div className="flex flex-wrap gap-2">
                   <button className="btn btn-primary flex-1" onClick={tts.toggle}>
                     {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                    {tts.state === "playing" ? t("Tạm dừng") : tts.state === "paused" ? t("Tiếp tục") : t("Đọc chương")}
+                    {tts.state === "playing" ? t("Tạm dừng") : tts.state === "paused" || tts.resumeItem != null ? t("Tiếp tục") : t("Đọc chương")}
                   </button>
                   <button className="btn btn-secondary" onClick={tts.stop} disabled={tts.state === "idle"} aria-label="Dừng"><Square className="h-4 w-4" /></button>
                 </div>
