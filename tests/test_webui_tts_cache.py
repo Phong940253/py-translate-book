@@ -173,6 +173,34 @@ class TtsCacheTests(WebUITestCase):
                              json={"path": path, "ch": "abc"})
         self.assertEqual(r.status_code, 400)
 
+        # bulk delete by range: after a run of chapters was translated again
+        varargs = {"from": 3, "to": 6, "chapters": 4, "bytes": 4096,
+                   "voice": "v1", "job": None,
+                   "disk": {"files": 2, "bytes": 1024}}
+        with mock.patch.object(reader.ENGINE, "delete_cached_chapters",
+                               return_value=dict(varargs)) as bulk:
+            r = self.client.post("/api/tts/cache/delete-range",
+                                 json={"path": path, "from": 3, "to": 6,
+                                       "voice": "v1"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json()["chapters"], 4)
+        self.assertEqual(bulk.call_args.args[1:], (3, 6, "v1"))
+
+        with mock.patch.object(reader.ENGINE, "delete_cached_chapters",
+                               side_effect=ValueError("chapter range out of bounds")):
+            r = self.client.post("/api/tts/cache/delete-range",
+                                 json={"path": path, "from": 3, "to": 9999})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("out of bounds", r.get_json()["error"])
+
+        r = self.client.post("/api/tts/cache/delete-range",
+                             json={"path": path, "from": "x", "to": 2})
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post("/api/tts/cache/delete-range",
+                             json={"path": path, "from": 1, "to": 2,
+                                   "voice": 5})
+        self.assertEqual(r.status_code, 400)
+
         # the old budget endpoint is gone — the cache is uncapped on purpose
         r = self.client.post("/api/tts/cache/limit",
                              json={"max_bytes": 1024})

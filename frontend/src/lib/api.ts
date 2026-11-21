@@ -921,6 +921,20 @@ export function deleteTtsCacheChapter(path: string, ch: number, voice?: string |
   );
 }
 
+export function deleteTtsCacheRange(
+  path: string,
+  from: number,
+  to: number,
+  voice?: string | null,
+) {
+  return request<
+    TtsCacheStatus & { voice: string; from: number; to: number; chapters: number; bytes: number }
+  >("/api/tts/cache/delete-range", {
+    method: "POST",
+    body: JSON.stringify({ path, from, to, voice }),
+  });
+}
+
 export function stopTtsCache() {
   return request<TtsCacheStatus>("/api/tts/cache/stop", { method: "POST" });
 }

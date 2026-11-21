@@ -468,6 +468,23 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `missing` khi `state != "ready"`, và frontend rơi về stream. Muốn đo đường
   liền mạch thật thì phải có engine ấm (hoặc dùng số đo đã ghi trong
   `docs/read-aloud-background.md` §P2b).
+- **Xoá cache audio theo khoảng là một truy vấn range, không phải vòng lặp**:
+  `POST /api/tts/cache/delete-range {path, from, to, voice}` →
+  `TTSChapterCache.delete_range` (seek trên index `(book, voice, ch, ver)`, xoá
+  `para` bằng sub-select để không chạm trần tham số của SQLite). Endpoint mới
+  phải khai trong `webui/links.py` (`/api/tts/cache/delete-range`), không thì
+  `tests/test_links.py` fail.
+- **Chỉ trừ `total` cho file mà manifest đã index.** Bundle nằm trên đĩa nhưng
+  vắng row (index dựng lại từ walk thiếu) vẫn bị xoá — nhưng trừ `files/bytes`
+  của nó làm cờ `disk` clamp về 0 dù store còn dữ liệu (đã xảy ra: ui báo cache
+  rỗng trong khi 1 bundle vẫn nằm đó). `delete_chapter`/`delete_range` chỉ trừ
+  phần đã đếm; `files/bytes` trả về là thứ *thực sự* xoá. Test
+  `test_deleting_a_range_leaves_the_size_of_the_rest_alone` ghim điều này.
+- **Confirm dialog nằm ở React root riêng nên nó *đóng* panel Radix**: sau khi
+  xác nhận xoá (một chương hay một khoảng), panel TTS/thiết lập tự đóng vì
+  Radix coi cú pointer-down trên overlay của confirm là "interact outside". Đây
+  là hành vi sẵn có, chưa sửa; e2e phải mở lại panel trước khi đọc danh sách
+  (`reader-cache-range-delete.e2e.mjs`).
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
@@ -475,8 +492,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **654 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
-  e2e **72 test** (thêm `job-chapter-log.e2e.mjs`: 2 pass), vẫn 2 fail `AudioLines`,
+- Test: **658 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
+  e2e **74 test** (thêm `job-chapter-log.e2e.mjs` 2 pass và
+  `reader-cache-range-delete.e2e.mjs` 2 pass), vẫn 2 fail `AudioLines`,
   chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.

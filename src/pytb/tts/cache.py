@@ -721,6 +721,29 @@ class TTSChapterCache:
         return [{"n": int(row[0]), "cached": int(row[1] or 0),
                  "bytes": int(row[2] or 0)} for row in rows]
 
+    def _remove_bundle_locked(self, rel: str) -> tuple[int, int]:
+        """Delete one bundle's two files; return ``(files, bytes)`` really gone.
+
+        The caller decides what that means for the totals: a bundle the manifest
+        knows about was counted when it was indexed, a stray file next to it was
+        not (see ``delete_range``).
+        """
+        base = os.path.join(self.root, rel)
+        self._present.pop(rel, None)
+        files = 0
+        freed = 0
+        for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
+            try:
+                freed += os.path.getsize(path)
+            except OSError:
+                pass
+            try:
+                os.remove(path)
+                files += 1
+            except OSError:
+                pass
+        return files, freed
+
     def delete_chapter(self, book: str, voice: str, ch) -> dict:
         """Drop one chapter bundle (audio + index) and its manifest rows.
 
@@ -743,31 +766,26 @@ class TTSChapterCache:
                 (book, voice, int(ch), _CACHE_VER),
             ).fetchone()
             if row is not None:
-                chap, audio_rel = row[0], row[1]
-                base = os.path.join(self.root, audio_rel)
+                chap = row[0]
+                rel = row[1]
             else:
-                chap, base = None, self._base(voice, book, ch)
-            self._present.pop(os.path.relpath(base, self.root), None)
-            freed = 0
-            removed = False
-            for path in (base + _AUDIO_EXT, base + _INDEX_EXT):
-                try:
-                    freed += os.path.getsize(path)
-                except OSError:
-                    pass
-                try:
-                    os.remove(path)
-                    removed = True
-                except OSError:
-                    pass
+                chap, rel = None, os.path.relpath(self._base(voice, book, ch),
+                                                  self.root)
+            files, freed = self._remove_bundle_locked(rel)
+            removed = files > 0
             try:
                 if chap is not None:
                     self._db.execute("DELETE FROM para WHERE chap = ?", (chap,))
                     self._db.execute("DELETE FROM chapter WHERE id = ?", (chap,))
+                # Only what the manifest indexed was ever counted, and the
+                # store's total adds *every* file (audio + index). Files it
+                # never indexed were never counted: subtracting them would
+                # clamp the size of the store to zero.
                 self._db.execute(
                     "UPDATE total SET files = max(0, files - ?),"
                     " bytes = max(0, bytes - ?) WHERE id = 1",
-                    (2 if removed else 0, freed))
+                    (files if chap is not None else 0,
+                     freed if chap is not None else 0))
                 self._db.commit()
             except sqlite3.Error:
                 try:
@@ -775,6 +793,73 @@ class TTSChapterCache:
                 except sqlite3.Error:
                     pass
         return {"ch": int(ch), "deleted": removed, "bytes": freed}
+
+    def delete_range(self, book: str, voice: str, ch_from: int, ch_to: int) -> dict:
+        """Drop every chapter bundle inside ``ch_from..ch_to`` (audio + index + rows).
+
+        Bulk counterpart of :meth:`delete_chapter` for the repair case: a run
+        of chapters was translated again (or rendered with a stale voice), so
+        their audio is stale too and re-rendering them one by one is tedious.
+        Both ends are inclusive and swapped if they arrive reversed.
+
+        Cost: one indexed range seek on the ``(book, voice, ch, ver)`` index
+        plus one indexed delete per table — never a walk, and no parameter
+        list long enough to hit SQLite's variable limit (the ``para`` rows go
+        through a sub-select instead of an ``IN (?, ?, …)``).
+        """
+        book = book or ""
+        voice = voice or ""
+        lo, hi = sorted((int(ch_from), int(ch_to)))
+        with self._lock:
+            self._ensure_ready_locked()
+            rows = self._db.execute(
+                "SELECT audio FROM chapter"
+                " WHERE book = ? AND voice = ? AND ver = ?"
+                " AND ch BETWEEN ? AND ?",
+                (book, voice, _CACHE_VER, lo, hi),
+            ).fetchall()
+            indexed = {rel for (rel,) in rows}
+            # Chapters missing from the manifest may still have files on disk
+            # (a store whose index was rebuilt from a partial walk); ``_base``
+            # is deterministic, so covering them costs two stats each. Their
+            # bytes were never counted, so they only count as freed disk.
+            targets = dict.fromkeys(indexed, True)
+            for ch in range(lo, hi + 1):
+                rel = os.path.relpath(self._base(voice, book, ch), self.root)
+                targets.setdefault(rel, False)
+            freed = 0
+            counted_files = 0
+            counted_bytes = 0
+            deleted = 0
+            for rel, was_indexed in targets.items():
+                files, gone = self._remove_bundle_locked(rel)
+                freed += gone
+                if files:
+                    deleted += 1
+                if was_indexed:
+                    counted_files += files
+                    counted_bytes += gone
+            try:
+                self._db.execute(
+                    "DELETE FROM para WHERE chap IN (SELECT id FROM chapter"
+                    " WHERE book = ? AND voice = ? AND ver = ?"
+                    " AND ch BETWEEN ? AND ?)",
+                    (book, voice, _CACHE_VER, lo, hi))
+                self._db.execute(
+                    "DELETE FROM chapter WHERE book = ? AND voice = ?"
+                    " AND ver = ? AND ch BETWEEN ? AND ?",
+                    (book, voice, _CACHE_VER, lo, hi))
+                self._db.execute(
+                    "UPDATE total SET files = max(0, files - ?),"
+                    " bytes = max(0, bytes - ?) WHERE id = 1",
+                    (counted_files, counted_bytes))
+                self._db.commit()
+            except sqlite3.Error:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+        return {"from": lo, "to": hi, "chapters": deleted, "bytes": freed}
 
     def clear(self) -> dict:
         """Delete every bundle (and stray file) and empty the manifest.

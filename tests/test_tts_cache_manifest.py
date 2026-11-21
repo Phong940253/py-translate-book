@@ -202,6 +202,68 @@ class TestManifestWrites(unittest.TestCase):
         # The dangling row was dropped, so the paragraph can be written again.
         self.assertTrue(self._put(disk, "v1", "b.epub", 1, text))
 
+    def test_a_chapter_range_can_be_deleted_in_one_call(self):
+        """The repair case: a run of chapters was translated again, so all
+        their audio is stale. One call must drop exactly that range."""
+        disk = reader.TTSChapterCache(self.tmp)
+        for ch in range(1, 7):
+            self.assertTrue(self._put(disk, "v1", "b.epub", ch, f"Chương {ch}."))
+        self.assertTrue(self._put(disk, "v1", "other.epub", 3, "Sách khác."))
+        before = disk.stats()["bytes"]
+
+        with _Walks() as walks:
+            result = disk.delete_range("b.epub", "v1", 2, 5)
+        self.assertEqual(walks.count, 0)          # index seek, never a walk
+        self.assertEqual(result["chapters"], 4)
+        self.assertEqual((result["from"], result["to"]), (2, 5))
+        self.assertGreater(result["bytes"], 0)
+        self.assertLess(disk.stats()["bytes"], before)
+
+        left = [row["n"] for row in disk.cached_chapters("b.epub", "v1")]
+        self.assertEqual(left, [1, 6])
+        self.assertFalse(disk.has_item("v1", "Chương 3.", 1))
+        self.assertTrue(disk.has_item("v1", "Chương 1.", 1))
+        # Another book's chapter with the same number is untouched.
+        self.assertTrue(disk.has_item("v1", "Sách khác.", 1))
+        # Rows for the deleted chapters are gone, so a re-render can write them.
+        self.assertTrue(self._put(disk, "v1", "b.epub", 3, "Chương 3."))
+
+    def test_deleting_a_range_leaves_the_size_of_the_rest_alone(self):
+        """A file the manifest never indexed must not be subtracted from the
+        totals: that clamped a 2-file store to 0 bytes and the panel showed an
+        empty cache that was still on disk."""
+        disk = reader.TTSChapterCache(self.tmp)
+        self.assertTrue(self._put(disk, "v1", "b.epub", 1, "Chương một."))
+        self.assertTrue(self._put(disk, "v1", "b.epub", 10, "Chương mười."))
+        _write_legacy_bundle(self.tmp, "v1", "b.epub", 2, ["Chương hai, viết ngoài manifest."])
+        blind = reader.TTSChapterCache(self.tmp)      # sees the same manifest
+        before = blind.stats()
+
+        result = blind.delete_range("b.epub", "v1", 1, 2)
+        self.assertEqual(result["chapters"], 2)       # indexed + orphan file
+        after = blind.stats()
+        self.assertEqual([r["n"] for r in blind.cached_chapters("b.epub", "v1")], [10])
+        self.assertGreater(after["bytes"], 0)         # chapter 10 still counted
+        self.assertLess(after["bytes"], before["bytes"])
+        self.assertEqual(after["files"], 2)
+
+    def test_a_reversed_range_deletes_the_same_chapters(self):
+        disk = reader.TTSChapterCache(self.tmp)
+        for ch in (1, 2, 3):
+            self.assertTrue(self._put(disk, "v1", "b.epub", ch, f"Chương {ch}."))
+        result = disk.delete_range("b.epub", "v1", 3, 2)
+        self.assertEqual((result["from"], result["to"]), (2, 3))
+        self.assertEqual([r["n"] for r in disk.cached_chapters("b.epub", "v1")], [1])
+
+    def test_deleting_a_range_that_holds_nothing_is_a_no_op(self):
+        disk = reader.TTSChapterCache(self.tmp)
+        self.assertTrue(self._put(disk, "v1", "b.epub", 1, "Chương 1."))
+        before = disk.stats()
+        result = disk.delete_range("b.epub", "v1", 50, 60)
+        self.assertEqual((result["chapters"], result["bytes"]), (0, 0))
+        self.assertEqual(disk.stats()["bytes"], before["bytes"])
+        self.assertEqual([r["n"] for r in disk.cached_chapters("b.epub", "v1")], [1])
+
     def test_playback_reads_a_deleted_bundle_as_a_miss(self):
         """Playback opens the file itself, so it heals without the check."""
         disk = reader.TTSChapterCache(self.tmp)

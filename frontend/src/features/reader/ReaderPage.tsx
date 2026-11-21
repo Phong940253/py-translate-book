@@ -51,6 +51,7 @@ import {
   stopTtsCache,
   clearTtsCache,
   deleteTtsCacheChapter,
+  deleteTtsCacheRange,
   updateAnnotation,
   type Annotation,
   type ReaderMeta,
@@ -222,6 +223,9 @@ export function ReaderPage() {
     } catch { return 0; }
   });
   const [showCachedChapters, setShowCachedChapters] = useState(false);
+  // Range delete: null = follow the chapter currently being read.
+  const [cacheRangeFrom, setCacheRangeFrom] = useState<number | null>(null);
+  const [cacheRangeTo, setCacheRangeTo] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const track = usePlayerStore(currentTrack);
   const musicTrackId = usePlayerStore((state) => state.currentId);
@@ -493,6 +497,26 @@ export function ReaderPage() {
       queryClient.setQueryData<{ voice: string; chapters: TtsChapterCacheStatus[] }>(
         ["tts-cache-chapters", path, tts.voice],
         (prev) => (prev ? { ...prev, chapters: prev.chapters.filter((item) => item.n !== ch) } : prev),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
+      void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
+    },
+  });
+  const deleteCacheRange = useMutation({
+    mutationFn: (range: { from: number; to: number }) =>
+      deleteTtsCacheRange(path, range.from, range.to, tts.voice),
+    onSuccess: (_data, range) => {
+      // Same reasoning as the single-chapter delete: prune the known list
+      // locally (a refetch rebuilds the whole listing on the server).
+      queryClient.setQueryData<{ voice: string; chapters: TtsChapterCacheStatus[] }>(
+        ["tts-cache-chapters", path, tts.voice],
+        (prev) =>
+          prev
+            ? {
+                ...prev,
+                chapters: prev.chapters.filter((item) => item.n < range.from || item.n > range.to),
+              }
+            : prev,
       );
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
       void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
@@ -1115,6 +1139,13 @@ export function ReaderPage() {
   const cachePercent = cacheJob && cacheJob.chars_total
     ? Math.min(100, Math.round(((cacheJob.chars_done || 0) / cacheJob.chars_total) * 100))
     : 0;
+  // Inclusive chapter range for the bulk delete, bounded by the document so a
+  // typo cannot point at a chapter that does not exist.
+  const rangeLo = clamp(Math.min(cacheRangeFrom ?? chapter ?? 1, cacheRangeTo ?? chapter ?? 1), 1, meta?.total || 1);
+  const rangeHi = clamp(Math.max(cacheRangeFrom ?? chapter ?? 1, cacheRangeTo ?? chapter ?? 1), 1, meta?.total || 1);
+  const cachedInRange = (chapterCacheQuery.data?.chapters || []).filter(
+    (item) => item.n >= rangeLo && item.n <= rangeHi,
+  ).length;
 
   if (!path) {
     return (
@@ -1672,6 +1703,59 @@ export function ReaderPage() {
                     });
                     if (ok) clearCache.mutate();
                   }}>{t("Xoá")}</button>
+                </div>
+                <div className="mt-3 rounded-lg border border-line p-2">
+                  <p className="text-xs font-medium text-ink">{t("Xoá cache audio theo khoảng")}</p>
+                  <div className="mt-2 flex items-end gap-2">
+                    <label className="min-w-16 flex-1 space-y-1">
+                      <span className="text-xs uppercase tracking-wide text-faint">{t("Từ chương")}</span>
+                      <input
+                        className="input min-h-8 py-1 text-xs"
+                        type="number"
+                        min={1}
+                        max={meta.total}
+                        value={rangeLo}
+                        onChange={(event) => setCacheRangeFrom(clamp(Number(event.target.value) || 1, 1, meta.total))}
+                      />
+                    </label>
+                    <label className="min-w-16 flex-1 space-y-1">
+                      <span className="text-xs uppercase tracking-wide text-faint">{t("Đến chương")}</span>
+                      <input
+                        className="input min-h-8 py-1 text-xs"
+                        type="number"
+                        min={1}
+                        max={meta.total}
+                        value={rangeHi}
+                        onChange={(event) => setCacheRangeTo(clamp(Number(event.target.value) || 1, 1, meta.total))}
+                      />
+                    </label>
+                  </div>
+                  <p className="mt-1 text-xs text-muted">
+                    {showCachedChapters && chapterCacheQuery.data
+                      ? t("Trong khoảng: {n} chương đã cache.", { n: cachedInRange })
+                      : t("Bật “Xem chapter đã cache” để thấy số chương có audio.")}
+                  </p>
+                  <button
+                    className="btn btn-ghost mt-2 min-h-8 w-full px-2 text-xs text-danger"
+                    disabled={deleteCacheRange.isPending}
+                    onClick={async () => {
+                      const ok = await confirmAction({
+                        title: t("Xoá cache TTS chương {from}–{to}?", { from: rangeLo, to: rangeHi }),
+                        description: t("Audio của các chương trong khoảng này sẽ được tạo lại khi nghe hoặc pre-render."),
+                        confirmLabel: t("Xoá khoảng"),
+                        danger: true,
+                      });
+                      if (ok) deleteCacheRange.mutate({ from: rangeLo, to: rangeHi });
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t("Xoá khoảng")}
+                  </button>
+                  {deleteCacheRange.isError ? (
+                    <p className="mt-1 text-xs text-danger">
+                      {deleteCacheRange.error instanceof Error ? deleteCacheRange.error.message : "Không xoá được khoảng này."}
+                    </p>
+                  ) : null}
                 </div>
                 {cacheJob?.skipped_chapters?.length ? (
                   <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>

@@ -546,6 +546,28 @@ class TTSEngine:
         # row locally and refetches the list when it really needs it.
         return result
 
+    def delete_cached_chapters(self, doc, ch_from: int, ch_to: int,
+                               voice=None) -> dict:
+        """Remove a chapter range from the disk cache (bulk repair).
+
+        See :meth:`TTSChapterCache.delete_range`. Bounds are checked against
+        the document so a typo cannot delete the neighbouring book's range —
+        the manifest is keyed by file name, and a wrong range there would be
+        silently valid.
+        """
+        if self.disk is None:
+            raise ValueError("disk cache disabled")
+        voice = self.resolve_voice(voice)
+        book = os.path.basename(getattr(doc, "path", "") or "")
+        total = len(doc.chapters)
+        lo, hi = sorted((int(ch_from), int(ch_to)))
+        if lo < 1 or hi > total:
+            raise ValueError(
+                f"chapter range out of bounds (1..{total})")
+        result = self.disk.delete_range(book, voice, lo, hi)
+        result["voice"] = voice
+        return result
+
     def inspect_chapters(self, doc, voice=None) -> dict:
         """Return cache coverage for every chapter in a book."""
         voice = self.resolve_voice(voice)

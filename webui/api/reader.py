@@ -454,6 +454,35 @@ def api_tts_cache_delete():
     data.update(tts.ENGINE.cache_status())
     return jsonify(data)
 
+@bp.route("/api/tts/cache/delete-range", methods=["POST"])
+def api_tts_cache_delete_range():
+    """Drop every cached chapter of a book inside an inclusive range.
+
+    The reader panel offers this after a range of chapters was translated
+    again: their audio was rendered from the old text, so it has to go before
+    a pre-render can replace it. Like the single-chapter delete, it touches no
+    EPUB, checkpoint or job record.
+    """
+    payload = request.get_json(silent=True) or {}
+    doc, err = _reader_doc_for(payload.get("path", ""))
+    if err:
+        return err
+    try:
+        ch_from = int(payload.get("from", 0))
+        ch_to = int(payload.get("to", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "from and to must be integers"}), 400
+    voice = payload.get("voice")
+    if voice is not None and not isinstance(voice, str):
+        return jsonify({"error": "voice must be a string"}), 400
+    try:
+        data = tts.ENGINE.delete_cached_chapters(doc, ch_from, ch_to, voice)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    data.update(tts.ENGINE.cache_status())
+    return jsonify(data)
+
+
 @bp.route("/api/tts/cache/start", methods=["POST"])
 def api_tts_cache_start():
     payload = request.get_json(silent=True) or {}
