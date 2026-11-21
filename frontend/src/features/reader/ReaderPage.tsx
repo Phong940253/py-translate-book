@@ -973,13 +973,33 @@ export function ReaderPage() {
     }
   }, [chapter, goChapter, settings.mode, total, tts]);
 
+  /** Scroll the reading pane itself; vertical arrows are the wheel, not a
+   *  chapter jump. The chapter text lives in an iframe, so the browser's own
+   *  arrow scrolling never reaches it — it has to be driven from here. Paged
+   *  layout scrolls sideways only, so there ↑/↓ keep their old meaning. */
+  const scrollReading = useCallback((direction: number) => {
+    if (settings.mode === "page") {
+      goChapter((chapter || 1) + direction);
+      return;
+    }
+    const win = frameRef.current?.contentWindow;
+    const doc = frameRef.current?.contentDocument;
+    const view = (doc?.scrollingElement as HTMLElement | null) ?? doc?.documentElement ?? null;
+    if (!win || !view) return;
+    // A third of the page: one press reads as a scroll, not as a jump.
+    const step = Math.max(120, Math.round(view.clientHeight * 0.34));
+    win.scrollBy({ top: direction * step, behavior: "smooth" });
+  }, [chapter, goChapter, settings.mode]);
+
   useEffect(() => {
     /**
      * Keyboard shortcuts.
      *
      * Only the two arrows existed, which made the reader the one screen where a
      * keyboard could not do what the buttons do. Space/T/N/"/" are what a
-     * reading app is expected to answer, and "?" lists them.
+     * reading app is expected to answer, and "?" lists them. ↓/↑ scroll the
+     * page (the iframe keeps the focus, so the browser cannot do it for us):
+     * a reader pressing an arrow wants to read on, not to leave the chapter.
      */
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -999,11 +1019,11 @@ export function ReaderPage() {
           break;
         case "ArrowUp":
           event.preventDefault();
-          goChapter(chapter - 1);
+          scrollReading(-1);
           break;
         case "ArrowDown":
           event.preventDefault();
-          goChapter(chapter + 1);
+          scrollReading(1);
           break;
         case " ":
           event.preventDefault();
@@ -1038,8 +1058,17 @@ export function ReaderPage() {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [annOpen, chapter, goChapter, searchOpen, settings.mode, settingsOpen, tocOpen, tts, ttsOpen, turnPage]);
+    // The chapter text lives in an iframe: clicking it moves the focus out of
+    // this document, and without the second listener every shortcut below
+    // would stop answering — ↓ would fall back to the browser's own 40 px
+    // nudge instead of one page step.
+    const win = frameRef.current?.contentWindow ?? null;
+    win?.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      win?.removeEventListener("keydown", onKey);
+    };
+  }, [annOpen, chapter, frameReady, goChapter, scrollReading, searchOpen, settings.mode, settingsOpen, tocOpen, tts, ttsOpen, turnPage]);
 
   const filteredChapters = useMemo(() => {
     if (!meta) return [];
@@ -2128,7 +2157,7 @@ export function ReaderPage() {
               {[
                 ["Space", t("Đọc / tạm dừng")],
                 ["← →", t("Trang trước / sau (hoặc chương)")],
-                ["↑ ↓", t("Chương trước / sau")],
+                ["↑ ↓", t("Cuộn lên / xuống")],
                 ["T", t("Mục lục")],
                 ["/", t("Tìm trong sách")],
                 ["N", t("Ghi chú & đánh dấu")],

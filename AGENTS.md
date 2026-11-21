@@ -376,6 +376,14 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - **Khoảng cách đoạn trong reader tính theo line-height**, không theo `em` của
   font: `--rd-gap` là số không đơn vị (0,55/0,75/1) và CSS nhân với `--rd-lh`.
   Đổi một bên mà quên bên kia thì 0,75 thành 0,75 px hoặc 14 px.
+- **Phím tắt của reader phải gắn listener vào *cả* iframe.** Nội dung chương nằm
+  trong `iframe`, click vào chữ là focus rời `window` của trang cha → mọi phím
+  (`↑ ↓`, Space, T, /, N, ?) câm, và `↑ ↓` rơi về mặc định của trình duyệt (40 px
+  mỗi lần thay vì 1/3 trang). Vì vậy effect bắt `keydown` gắn thêm vào
+  `frameRef.current.contentWindow` (deps có `frameReady` để bắt lại sau mỗi lần
+  nạp chương). `↑ ↓` = **cuộn** (0,34 × viewport, min 120 px, smooth); ở chế độ
+  lật trang (`.rd-content` cuộn ngang) chúng vẫn là chương trước/sau vì không có
+  gì để cuộn dọc.
 - **Ảnh audit cũ nằm ở `shots/audit.json`, không phải `.tmp/audit.json`** —
   đọc sai file sẽ thấy số đo của commit trước.
 
@@ -514,7 +522,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **411,33 kB / gzip 130,40**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **661 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
-  e2e **74 test** (thêm `job-chapter-log.e2e.mjs` 2 pass và
+  e2e **75 test** (thêm `job-chapter-log.e2e.mjs` 2 pass và
   `reader-cache-range-delete.e2e.mjs` 2 pass), vẫn 2 fail `AudioLines`,
   chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

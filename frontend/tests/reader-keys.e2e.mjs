@@ -12,18 +12,22 @@ const chapters = [
   { n: 3, title: "Chương ba" },
 ];
 
-async function openReader(browser, t, viewport = { width: 1280, height: 900 }) {
+// `body` and `requests` let one test use a chapter long enough to scroll and
+// see which chapters the reader actually asked for.
+async function openReader(browser, t, viewport = { width: 1280, height: 900 }, options = {}) {
+  const { body = "<html><body class=\"rd\"><p>Một đoạn văn.</p></body></html>", requests = [] } = options;
   const context = await browser.newContext({ viewport, serviceWorkers: "block" });
   t.after(() => context.close());
   const page = await context.newPage();
   await page.route("**/api/reader/doc**", (route) =>
-    route.fulfill({ status: 200, contentType: "text/html", body: "<html><body class=\"rd\"><p>Một đoạn văn.</p></body></html>" }),
+    route.fulfill({ status: 200, contentType: "text/html", body }),
   );
   await page.route("**/api/reader/meta**", (route) =>
     route.fulfill({ json: { title: "Truyện thử", author: "Ai đó", total: chapters.length, chapters, path: "test.epub" } }),
   );
-  await page.route("**/api/reader/chapter**", (route) =>
-    route.fulfill({
+  await page.route("**/api/reader/chapter**", (route) => {
+    requests.push(Number(new URL(route.request().url()).searchParams.get("n")));
+    return route.fulfill({
       json: {
         n: 1,
         title: chapters[0].title,
@@ -33,8 +37,8 @@ async function openReader(browser, t, viewport = { width: 1280, height: 900 }) {
         ],
         chars: 24,
       },
-    }),
-  );
+    });
+  });
   for (const pattern of ["**/api/reader/annotations**", "**/api/reader/toc**", "**/api/tts/cache/inspect**", "**/api/reader/search**", "**/api/music**", "**/api/offline**"]) {
     await page.route(pattern, (route) => route.fulfill({ json: {} }));
   }
@@ -96,4 +100,39 @@ test("the phone gets one tools sheet instead of seven tiny icons", async (t) => 
   const heights = await menu.locator("button").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height));
   assert.ok(heights.every((height) => height >= 40), `every row is a real target: ${JSON.stringify(heights)}`);
   void strip;
+});
+test("↑ and ↓ scroll the chapter instead of jumping to the next one", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const requests = [];
+  // Tall enough that a third of the viewport is a real scroll.
+  const body = `<html><body class="rd"><div class="rd-content">${"<p>Đoạn văn dài trong chương.</p>".repeat(120)}</div></body></html>`;
+  const page = await openReader(browser, t, { width: 900, height: 640 }, { body, requests });
+
+  const frame = () => page.frames()[1];
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  assert.equal(await frame().evaluate(() => window.scrollY), 0);
+
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(700);          // smooth scrolling needs a moment
+  const down = await frame().evaluate(() => window.scrollY);
+  assert.ok(down > 100, `↓ scrolls the page (got ${down})`);
+
+  await page.keyboard.press("ArrowUp");
+  await page.waitForTimeout(700);
+  const up = await frame().evaluate(() => window.scrollY);
+  assert.ok(up < down, `↑ scrolls back (${down} → ${up})`);
+
+  // Reading means clicking the text, which moves the focus into the iframe:
+  // the same keys have to keep working from there (and scroll a whole step,
+  // not the browser's own 40 px nudge).
+  await page.frameLocator("iframe").locator("p").first().click();
+  const before = await frame().evaluate(() => window.scrollY);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForTimeout(700);
+  const fromInside = await frame().evaluate(() => window.scrollY);
+  assert.ok(fromInside - before > 100, `↓ works with the focus in the text (${before} → ${fromInside})`);
+
+  // The point of the change: an arrow must not cost you the chapter.
+  assert.deepEqual(requests, [1], `arrows scroll, they do not navigate: ${JSON.stringify(requests)}`);
 });
