@@ -336,21 +336,33 @@ def api_job_chapters(job_id: str):
 
 @bp.get("/api/jobs/<job_id>/chapters/<int:n>/log")
 def api_job_chapter_log(job_id: str, n: int):
-    """The log of one chapter of a job (chaplog: ``<job_dir>/<id>.ch/<nnnn>.log``).
+    """One chapter's own log: ``<job_dir>/<id>.ch/<nnnn>.log``.
 
     A chapter without a log is a normal answer, not an error: the job log is
     capped to its newest lines, and jobs from before chaplog existed have no
     per-chapter files at all, so the page has to say "no log" rather than show
     a red failure toast.
+
+    ``?part=io`` returns the sibling ``<nnnn>.io.log`` instead: the model's
+    prompt and answer for that chapter, which is what someone reopening a bad
+    chapter reads to judge the model.
     """
     if not _job_meta(job_id):
         return jsonify({"error": "job not found"}), 404
-    text = runtime.registry().read_chapter_log(job_id, n)
+    part = (request.args.get("part") or "log").strip().lower()
+    if part not in ("log", "io"):
+        return jsonify({"error": "part must be 'log' or 'io'"}), 400
+    if part == "io":
+        text = runtime.registry().read_chapter_io(job_id, n)
+    else:
+        text = runtime.registry().read_chapter_log(job_id, n)
     return jsonify({
         "job": job_id,
         "chapter": n,
+        "part": part,
         "present": text is not None,
         "lines": len(text.splitlines()) if text else 0,
+        "chars": len(text) if text else 0,
         "text": text or "",
     })
 

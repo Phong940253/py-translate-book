@@ -116,7 +116,7 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 74 test / 72 pass / 2 fail, ~150 s
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 76 test / 74 pass / 2 fail, ~150 s
 # (2 fail = AudioLines; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
@@ -521,8 +521,8 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **411,33 kB / gzip 130,40**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **661 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
-  e2e **75 test** (thêm `job-chapter-log.e2e.mjs` 2 pass và
+- Test: **668 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
+  e2e **76 test** (thêm `job-chapter-log.e2e.mjs` 3 pass và
   `reader-cache-range-delete.e2e.mjs` 2 pass), vẫn 2 fail `AudioLines`,
   chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

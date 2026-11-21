@@ -11,32 +11,81 @@ const PAGE = 200;
 /**
  * The log of one chapter, fetched only when its row is opened.
  *
- * A chapter with no records is the common case (most chapters translate
- * cleanly), so "no log" is phrased as an answer, not as an error.
+ * Two files live per chapter: the warning log (what went wrong) and the model
+ * I/O log (what was asked, what came back). Reading them side by side is how a
+ * bad chapter gets attributed to the model instead of guesswork, so the panel
+ * switches between them instead of merging megabytes of prompt into the
+ * warnings.
  */
 function ChapterLogPanel({ jobId, n }: { jobId: string; n: number }) {
+  const [part, setPart] = useState<"log" | "io">("log");
+  const io = part === "io";
   const query = useQuery({
-    queryKey: ["job-chapter-log", jobId, n],
-    queryFn: () => getJobChapterLog(jobId, n),
+    queryKey: ["job-chapter-log", jobId, n, part],
+    queryFn: () => getJobChapterLog(jobId, n, part),
     staleTime: 60_000,
   });
+  const tabs = (
+    <div className="flex gap-1" role="tablist">
+      {([
+        ["log", t("Cảnh báo")],
+        ["io", t("Model I/O")],
+      ] as const).map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          role="tab"
+          aria-selected={part === value}
+          data-testid={`chapter-log-tab-${value}`}
+          className={cn(
+            "btn min-h-8 px-2.5 text-xs",
+            part === value ? "btn-secondary border-accent text-accent" : "btn-ghost",
+          )}
+          onClick={() => setPart(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
   if (query.isLoading) {
-    return <p className="flex items-center gap-2 text-xs text-muted"><Loader2 className="h-3 w-3 animate-spin text-accent" /> {t("Đang đọc log…")}</p>;
+    return (
+      <div className="space-y-2">
+        {tabs}
+        <p className="flex items-center gap-2 text-xs text-muted"><Loader2 className="h-3 w-3 animate-spin text-accent" /> {t("Đang đọc log…")}</p>
+      </div>
+    );
   }
   if (query.isError) {
-    return <p className="text-xs text-danger">{t("Không tải được log của chương này.")}</p>;
+    return (
+      <div className="space-y-2">
+        {tabs}
+        <p className="text-xs text-danger">{t("Không tải được log của chương này.")}</p>
+      </div>
+    );
   }
   if (!query.data?.present) {
     return (
-      <p className="text-xs text-muted">
-        {t("Chương này không có log riêng: chỉ những dòng cảnh báo được ghi lại, và job cũ hơn tính năng log-theo-chương thì không có file nào.")}
-      </p>
+      <div className="space-y-2">
+        {tabs}
+        <p className="text-xs text-muted">
+          {io
+            ? t("Chương này không có file model I/O: chỉ job dịch sau khi bật tính năng này mới ghi lại prompt và câu trả lời của model.")
+            : t("Chương này không có log riêng: chỉ những dòng cảnh báo được ghi lại, và job cũ hơn tính năng log-theo-chương thì không có file nào.")}
+        </p>
+      </div>
     );
   }
   return (
     <div className="space-y-1">
-      <p className="text-xs text-faint">{t("{n} dòng", { n: query.data.lines })}</p>
-      <pre className="max-h-80 overflow-auto rounded-lg border border-line bg-surface-2/60 p-2 text-xs leading-relaxed text-ink">
+      {tabs}
+      <p className="text-xs text-faint">
+        {t("{n} dòng · {kb} KB", { n: query.data.lines, kb: Math.max(1, Math.round(query.data.chars / 1024)) })}
+      </p>
+      <pre
+        data-testid={io ? "chapter-io-text" : "chapter-log-text"}
+        className="max-h-80 overflow-auto rounded-lg border border-line bg-surface-2/60 p-2 text-xs leading-relaxed text-ink"
+      >
         {query.data.text}
       </pre>
     </div>

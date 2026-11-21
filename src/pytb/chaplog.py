@@ -28,6 +28,13 @@ MAX_LINES = 4000
 KEEP_LINES = 3000
 #: How much of a chapter log the API returns (bytes).
 MAX_READ_BYTES = 512 * 1024
+#: Cap for one chapter's model-I/O file (``<nnnn>.io.log``). A chapter is a
+#: handful of requests, so a few hundred kB is normal; a pathological retry loop
+#: must not fill the disk.
+MAX_IO_BYTES = 4 * 1024 * 1024
+#: Bytes kept when the I/O file goes over the cap.
+KEEP_IO_BYTES = 3 * 1024 * 1024
+IO_SUFFIX = ".io.log"
 
 _CHAPTER_RE = re.compile(r"\d{1,6}")
 #: A job id becomes a folder name here too, so it is checked before the join:
@@ -42,6 +49,15 @@ def chapter_dir(job_dir: str, job_id: str) -> str:
 
 def chapter_path(job_dir: str, job_id: str, chapter: int) -> str | None:
     """Path of one chapter's log, or ``None`` for a name we refuse."""
+    return _number_path(job_dir, job_id, chapter, ".log")
+
+
+def chapter_io_path(job_dir: str, job_id: str, chapter: int) -> str | None:
+    """Path of one chapter's model input/output file."""
+    return _number_path(job_dir, job_id, chapter, IO_SUFFIX)
+
+
+def _number_path(job_dir: str, job_id: str, chapter: int, suffix: str) -> str | None:
     try:
         number = int(chapter)
     except (TypeError, ValueError):
@@ -50,7 +66,25 @@ def chapter_path(job_dir: str, job_id: str, chapter: int) -> str | None:
         return None
     if not _JOB_ID_RE.fullmatch(str(job_id or "")):
         return None
-    return os.path.join(chapter_dir(job_dir, job_id), f"{number:04d}.log")
+    return os.path.join(chapter_dir(job_dir, job_id), f"{number:04d}{suffix}")
+
+
+def _read_tail(path: str | None, limit: int) -> str | None:
+    """Read at most ``limit`` bytes from the end of ``path``."""
+    if not path:
+        return None
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if size > limit:
+                f.seek(size - limit)
+                f.readline()  # drop the half line the seek landed in
+            return f.read()
+    except OSError:
+        return None
 
 
 class ChapterLog:
@@ -125,20 +159,54 @@ class ChapterLog:
     def read(self, chapter: int) -> str | None:
         """The chapter's log text, or ``None`` when it has no file."""
         path = chapter_path(self.job_dir, self.job_id, chapter)
+        return _read_tail(path, MAX_READ_BYTES)
+
+    # -- model input / output -------------------------------------------
+    def write_io(self, label: str, text: str) -> None:
+        """File one model request or answer under the chapter being translated.
+
+        Installed as ``logging_utils.set_text_sink``, so every engine that calls
+        ``log_text`` lands here with the text *untruncated*: this is the file
+        someone reads to see what the model was asked and what it answered.
+        """
+        chapter = self.chapter
+        if chapter is None:
+            return
+        path = chapter_io_path(self.job_dir, self.job_id, chapter)
         if not path:
-            return None
+            return
+        body = "" if text is None else str(text)
+        block = f"=== {label} ({len(body)} chars) ===\n{body.rstrip()}\n"
         try:
-            size = os.path.getsize(path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(block)
+            if os.path.getsize(path) > MAX_IO_BYTES:
+                self._trim_io(path)
         except OSError:
-            return None
+            return
+
+    def read_io(self, chapter: int) -> str | None:
+        """The chapter's model-I/O text, or ``None`` when it has no file."""
+        path = chapter_io_path(self.job_dir, self.job_id, chapter)
+        return _read_tail(path, MAX_IO_BYTES)
+
+    def _trim_io(self, path: str) -> None:
+        """Keep the newest ``KEEP_IO_BYTES``, cut on a block boundary."""
         try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                if size > MAX_READ_BYTES:
-                    f.seek(size - MAX_READ_BYTES)
-                    f.readline()  # drop the half line the seek landed in
-                return f.read()
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - KEEP_IO_BYTES))
+                tail = f.read()
         except OSError:
-            return None
+            return
+        marker = "=== [older requests dropped: this chapter's I/O file hit its cap] ===\n"
+        start = tail.find(b"=== ")
+        text = marker.encode("utf-8") + (tail[start:] if start > 0 else tail)
+        try:
+            with open(path, "wb") as f:
+                f.write(text)
+        except OSError:
+            return
 
     def chapters(self) -> list[int]:
         """Chapter numbers that have a log file (oldest first)."""

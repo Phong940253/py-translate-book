@@ -665,18 +665,27 @@ export function getJobChapters(id: string) {
 export type JobChapterLog = {
   job: string;
   chapter: number;
+  /** Which file this is: the warning log, or the model's prompt/answer. */
+  part: "log" | "io";
   /** False when the chapter has no log file (old job, or nothing logged). */
   present: boolean;
   lines: number;
+  chars: number;
   text: string;
 };
 
 /**
  * One chapter's own log (chaplog). The job log loses early chapters to its line
  * cap, so this is the only way to see why a specific chapter was retried.
+ *
+ * `part: "io"` returns the model input/output file instead: the full prompt and
+ * the full answer of every request in that chapter, untruncated.
  */
-export function getJobChapterLog(id: string, n: number) {
-  return request<JobChapterLog>(`/api/jobs/${encodeURIComponent(id)}/chapters/${n}/log`);
+export function getJobChapterLog(id: string, n: number, part: "log" | "io" = "log") {
+  const base = `/api/jobs/${encodeURIComponent(id)}/chapters/${n}/log`;
+  // The query strings stay out of the literal so the URL contract test
+  // (tests/test_links.py) still reads one route shape, not two.
+  return request<JobChapterLog>(part === "io" ? `${base}?part=io` : base);
 }
 
 export function getJobState(id: string) {

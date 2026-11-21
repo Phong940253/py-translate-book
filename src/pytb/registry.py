@@ -366,6 +366,11 @@ class JobRegistry:
         log = self.chapter_log(jid)
         return log.read(chapter) if log is not None else None
 
+    def read_chapter_io(self, jid: str, chapter: int) -> str | None:
+        """Text of one chapter's model input/output, or ``None``."""
+        log = self.chapter_log(jid)
+        return log.read_io(chapter) if log is not None else None
+
     def chapters_with_log(self, jid: str) -> list[int]:
         """Chapter numbers that already have a log file (oldest first)."""
         log = self.chapter_log(jid)

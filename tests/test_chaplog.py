@@ -85,6 +85,130 @@ class TestChapterLogFiles(unittest.TestCase):
         self.assertEqual(lines[-1], f"line {total - 1}")
 
 
+class TestChapterModelIO(unittest.TestCase):
+    """The ``<nnnn>.io.log`` file: full prompt/answer, separate from warnings."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.log = ChapterLog(self.dir, "job1")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_recorded_blocks_hold_the_full_text(self):
+        from pytb.logging_utils import set_text_sink
+
+        set_text_sink(self.log.write_io)
+        try:
+            self.log.select(371)
+            from pytb.logging_utils import log_text
+            paragraph = "顾嘉儿指指手机：“你这条回答……" * 5       # > the 1000-char preview
+            log_text("OPENAI_USER_INPUT", paragraph)
+            log_text("AI_RESPONSE", "Xong.")
+            self.log.clear()
+            log_text("WEBAI_INPUT", "outside the chapter")
+        finally:
+            set_text_sink(None)
+
+        text = self.log.read_io(371) or ""
+        self.assertIn(f"=== OPENAI_USER_INPUT ({len(paragraph)} chars) ===", text)
+        self.assertIn(paragraph, text)                  # full, not the preview
+        self.assertIn("=== AI_RESPONSE (5 chars) ===", text)
+        self.assertNotIn("outside the chapter", text)
+        # The sink is off again: nothing else was written anywhere.
+        self.assertIsNone(self.log.read_io(372))
+
+    def test_write_io_works_without_the_sink_installed(self):
+        self.log.select(1)
+        self.log.write_io("OPENAI_USER_INPUT", "text directly")
+        text = self.log.read_io(1) or ""
+        self.assertIn("=== OPENAI_USER_INPUT (13 chars) ===", text)
+
+    def test_io_file_goes_with_the_rest_when_the_job_is_deleted(self):
+        from pytb.chaplog import chapter_io_path
+
+        self.log.select(1)
+        self.log.write_io("OPENAI_USER_INPUT", "x")
+        self.assertTrue(os.path.exists(chapter_io_path(self.dir, "job1", 1)))
+        self.log.remove()
+        self.assertFalse(os.path.exists(chapter_io_path(self.dir, "job1", 1)))
+
+    def test_registry_serves_io_on_demand(self):
+        import shutil
+        import tempfile
+
+        from pytb.registry import JobRegistry
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        registry = JobRegistry(folder)
+        job = registry.create({"engine": "openai", "input": "in.epub"})
+        log = registry.chapter_log(job.id)
+        log.select(7)
+        log.write_io("OPENAI_SYSTEM_PROMPT", "dịch sách ngôn tình…")
+
+        io_text = registry.read_chapter_io(job.id, 7)
+        self.assertIn("OPENAI_SYSTEM_PROMPT", io_text or "")
+        # The warning log stays a separate file with nothing of the prompt in it.
+        self.assertIsNone(registry.read_chapter_log(job.id, 7))
+
+
+class TestWorkerWiresTheIOSink(unittest.TestCase):
+    """``_run`` must install the sink, so a real job produces the I/O file."""
+
+    def test_a_translated_chapter_gets_a_prompt_and_answer_file(self):
+        import shutil
+        import tempfile
+
+        from tests.web_support import StubEngine, _make_epub
+        from pytb.logging_utils import log_text
+        from pytb.registry import JobRegistry
+        from pytb.runner import _run
+
+        class TalkativeEngine(StubEngine):
+            """Stands in for a real engine: it logs what it sent and got back."""
+
+            def translate(self, text):
+                log_text("TEST_SYSTEM_PROMPT", "Bạn là dịch giả truyện.")
+                log_text("TEST_USER_INPUT", text)
+                output = text.replace("Hello", "Xin chào").replace("world", "thế giới")
+                log_text("TEST_AI_RESPONSE", output)
+                return output
+
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        src = os.path.join(folder, "in.epub")
+        out = os.path.join(folder, "out.epub")
+        _make_epub(src)          # one chapter, 'Hello world'
+        registry = JobRegistry(os.path.join(folder, "jobs"))
+        job = registry.create({"engine": "openai", "input": src, "output": out})
+
+        _run(registry, job, {
+            "input": src,
+            "output": out,
+            "engine": "openai",
+            "from_chapter": 1,
+            "to_chapter": 1,
+            "from_lang": "EN",
+            "to_lang": "VI",
+        }, engine=TalkativeEngine())
+
+        self.assertEqual(job.status, "done", job.error)
+        io_text = registry.read_chapter_io(job.id, 1) or ""
+        self.assertIn("TEST_SYSTEM_PROMPT", io_text)
+        self.assertIn("TEST_USER_INPUT", io_text)
+        self.assertIn("TEST_AI_RESPONSE", io_text)
+        self.assertIn("Xin chào", io_text)          # the answer, not a summary
+        # A chapter that was never translated has no I/O file.
+        self.assertIsNone(registry.read_chapter_io(job.id, 2))
+        # The sink is cleared again: nothing leaks into a later job.
+        from pytb.logging_utils import set_text_sink as _set
+        from pytb import logging_utils
+        self.assertIsNone(logging_utils._TEXT_SINK)
+        _set(None)
+
+
 class TestJobLogHandlerTee(unittest.TestCase):
     """The job log handler is what makes chaplog a *tee*, not a second code path."""
 
@@ -151,6 +275,34 @@ class TestChapterLogAPI(WebUITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.get_json()["present"])
         self.assertEqual(response.get_json()["text"], "")
+
+    def test_part_io_returns_the_model_prompt_and_answer(self):
+        job = self._job()
+        log = self.registry.chapter_log(job.id)
+        log.select(371)
+        log.write("Untranslated Chinese remains")
+        log.write_io("OPENAI_USER_INPUT", "原文本段落")
+        log.write_io("AI_RESPONSE", "Đoạn đã dịch.")
+
+        body = self.client.get(
+            f"/api/jobs/{job.id}/chapters/371/log?part=io").get_json()
+        self.assertEqual(body["part"], "io")
+        self.assertTrue(body["present"])
+        self.assertIn("OPENAI_USER_INPUT", body["text"])
+        self.assertIn("Đoạn đã dịch.", body["text"])
+        self.assertNotIn("Untranslated Chinese remains", body["text"])
+        self.assertGreater(body["chars"], 0)
+
+        warnings = self.client.get(
+            f"/api/jobs/{job.id}/chapters/371/log").get_json()
+        self.assertEqual(warnings["part"], "log")
+        self.assertNotIn("Đoạn đã dịch.", warnings["text"])
+
+    def test_an_unknown_part_is_rejected(self):
+        job = self._job()
+        response = self.client.get(
+            f"/api/jobs/{job.id}/chapters/1/log?part=secrets")
+        self.assertEqual(response.status_code, 400)
 
     def test_unknown_job_and_bad_id_are_404(self):
         self._job()

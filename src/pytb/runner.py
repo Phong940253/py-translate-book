@@ -22,6 +22,7 @@ import time
 
 from . import paths, tts
 from .chaplog import ChapterLog
+from .logging_utils import set_text_sink
 from .job import run_translation, read_config
 from .translator import _TranslationStopped
 
@@ -307,6 +308,10 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
 
     chapter_log = ChapterLog(registry.job_dir, job.id)
     handler = JobLogHandler(job, registry, chapter_log)
+    # Model input/output goes to the chapter's own file only: judging a bad
+    # chapter needs the whole prompt and the whole answer, which the shared job
+    # log neither keeps (INFO never reaches it) nor should carry (megabytes).
+    set_text_sink(chapter_log.write_io)
     root = logging.getLogger()
     root.addHandler(handler)
     prerender = None
@@ -367,6 +372,7 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
         job.error = str(exc)
         job.status = "error"
     finally:
+        set_text_sink(None)
         chapter_log.clear()
         if prerender is not None:
             # Nothing more will be translated: the pool drains the chapters it

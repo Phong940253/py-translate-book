@@ -41,6 +41,17 @@ const chapters = {
   ],
 };
 
+// The model's own record of chapter 1: what it was asked and what it answered.
+// Kept in a separate file from the warnings, so the panel switches between them.
+const IO_TEXT = [
+  "=== TEST_SYSTEM_PROMPT (52 chars) ===",
+  "Bạn là dịch giả. Dịch trung thành, giữ nguyên số đoạn.",
+  "=== TEST_USER_INPUT (48 chars) ===",
+  "**1** 顾嘉儿指指手机：“你这条回答里面写的”",
+  "=== TEST_AI_RESPONSE (61 chars) ===",
+  "**1** Cố Gia Nhi chỉ vào điện thoại: “Trong câu trả lời của anh viết”",
+].join("\n");
+
 const LOG_TEXT = [
   "--- chapter 1: Chương một ---",
   "2026-11-19 05:11:33,973 | WARNING | Untranslated Chinese remains | source_cjk=78 | output_cjk=78",
@@ -53,12 +64,19 @@ async function openJobPage(browser, t) {
   const page = await context.newPage();
   await page.route("**/api/jobs/chap371", (route) => route.fulfill({ json: { job } }));
   await page.route("**/api/jobs/chap371/chapters", (route) => route.fulfill({ json: chapters }));
-  await page.route("**/api/jobs/chap371/chapters/*/log", (route) => {
-    const n = Number(route.request().url().split("/chapters/")[1].split("/")[0]);
+  await page.route("**/api/jobs/chap371/chapters/*/log*", (route) => {
+    const url = new URL(route.request().url());
+    const n = Number(url.pathname.split("/chapters/")[1].split("/")[0]);
+    const part = url.searchParams.get("part") === "io" ? "io" : "log";
+    const present = n === 1;
+    const text = !present ? "" : part === "io" ? IO_TEXT : LOG_TEXT;
     route.fulfill({
-      json: n === 1
-        ? { job: job.id, chapter: 1, present: true, lines: 3, text: LOG_TEXT }
-        : { job: job.id, chapter: n, present: false, lines: 0, text: "" },
+      json: {
+        job: job.id, chapter: n, part, present,
+        lines: text ? text.split("\n").length : 0,
+        chars: text.length,
+        text,
+      },
     });
   });
   // The SSE stream never settles under `page.route`, so it is answered once and
@@ -111,4 +129,35 @@ test("a chapter without a log says so instead of failing", async (t) => {
   const note = page.locator("table").getByText(/không có log riêng/).first();
   await note.waitFor({ timeout: 5000 });
   assert.equal(await page.locator("table pre").count(), 0, "no log panel for a chapter with no log");
+});
+
+test("the model's prompt and answer are one switch away", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await openJobPage(browser, t);
+
+  const requested = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/chapters/1/log")) requested.push(new URL(request.url()).search);
+  });
+
+  const row = page.getByRole("row", { name: /Chương một/ });
+  await row.waitFor({ timeout: 20000 });
+  await row.getByRole("button", { name: /Xem log của chương này/ }).click();
+
+  // Warnings first — that is the question most chapters raise.
+  const warnings = page.locator("table pre").first();
+  await warnings.waitFor({ timeout: 5000 });
+  assert.match(await warnings.innerText(), /Untranslated Chinese remains/);
+  assert.equal(new URL(page.url()).search, "", "the reader opens on the warning log");
+
+  // The card list and the table both hold a copy (one hidden by CSS).
+  await page.locator("table").getByTestId("chapter-log-tab-io").click();
+  const io = page.locator("table").getByTestId("chapter-io-text");
+  await io.waitFor({ timeout: 5000 });
+  const text = await io.innerText();
+  assert.match(text, /TEST_SYSTEM_PROMPT/, text);
+  assert.match(text, /TEST_USER_INPUT/, text);
+  assert.match(text, /TEST_AI_RESPONSE/, text);
+  assert.ok(requested.some((search) => search.includes("part=io")), `asked for the io file: ${JSON.stringify(requested)}`);
 });
