@@ -21,6 +21,7 @@ import threading
 import time
 
 from . import paths, tts
+from .chaplog import ChapterLog
 from .job import run_translation, read_config
 from .translator import _TranslationStopped
 
@@ -249,19 +250,35 @@ class _StopRequested(Exception):
 
 
 class JobLogHandler(logging.Handler):
-    def __init__(self, job, registry):
+    def __init__(self, job, registry, chapter_log=None):
         super().__init__()
         self.job = job
         self.registry = registry
+        # Optional tee: the same line filed under the chapter being translated,
+        # so "what happened to chapter 371" is a file, not a grep through a job
+        # log that has already dropped it (see pytb.chaplog).
+        self.chapter_log = chapter_log
         self.setFormatter(
             logging.Formatter("%(asctime)s | %(levelname)s | %(message)s")
         )
 
     def emit(self, record):
         try:
-            self.registry.append_log(self.job, self.format(record))
+            line = self.format(record)
+        except (ValueError, TypeError):
+            return
+        try:
+            self.registry.append_log(self.job, line)
         except Exception:  # noqa: BLE001
             pass
+        if self.chapter_log is not None:
+            # ``ChapterLog.write`` already swallows its own I/O errors; a bad
+            # record (a value that cannot be rendered) is the only other way
+            # this can fail, and it must not break the translation either.
+            try:
+                self.chapter_log.write(line)
+            except (OSError, ValueError, TypeError):
+                pass
 
 
 def _run(registry, job, params, engine=None, should_stop=None, launched=None):
@@ -288,7 +305,8 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
         pass
     registry.save(job)
 
-    handler = JobLogHandler(job, registry)
+    chapter_log = ChapterLog(registry.job_dir, job.id)
+    handler = JobLogHandler(job, registry, chapter_log)
     root = logging.getLogger()
     root.addHandler(handler)
     prerender = None
@@ -324,6 +342,13 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
         def cb(event, data):
             if should_stop():
                 raise _StopRequested()
+            if event == "chapter_start":
+                # File every record from here on under this chapter.
+                chapter_log.select(
+                    data.get("chapter_number") or 0, data.get("title")
+                )
+            elif event == "chapter_done":
+                chapter_log.clear()
             registry.record_event(job, event, data)
 
         stats = run_translation(
@@ -342,6 +367,7 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
         job.error = str(exc)
         job.status = "error"
     finally:
+        chapter_log.clear()
         if prerender is not None:
             # Nothing more will be translated: the pool drains the chapters it
             # already has and exits on its own (a stop request ends it now).

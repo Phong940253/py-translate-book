@@ -306,12 +306,16 @@ def api_job_chapters(job_id: str):
         audio = {}
 
     total = len(chapters) or int(progress.get("total_chapters") or 0)
+    # Which chapters have a per-chapter log file (only jobs run since chaplog
+    # landed have them; an older job has none and every row says so).
+    logged = set(runtime.registry().chapters_with_log(job_id))
     rows = [
         {
             "n": item["n"],
             "title": item["title"],
             "chars": item["chars"],
             "translated": item["n"] <= last_completed,
+            "has_log": item["n"] in logged,
             "audio_pieces": int((audio.get(item["n"]) or {}).get("cached") or 0),
             "audio_bytes": int((audio.get(item["n"]) or {}).get("bytes") or 0),
         }
@@ -328,6 +332,26 @@ def api_job_chapters(job_id: str):
         "book": os.path.basename(book_path or ""),
         "error": error,
         "chapters": rows,
+    })
+
+@bp.get("/api/jobs/<job_id>/chapters/<int:n>/log")
+def api_job_chapter_log(job_id: str, n: int):
+    """The log of one chapter of a job (chaplog: ``<job_dir>/<id>.ch/<nnnn>.log``).
+
+    A chapter without a log is a normal answer, not an error: the job log is
+    capped to its newest lines, and jobs from before chaplog existed have no
+    per-chapter files at all, so the page has to say "no log" rather than show
+    a red failure toast.
+    """
+    if not _job_meta(job_id):
+        return jsonify({"error": "job not found"}), 404
+    text = runtime.registry().read_chapter_log(job_id, n)
+    return jsonify({
+        "job": job_id,
+        "chapter": n,
+        "present": text is not None,
+        "lines": len(text.splitlines()) if text else 0,
+        "text": text or "",
     })
 
 @bp.patch("/api/jobs/<job_id>")

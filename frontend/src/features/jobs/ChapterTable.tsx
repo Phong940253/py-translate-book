@@ -1,12 +1,47 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Headphones, Loader2, RotateCcw, Search } from "lucide-react";
-import { formatBytes, getJobChapters, type Job } from "../../lib/api";
+import { BookOpen, Headphones, Loader2, RotateCcw, ScrollText, Search } from "lucide-react";
+import { formatBytes, getJobChapterLog, getJobChapters, type Job } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
 
 const PAGE = 200;
+
+/**
+ * The log of one chapter, fetched only when its row is opened.
+ *
+ * A chapter with no records is the common case (most chapters translate
+ * cleanly), so "no log" is phrased as an answer, not as an error.
+ */
+function ChapterLogPanel({ jobId, n }: { jobId: string; n: number }) {
+  const query = useQuery({
+    queryKey: ["job-chapter-log", jobId, n],
+    queryFn: () => getJobChapterLog(jobId, n),
+    staleTime: 60_000,
+  });
+  if (query.isLoading) {
+    return <p className="flex items-center gap-2 text-xs text-muted"><Loader2 className="h-3 w-3 animate-spin text-accent" /> {t("Đang đọc log…")}</p>;
+  }
+  if (query.isError) {
+    return <p className="text-xs text-danger">{t("Không tải được log của chương này.")}</p>;
+  }
+  if (!query.data?.present) {
+    return (
+      <p className="text-xs text-muted">
+        {t("Chương này không có log riêng: chỉ những dòng cảnh báo được ghi lại, và job cũ hơn tính năng log-theo-chương thì không có file nào.")}
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-faint">{t("{n} dòng", { n: query.data.lines })}</p>
+      <pre className="max-h-80 overflow-auto rounded-lg border border-line bg-surface-2/60 p-2 text-xs leading-relaxed text-ink">
+        {query.data.text}
+      </pre>
+    </div>
+  );
+}
 
 /**
  * One row per chapter of a job.
@@ -26,6 +61,7 @@ export function ChapterTable({ job }: { job: Job }) {
   });
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(PAGE);
+  const [logFor, setLogFor] = useState<number | null>(null);
 
   const rows = query.data?.chapters || [];
   const lastCompleted = query.data?.last_completed || 0;
@@ -101,6 +137,11 @@ export function ChapterTable({ job }: { job: Job }) {
               </p>
               <p className="mt-1 line-clamp-2 text-sm text-ink">{row.title || "—"}</p>
               <p className="mt-0.5 text-xs text-muted">{row.chars ? `${row.chars.toLocaleString()} ${t("ký tự")}` : ""}</p>
+              {logFor === row.n ? (
+                <div className="mt-2">
+                  <ChapterLogPanel jobId={job.id} n={row.n} />
+                </div>
+              ) : null}
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {row.translated && output ? (
@@ -123,6 +164,15 @@ export function ChapterTable({ job }: { job: Job }) {
                   <RotateCcw className="h-4 w-4" />
                 </Link>
               ) : null}
+              <button
+                className={cn("btn btn-ghost min-h-10 px-2.5 text-xs", logFor === row.n && "text-accent")}
+                onClick={() => setLogFor(logFor === row.n ? null : row.n)}
+                aria-label={t("Xem log của chương này")}
+                aria-expanded={logFor === row.n}
+                title={t("Xem log của chương này")}
+              >
+                <ScrollText className="h-4 w-4" />
+              </button>
             </div>
           </li>
         ))}
@@ -142,7 +192,8 @@ export function ChapterTable({ job }: { job: Job }) {
           </thead>
           <tbody>
             {visible.map((row) => (
-              <tr key={row.n} className="border-t border-line/70 align-middle hover:bg-surface-2/40">
+              <Fragment key={row.n}>
+              <tr className="border-t border-line/70 align-middle hover:bg-surface-2/40">
                 <td className="px-3 py-1.5 tabular-nums text-faint">{row.n}</td>
                 <td className="max-w-[22rem] truncate px-3 py-1.5 text-ink" title={row.title}>{row.title || "—"}</td>
                 <td className="px-3 py-1.5 text-right tabular-nums text-muted">{row.chars ? row.chars.toLocaleString() : "—"}</td>
@@ -183,9 +234,25 @@ export function ChapterTable({ job }: { job: Job }) {
                         <RotateCcw className="h-3 w-3" />
                       </Link>
                     ) : null}
+                    <button
+                      className={cn("btn btn-ghost h-8 w-8 px-0", logFor === row.n && "text-accent")}
+                      onClick={() => setLogFor(logFor === row.n ? null : row.n)}
+                      title={t("Xem log của chương này")}
+                      aria-expanded={logFor === row.n}
+                    >
+                      <ScrollText className="h-3 w-3" />
+                    </button>
                   </div>
                 </td>
               </tr>
+              {logFor === row.n ? (
+                <tr className="border-t border-line/40 bg-surface-2/30">
+                  <td className="px-3 py-2" colSpan={6}>
+                    <ChapterLogPanel jobId={job.id} n={row.n} />
+                  </td>
+                </tr>
+              ) : null}
+              </Fragment>
             ))}
           </tbody>
         </table>

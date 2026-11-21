@@ -19,6 +19,7 @@ from .diff import diff_chunk, chunk_structure
 # history. PYTB_JOB_DIR still overrides, and migrate_jobs() copies anything the
 # previous version left behind.
 from . import paths
+from .chaplog import ChapterLog
 
 JOB_DIR = paths.job_dirs()[0]
 
@@ -353,6 +354,23 @@ class JobRegistry:
         except Exception:  # noqa: BLE001
             pass
 
+    # -- per-chapter logs ---------------------------------------------
+    def chapter_log(self, jid: str) -> ChapterLog | None:
+        """Reader/writer for ``jid``'s per-chapter logs (``None`` for a bad id)."""
+        if not valid_job_id(jid):
+            return None
+        return ChapterLog(self.job_dir, jid)
+
+    def read_chapter_log(self, jid: str, chapter: int) -> str | None:
+        """Text of one chapter's log, or ``None`` when it has no file."""
+        log = self.chapter_log(jid)
+        return log.read(chapter) if log is not None else None
+
+    def chapters_with_log(self, jid: str) -> list[int]:
+        """Chapter numbers that already have a log file (oldest first)."""
+        log = self.chapter_log(jid)
+        return log.chapters() if log is not None else []
+
     def record_event(self, job: Job, event: str, data: dict) -> None:
         with job._lock:
             job.events.append((event, data))
@@ -423,6 +441,11 @@ class JobRegistry:
             job.events = []
             job.log_lines = []
         removed = False
+        # The per-chapter log folder is part of the record: deleting a job takes
+        # its diagnostics with it, never the book it translated.
+        # ``ChapterLog.remove`` swallows its own I/O errors, so a permission
+        # problem on one file cannot block the delete.
+        ChapterLog(self.job_dir, jid).remove()
         for path in (self._meta_path(jid), self._log_path(jid),
                      self._stop_path(jid)):
             try:

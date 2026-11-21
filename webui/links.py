@@ -22,6 +22,7 @@ API_PATHS: dict[str, tuple[str, ...]] = {
         "/api/jobs",
         "/api/jobs/<job_id>",
         "/api/jobs/<job_id>/chapters",
+        "/api/jobs/<job_id>/chapters/<int:n>/log",
         "/api/jobs/<job_id>/resume",
         "/api/jobs/<job_id>/rules",
         "/api/jobs/<job_id>/state",

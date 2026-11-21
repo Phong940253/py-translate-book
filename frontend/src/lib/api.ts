@@ -639,6 +639,8 @@ export type JobChapterRow = {
   title: string;
   chars: number;
   translated: boolean;
+  /** True when this chapter already has a per-chapter log file. */
+  has_log?: boolean;
   audio_pieces: number;
   audio_bytes: number;
 };
@@ -658,6 +660,23 @@ export type JobChapters = {
 
 export function getJobChapters(id: string) {
   return request<JobChapters>(`/api/jobs/${encodeURIComponent(id)}/chapters`);
+}
+
+export type JobChapterLog = {
+  job: string;
+  chapter: number;
+  /** False when the chapter has no log file (old job, or nothing logged). */
+  present: boolean;
+  lines: number;
+  text: string;
+};
+
+/**
+ * One chapter's own log (chaplog). The job log loses early chapters to its line
+ * cap, so this is the only way to see why a specific chapter was retried.
+ */
+export function getJobChapterLog(id: string, n: number) {
+  return request<JobChapterLog>(`/api/jobs/${encodeURIComponent(id)}/chapters/${n}/log`);
 }
 
 export function getJobState(id: string) {

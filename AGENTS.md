@@ -164,6 +164,7 @@ turn bằng mỗi kế hoạch.
 | Vị trí đọc / highlight | `webui/reader_{state,anns}.py` | `test_webui_reader.py` |
 | Thư viện (grid, lọc, index) | `webui/{books,library_db}.py` | `test_library_index.py`, `test_webui_library.py` |
 | Route/API | `webui/api/*.py` | `test_webui_*.py`, **`test_links.py`** |
+| Log theo chương | `src/pytb/chaplog.py` + handler trong `runner.py` | `test_chaplog.py`, `job-chapter-log.e2e.mjs` |
 | Gọi API từ React | `frontend/src/lib/api.ts` | `test_links.py` (nó bắt được route lệch) |
 | UI/UX | `frontend/src/**`, `src/index.css` | `tsc`, `node --test frontend/tests/*.test.mjs`, `*.e2e.mjs` |
 | Animation | `frontend/src/lib/motion*.ts(x)`, `frontend/src/features/reader/ReaderPanel.tsx`, `docs/ui-animations.md` | `motion-dialog.e2e.mjs`, `motion-toast.e2e.mjs` |
@@ -214,6 +215,8 @@ mục; EPUB luôn dựng lại được (`--rebuild-only`) nên mọi sửa ch�
 
 ```
 var/jobs/<job_id>.json      record job (atomic write) + .checkpoint.json
+var/jobs/<job_id>.log       log của job (cắt còn 4000 dòng mới nhất)
+var/jobs/<job_id>.ch/<nnnn>.log  log riêng từng chương (chaplog, xem docs/chapter-logs.md)
 var/cache/library.sqlite3   index thư viện (XOÁ ĐƯỢC, tự index lại)
 var/cache/reading_stats.json
 var/cache/tts/<xx>/<sha1>.mp3 + .json + cache.sqlite3 (manifest)   ← 19 GB, không đụng
@@ -293,6 +296,11 @@ walk store.
   Muốn nhạc nhỏ đi khi đọc thì người dùng tự hạ slider — UI không tự sửa âm lượng.
   Đừng thêm lại: đây là quyết định của user, không phải thiếu sót.
 - **`git commit` thiếu `--no-gpg-sign` sẽ fail** (gpg hỏng trên máy này).
+- **Điều tra "chương N bị gì" mà đọc `var/jobs/<id>.log` là đoán mò**: log
+  không có số chương và chỉ giữ 4000 dòng mới nhất (đo: job 670 chương chỉ còn
+  15/669 chương có dấu vết). Dùng `var/jobs/<id>.ch/<nnnn>.log`
+  (`docs/chapter-logs.md`); job cũ hơn tính năng này thì không có log chương —
+  khi đó kiểm bằng bản dịch (CJK sót, marker, calque), đừng kết luận từ log job.
 
 ---
 
@@ -467,9 +475,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **641 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
-  e2e **70 test / 67 pass / 3 fail** (2 AudioLines; `layout-shift` route `music`
-  flake dưới tải, chạy riêng thì 0), chạy `--test-concurrency=4`.
+- Test: **654 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
+  e2e **72 test** (thêm `job-chapter-log.e2e.mjs`: 2 pass), vẫn 2 fail `AudioLines`,
+  chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim

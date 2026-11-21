@@ -9,3 +9,4 @@
 | `refactor-plan.md` | structural refactor plan (5 stages), target tree and risks |
 | `read-aloud-background.md` | keeping read-aloud playing with the phone screen off (MediaSession, gapless queue, background prefetch, test matrix) |
 | `plan-tts-chapter-parallel.md` | TTS chapter pre-render design (parallel engines, disk cache) |
+| `chapter-logs.md` | per-chapter logs: why the job log cannot answer "what happened to chapter 371", where the files live, the route and its tests |
