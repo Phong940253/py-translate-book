@@ -32,6 +32,31 @@ export function LibraryCardSkeleton() {
   );
 }
 
+/**
+ * The music list while it loads: rows of exactly 65 px (a real row is a 40 px
+ * control plus `py-3` and its share of the `divide-y` border), because the
+ * library request lands ~200 ms after paint and a short "Đang tải…" line there
+ * used to drag the player card up from y=720 to y=0 — a 0.135 layout shift on
+ * a phone. Six rows also leave the player card below the fold until the list
+ * has its final height, so the jump is never on screen at all.
+ */
+export function MusicTrackListSkeleton({ rows = 6 }: { rows?: number }) {
+  return (
+    <ul className="divide-y divide-line" aria-busy="true" data-testid="music-track-skeleton">
+      {Array.from({ length: rows }, (_, index) => (
+        <li key={index} className="flex min-w-0 items-center gap-3 px-4 py-3 sm:px-5">
+          <Skeleton className="h-10 w-10 shrink-0 rounded-lg" />
+          <div className="min-w-0 flex-1">
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="mt-2 h-3 w-1/3" />
+          </div>
+          <Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** One provider form row: heading, two inputs, note. */
 export function ProviderCardSkeleton() {
   return (

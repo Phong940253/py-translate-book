@@ -35,6 +35,7 @@ import {
 } from "../../lib/api";
 import { copy, formatEta } from "../../lib/copy";
 import { cn } from "../../lib/cn";
+import { MusicTrackListSkeleton } from "../../components/Skeleton";
 import { ImportDialog } from "./ImportDialog";
 import { currentTrack, usePlayerStore } from "./playerStore";
 import {
@@ -310,10 +311,7 @@ export function MusicPage() {
           </div>
 
           {musicQuery.isLoading ? (
-            <div className="flex items-center gap-3 p-8 text-sm text-muted">
-              <Loader2 className="h-4 w-4 animate-spin text-accent" />
-              Đang tải thư viện nhạc…
-            </div>
+            <MusicTrackListSkeleton />
           ) : musicQuery.isError ? (
             <div className="p-8 text-sm text-danger">
               {musicQuery.error instanceof Error ? musicQuery.error.message : t("Không tải được thư viện nhạc.")}

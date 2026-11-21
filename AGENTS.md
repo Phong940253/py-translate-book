@@ -116,8 +116,8 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 cd frontend && npx tsc --noEmit && npm run build
 node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 61 pass / 2-3 fail, ~150 s
-# (2 fail = AudioLines; layout-shift có thể flake dưới tải; xem §11)
+node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 74 test / 72 pass / 2 fail, ~150 s
+# (2 fail = AudioLines; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
 cd .. && WEBUI_HOST=127.0.0.1 WEBUI_PORT=5058 $PY -m webui.app
@@ -360,6 +360,13 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   trước khi tin số đo. Đổi sang port khác (5058 → 5062) là cách nhanh nhất.
 - **Chrome từ chối một số port** (`ERR_UNSAFE_PORT`) — 5061 là một trong số đó,
   Playwright sẽ chết ngay ở `page.goto`. Dùng 5058 / 5062.
+- **CLS của một route phụ thuộc *dữ liệu*, không chỉ chốt layout.** `music` đo
+  0 khi thư viện nhạc rỗng; có 15 bài là 0,135 (danh sách: 368 px → 1258 px sau
+  khi `useQuery` trả về). Vì vậy đo CLS phải chạy trên dữ liệu thật của máy, và
+  mọi khối chờ dữ liệu phải là khung xương **cùng chiều cao hàng thật**
+  (`MusicTrackListSkeleton`: 40 px + `py-3` + `divide-y` = 65 px, đúng bằng
+  `<li>` thật). Số hàng đủ để đẩy nội dung bên dưới ra khỏi màn hình trong lúc
+  tải, nếu không phần tử bên dưới vẫn nhảy và shift vẫn bị tính.
 - **CLS của trang thư viện không chỉ do thẻ.** Kệ "Đọc tiếp" (126 px) và hàng
   chip lọc (đổi bề rộng khi có số đếm) đều đẩy cả lưới xuống. Placeholder phải
   cao **đúng** chiều cao thật, và hàng chip phải `flex-nowrap` + cuộn ngang.
@@ -504,7 +511,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 - HEAD: sau animation Phase 1+2 (`docs/ui-animations.md` §12) là fix resume
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
-- Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
+- Entry bundle: `index-*.js` **411,33 kB / gzip 130,40**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
 - Test: **661 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
   e2e **74 test** (thêm `job-chapter-log.e2e.mjs` 2 pass và
@@ -515,9 +522,11 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
-  Chromium không có tiếng) — trần mong đợi là 55 pass / 2 fail; dưới tải nặng
-  `layout-shift.e2e.mjs` báo route `music` shift 0,135 (một `div.space-y-5` chuyển
-  từ 358×124 xuống 0×0 — chunk lazy của route bị thay thế), chạy riêng thì 0.
+  Chromium không có tiếng) — trần mong đợi là 72 pass / 2 fail. Route `music`
+  từng shift **0,135** thật (không phải flake): danh sách nhạc cao 368 px lúc
+  `isLoading` rồi 1258 px khi 15 bài về, đẩy card "Trình phát" từ y=720 xuống
+  y=1610. Đã sửa bằng `MusicTrackListSkeleton` (6 hàng × **đúng 65 px** như hàng
+  thật, đủ cao để card trình phát nằm dưới màn hình trong lúc tải) → đo lại 0.
   Chạy full song
   song (không `--test-concurrency`) thì thỉnh thoảng thêm 1 test timeout bất kỳ
   do tải; đó là flake, không phải regression — chạy lại riêng test đó để xác nhận.

@@ -281,6 +281,11 @@ Canh bằng test 3 của `reader-selection.e2e.mjs`: computed background phải 
 | CLS thư viện (điện thoại) | **0,229** | **0** |
 | CLS thống kê | 0,113 | 0,001 |
 | CLS keys / dashboard / nhạc / reader | 0 | 0 |
+
+> Đo lại sau: `nhạc` chỉ bằng 0 khi thư viện rỗng. Với 15 bài, route này shift
+> **0,135** — danh sách cao 368 px lúc đang tải rồi 1258 px khi dữ liệu về, đẩy
+> card “Trình phát” từ y=720 xuống y=1610. Đã sửa bằng
+> `MusicTrackListSkeleton` (6 hàng × 65 px, đúng chiều cao hàng thật) → đo lại 0.
 | Cỡ chữ nhỏ nhất trong UI | 11 px ×14, 12 px ×69, 13 px ×6 | chỉ `text-xs` (12 px) |
 | Cỡ `h1` cùng vai trò | 48 / 36 / 30 / 24 px | **30 px**, dashboard 48 px |
 | Target bấm < 32 px | 20 chỗ (dashboard 20, nhạc 32×16, keys 16, job-new 16–19) | **0** |
@@ -291,8 +296,11 @@ Canh bằng test 3 của `reader-selection.e2e.mjs`: computed background phải 
 
 ### 1. Khung xương thay cho spinner (S)
 
-`components/Skeleton.tsx` (`Skeleton`, `LibraryCardSkeleton`, `ProviderCardSkeleton`).
+`components/Skeleton.tsx` (`Skeleton`, `LibraryCardSkeleton`, `ProviderCardSkeleton`,
+`MusicTrackListSkeleton`).
 Thư viện: 6 thẻ xương cùng grid, cùng chiều cao 235 px. Keys: 3 thẻ provider.
+Nhạc: 6 hàng xương 65 px — trước đó là một dòng “Đang tải…” cao 124 px, đổi
+thành danh sách 1258 px.
 Dashboard: không đổi (đã đúng). Kệ "Đọc tiếp" có placeholder cao đúng 126 px —
 đây là thứ gây 0,10 CLS còn lại sau khi thẻ đã cố định chiều cao: kệ xuất hiện
 sau, đẩy thẻ tìm kiếm và cả lưới xuống 150 px.
