@@ -295,7 +295,21 @@ walk store.
   `DUCK_FACTOR` trong `playerStore` hay effect `setMusicDucked` ở `ReaderPage`.
   Muốn nhạc nhỏ đi khi đọc thì người dùng tự hạ slider — UI không tự sửa âm lượng.
   Đừng thêm lại: đây là quyết định của user, không phải thiếu sót.
-- **`git commit` thiếu `--no-gpg-sign` sẽ fail** (gpg hỏng trên máy này).
+- **Windows có thể từ chối `os.replace` ngay giữa job** (`[WinError 5] Access is
+  denied: …translated.epub.part -> ….translated.epub` — job đứng chờ user
+  resume). Thủ phạm không phải code: file đích đang bị giữ bởi reader đang mở
+  chương, Defender quét `.part` vừa ghi, search indexer, sync client, hoặc chính
+  user đang đọc EPUB kia bằng app khác. Vì thế `epub_utils.replace_with_retry`
+  thử lại 12 lần (~15 s, backoff 0.05→2 s) trước khi bỏ cuộc; bỏ cuộc thì vẫn
+  **giữ `.part`** (đó là bản duy nhất của chương vừa dịch) và lỗi nêu rõ tên
+  file. Mọi chỗ swap file (`_atomic_write_epub`, `_copy_then_replace`,
+  `_rewrite_archive`, `job._save_checkpoint`) đi qua helper này — đừng thêm
+  `os.replace` trần vào đường ghi file cho user. Test:
+  `tests/test_epub_utils.py::TestAtomicReplaceSurvivesALockedFile` (khoá tạm =
+  chờ, khoá vĩnh viễn = lỗi có tên file, ghi hỏng = không để lại `.part`).
+- **Đừng `except BaseException` chỉ để dọn file tạm**: ratchet hygiene tính nó
+  là `broad_except`. Dùng cờ `complete = False` + `finally: if not complete:
+  _discard(path)` — cùng kết quả, không thêm điểm phạt.
 - **Điều tra "chương N bị gì" mà đọc `var/jobs/<id>.log` là đoán mò**: log
   không có số chương và chỉ giữ 4000 dòng mới nhất (đo: job 670 chương chỉ còn
   15/669 chương có dấu vết). Dùng `var/jobs/<id>.ch/<nnnn>.log`
@@ -492,7 +506,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
 - Entry bundle: `index-*.js` **411,05 kB / gzip 132,04**; `motion-features-*.js`
   101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **658 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
+- Test: **661 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
   e2e **74 test** (thêm `job-chapter-log.e2e.mjs` 2 pass và
   `reader-cache-range-delete.e2e.mjs` 2 pass), vẫn 2 fail `AudioLines`,
   chạy `--test-concurrency=4`.

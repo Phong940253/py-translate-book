@@ -28,6 +28,7 @@ from .epub_utils import (
     load_soup,
     normalize_names_in_book,
     normalize_names_in_html,
+    replace_with_retry,
     save_epub,
 )
 from .discord_notifier import DiscordNotifier
@@ -66,7 +67,17 @@ def _save_checkpoint(checkpoint_path: str, checkpoint_data: dict) -> None:
     temp_path = f"{checkpoint_path}.tmp"
     with open(temp_path, "w", encoding="utf-8") as f:
         json.dump(checkpoint_data, f, ensure_ascii=True, indent=2)
-    os.replace(temp_path, checkpoint_path)
+    # Same Windows lock as the EPUB swap: the file is small and rewritten every
+    # chapter, and a scanner or a UI read holding it for 200 ms used to stop the
+    # job. A permanent lock still raises, naming the file.
+    try:
+        replace_with_retry(temp_path, checkpoint_path)
+    except OSError:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        raise
 
 
 def _restore_existing_output_content(

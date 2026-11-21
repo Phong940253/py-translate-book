@@ -6,15 +6,18 @@ Covers:
 """
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ebooklib import epub
 
+from pytb import epub_utils
 from pytb.epub_utils import (
     _infer_media_type,
     _inject_manifest_entries,
@@ -102,6 +105,77 @@ class TestSaveEpubWritesManifest(unittest.TestCase):
             os.unlink(out_path)
         finally:
             os.unlink(source_path)
+
+
+class TestAtomicReplaceSurvivesALockedFile(unittest.TestCase):
+    """Windows refuses to swap the output EPUB while anything holds it open.
+
+    The job used to stop with ``[WinError 5] Access is denied: …part -> …epub``
+    and wait for a manual resume, although the holder (a chapter request, the
+    antivirus scanner, a sync client, the user reading the output) lets go a
+    moment later. ``replace_with_retry`` is the fix; these pin both halves:
+    a transient lock is waited out, a permanent one still fails, loudly.
+    """
+
+    def _book(self):
+        book = epub.EpubBook()
+        book.set_identifier("locked-001")
+        book.set_title("Khoá file")
+        book.set_language("vi")
+        ch = epub.EpubHtml(title="Ch1", file_name="ch1.xhtml", lang="vi")
+        ch.content = "<html><body><p>Một đoạn.</p></body></html>".encode("utf-8")
+        book.add_item(ch)
+        book.toc = [ch]
+        book.spine = ["nav", ch]
+        book.add_item(epub.EpubNcx())
+        book.add_item(epub.EpubNav())
+        return book
+
+    def test_a_transient_lock_is_waited_out(self):
+        real = os.replace
+        calls = {"n": 0}
+
+        def flaky(src, dst):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError(13, "Access is denied", str(dst))
+            return real(src, dst)
+
+        tmp = tempfile.mkdtemp(prefix="epub_lock_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        out = os.path.join(tmp, "out.epub")
+        with mock.patch.object(epub_utils.os, "replace", side_effect=flaky), \
+             mock.patch.object(epub_utils.time, "sleep", return_value=None):
+            save_epub(self._book(), out)
+        self.assertEqual(calls["n"], 3)                 # two refusals, then done
+        self.assertTrue(zipfile.is_zipfile(out))
+        self.assertFalse(os.path.exists(out + ".part"))
+
+    def test_a_permanent_lock_fails_with_the_file_name(self):
+        tmp = tempfile.mkdtemp(prefix="epub_lock_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        out = os.path.join(tmp, "out.epub")
+        with mock.patch.object(
+                epub_utils.os, "replace",
+                side_effect=PermissionError(13, "Access is denied", out)), \
+             mock.patch.object(epub_utils.time, "sleep", return_value=None):
+            with self.assertRaises(OSError) as caught:
+                save_epub(self._book(), out)
+        message = str(caught.exception)
+        self.assertIn(out, message)                    # says which file
+        self.assertIn("locked", message)               # and why it stopped
+        # The finished text is not thrown away with the exception.
+        self.assertTrue(os.path.exists(out + ".part"))
+
+    def test_a_failed_archive_write_leaves_no_part_file(self):
+        tmp = tempfile.mkdtemp(prefix="epub_lock_")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        out = os.path.join(tmp, "out.epub")
+        with mock.patch.object(epub_utils.epub, "write_epub",
+                               side_effect=RuntimeError("no space")):
+            with self.assertRaises(RuntimeError):
+                save_epub(self._book(), out)
+        self.assertFalse(os.path.exists(out + ".part"))
 
 
 if __name__ == "__main__":

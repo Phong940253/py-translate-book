@@ -1,11 +1,20 @@
 import ebooklib
 from ebooklib import epub
 from bs4 import BeautifulSoup
+import errno
 import re
 import os
 import shutil
+import time
 import zipfile
 from itertools import count
+
+#: ``os.replace`` retry budget (see ``replace_with_retry``). ~15 s in total:
+#: long enough for a scanner or a chapter request to let go of the file, short
+#: enough that a real lock still fails the job instead of hanging it.
+_REPLACE_TRIES = 12
+_REPLACE_FIRST_DELAY = 0.05
+_REPLACE_MAX_DELAY = 2.0
 
 
 _EXT_MEDIA_TYPE = {
@@ -151,20 +160,111 @@ def _merge_translated_document(original_content, translated_content):
     return original_soup.encode("utf-8")
 
 
+def replace_with_retry(part_path, path, tries=_REPLACE_TRIES):
+    """``os.replace`` that survives Windows' transient file locks.
+
+    Windows refuses the swap with ``[WinError 5] Access is denied`` (or a
+    sharing violation, WinError 32) while anything holds the destination open:
+    the reader serving a chapter from the very file being written, Defender
+    scanning the freshly written ``.part``, the search indexer, a sync client,
+    or the user reading the translated EPUB in another app. Jobs used to stop
+    dead on that and wait for a manual resume, although the holder is usually
+    gone a few hundred milliseconds later — so retry first and only give up
+    when the lock is really permanent.
+
+    The part file is left untouched on failure so the text that was written is
+    not lost with the error.
+    """
+    delay = _REPLACE_FIRST_DELAY
+    last = None
+    for attempt in range(1, tries + 1):
+        try:
+            os.replace(part_path, path)
+            return
+        except OSError as e:
+            # EXDEV/ENOENT will not fix themselves; a lock will.
+            if getattr(e, "errno", None) in (errno.EXDEV, errno.ENOENT):
+                raise
+            last = e
+            if attempt < tries:
+                time.sleep(delay)
+                delay = min(_REPLACE_MAX_DELAY, delay * 2)
+    raise OSError(
+        f"cannot write {path}: it is still locked after {tries} tries "
+        f"({last}). Close the app that has it open (reader, sync client, "
+        f"antivirus) and resume the job — the finished text is in "
+        f"{part_path}")
+
+
 def _atomic_write_epub(path, book):
     """Write an EPUB atomically (temp file + os.replace) so a writer that is
     killed mid-write (e.g. a job terminated via multiprocessing terminate())
     never leaves a half-written / corrupt output file behind."""
     part_path = path + ".part"
+    complete = False
     try:
         epub.write_epub(part_path, book, {})
-        os.replace(part_path, path)
+        complete = True
     finally:
-        if os.path.exists(part_path):
-            try:
-                os.remove(part_path)
-            except OSError:
-                pass
+        if not complete:
+            _discard(part_path)      # half-written archive: worthless
+    # A failed replace keeps the part file on purpose: the error points at it,
+    # and the text of that chapter would otherwise be thrown away with the
+    # exception. The next save overwrites it anyway.
+    replace_with_retry(part_path, path)
+
+
+def _discard(path):
+    """Remove a scratch file, ignoring a lock (it is disposable either way)."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _copy_then_replace(source_path, path):
+    """Copy an EPUB next to its target, then swap it in.
+
+    ``shutil.copyfile`` straight onto ``path`` is not safe here: a reader can
+    hold the destination (Windows: ``Access is denied``), and an interrupted
+    copy leaves a truncated book. The copy is disposable, so it is discarded
+    on any failure — the previous output stays whole.
+    """
+    part_path = path + ".part"
+    complete = False
+    try:
+        shutil.copyfile(source_path, part_path)
+        complete = True
+    finally:
+        if not complete:
+            _discard(part_path)
+    replace_with_retry(part_path, path)
+
+
+def _rewrite_archive(source_zip, archive_names, path, replacements, additions):
+    """Write the translated copy: known entries replaced, new ones appended.
+
+    Kept apart from ``save_epub`` so the decision (what changed) stays readable;
+    the write itself is two loops and one atomic swap.
+    """
+    part_path = path + ".part"
+    complete = False
+    try:
+        with zipfile.ZipFile(part_path, "w") as output_zip:
+            for info in source_zip.infolist():
+                data = replacements.get(info.filename)
+                if data is None:
+                    data = source_zip.read(info.filename)
+                output_zip.writestr(info, data)
+            for file_name, content in additions.items():
+                if file_name in archive_names:
+                    continue
+                output_zip.writestr(file_name, content)
+        complete = True
+    finally:
+        if not complete:
+            _discard(part_path)
+    replace_with_retry(part_path, path)
 
 
 _NAME_SURFACE_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
@@ -281,7 +381,7 @@ def save_epub(book, path, source_path=None):
             )
 
         if not replacements and not additions:
-            shutil.copyfile(source_path, path)
+            _copy_then_replace(source_path, path)
             return
 
         # New items (e.g. generated illustrations) are added to the zip but the
@@ -298,27 +398,7 @@ def save_epub(book, path, source_path=None):
                 )
                 replacements[opf_name] = updated_opf.encode("utf-8")
 
-        part_path = path + ".part"
-        try:
-            with zipfile.ZipFile(part_path, "w") as output_zip:
-                for info in source_zip.infolist():
-                    data = replacements.get(info.filename)
-                    if data is None:
-                        data = source_zip.read(info.filename)
-
-                    output_zip.writestr(info, data)
-
-                for file_name, content in additions.items():
-                    if file_name in archive_names:
-                        continue
-                    output_zip.writestr(file_name, content)
-            os.replace(part_path, path)
-        finally:
-            if os.path.exists(part_path):
-                try:
-                    os.remove(part_path)
-                except OSError:
-                    pass
+        _rewrite_archive(source_zip, archive_names, path, replacements, additions)
         return
 
     normalize_book_toc(book)
