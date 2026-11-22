@@ -519,16 +519,17 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 - HEAD: sau animation Phase 1+2 (`docs/ui-animations.md` §12) là fix resume
   (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
-- Entry bundle: `index-*.js` **411,33 kB / gzip 130,40**; `motion-features-*.js`
-  101,04 / **34,33 gzip** (deferred). Trước khi có motion: 365,97 / 115,40.
-- Test: **668 OK, 1 skip**. Frontend: 88 unit OK, `tsc` + `vite build` sạch,
-  e2e **76 test** (thêm `job-chapter-log.e2e.mjs` 3 pass và
-  `reader-cache-range-delete.e2e.mjs` 2 pass), vẫn 2 fail `AudioLines`,
-  chạy `--test-concurrency=4`.
+- Entry bundle: `index-*.js` **384,48 kB / gzip 124,50** (sau khi tách `lib/api`);
+  `motion-features-*.js` 101,04 / **34,33 gzip** (deferred). Trước khi có motion:
+  365,97 / 115,40; trước P1 frontend: 411,33 / 130,40.
+- Test: **668 OK, 1 skip**. Frontend: **96 unit OK**, `tsc` + `vite build` sạch,
+  e2e **77 test / 74 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
+  không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`,
-  `frontend_big_modules 6` (>600 dòng), `frontend_god_files 1` (>1200 dòng) — hai chỉ
-  số cuối quét `frontend/src`, vì `tsc` không quan tâm độ dài file.
+  `frontend_big_modules 4` (>600 dòng), `frontend_god_files 0` (>1200 dòng) — hai chỉ
+  số cuối quét `frontend/src`, vì `tsc` không quan tâm độ dài file. Trước khi dọn:
+  6 và 1 (`ReaderPage.tsx` 2179 dòng, nay 1142).
 - Nợ đã biết: file quá lớn — kế hoạch chia tách từng bước ở
   `docs/cleanup-large-files.md` (Python: `pytb/tts/engine.py` 1180 dòng, cách trần
   ratchet 1200 đúng 20 dòng; `job.run_translation` 461 dòng) và

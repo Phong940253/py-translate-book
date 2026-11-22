@@ -264,3 +264,26 @@ Tiêu chí "xong" của cả kế hoạch:
   hành vi.
 - **Không tách `ReaderPage` theo kiểu "hooks folder cho đẹp"** mà không đo: mỗi lần
   tách phải làm `wc -l` của file chính giảm thật.
+
+## 6. Trạng thái (đã làm)
+
+P0 + P1–P5 xong một phần, mỗi bước một commit, e2e là hợp đồng:
+
+| Bước | Commit | Kết quả |
+|---|---|---|
+| P0 | (trong P1) | `hygiene.py` đo `frontend_big_modules` (>600) và `frontend_god_files` (>1200) |
+| P1 | `Frontend P1` | `lib/api.ts` 1059 → `lib/api/{http,types,jobs,reader,tts,library,music,config}.ts` + barrel; bundle 411,37 → 384,48 kB |
+| P2 | `Frontend P2` | `useReaderTts.ts` 1055 → 585; `audio/{useParagraphAudio,useChapterBundle,useMediaSession,ttsTypes}.ts`; `lib/ttsTimeline.mjs` + 8 unit test |
+| P3 | `Frontend P3 (slice 1,2)` | `hooks/{useTtsCacheControls,useReaderSearch,useReaderAnnotations,useReaderShortcuts,useReadingStats}.ts`; `ReaderPage.tsx` 2179 → 1142 |
+| P4 | `Frontend P4` | 9 panel thành component trong `features/reader/panels/`; `settings.ts`, `chapterTitle.ts`, `formatEta.ts`, `lib/num.ts` tách ra |
+| P5 | `Frontend P5 (slice 1)` | `useLibraryQuery.ts`; `LibraryPage.tsx` 1066 → 983 |
+
+Còn lại: `ReaderPage.tsx` vẫn 1142 dòng (mục tiêu ≤ 500): `useReaderDoc` (query +
+boot/điều hướng), `useReaderSync` (lưu vị trí đọc), `useReaderSelection` (bôi đen)
+và iframe (`applyFrameTheme`/`handleFrameLoad`) chưa tách. P5 phần còn lại: lưới
+card + menu ngữ cảnh của `LibraryPage`. P6: `JobPage` 699, `MusicPage` 597,
+`MusicPlayer` 462, `NewJobPage` 457.
+
+Số đo hiện tại so với mục tiêu §4: file > 600 dòng **4** (mục tiêu 0), file
+> 1200 dòng **0** ✅, file lớn nhất 1142, unit test frontend **96** (mục tiêu ≥ 100),
+e2e 77 test / 2 fail `AudioLines` (không đổi).
