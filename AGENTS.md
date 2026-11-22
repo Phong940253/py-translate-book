@@ -527,7 +527,10 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
-- Nợ đã biết: F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
+- Nợ đã biết: file quá lớn — kế hoạch chia tách từng bước ở
+  `docs/cleanup-large-files.md` (P0 `pytb/tts/engine.py` 1180 dòng, cách trần
+  ratchet 1200 đúng 20 dòng; `job.run_translation` 461 dòng;
+  `ReaderPage.tsx` 2179 dòng); F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless
   Chromium không có tiếng) — trần mong đợi là 72 pass / 2 fail. Route `music`
