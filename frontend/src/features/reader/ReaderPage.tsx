@@ -8,13 +8,15 @@ import { createAnnotation, deleteAnnotation, getAnnotations, getReaderChapter, g
 import { cn } from "../../lib/cn";
 import { clamp } from "../../lib/num";
 import { chapterTitle } from "./chapterTitle";
+import { useReadingStats } from "./hooks/useReadingStats";
 import { rememberBook } from "../../lib/lastBook";
-import { markChapterRead, markChapterVisit, recordReading, startReadingSession } from "../../lib/readingStats";
 import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
 import { READER_MARK_CSS, applyAnnotations, buildBlockMap, findQuote, selectionInfo, type BlockMap, type Selection } from "./readerDom";
 import { SETTINGS_KEY, defaultSettings, loadSettings, pageThemes, type ReaderSettings } from "./settings";
 import { useReaderTts } from "./useReaderTts";
+import { useReaderAnnotations } from "./hooks/useReaderAnnotations";
+import { useReaderShortcuts } from "./hooks/useReaderShortcuts";
 import { useReaderSearch } from "./hooks/useReaderSearch";
 import { annotationColors } from "./panels/annotationColors";
 import { FootnoteSheet } from "./panels/FootnoteSheet";
@@ -41,10 +43,8 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
   const readerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<BlockMap>({ byItem: new Map(), byElement: new Map() });
   const bootedRef = useRef(false);
+  const goChapterRef = useRef<((n: number) => void) | null>(null);
   const lastRequestedRef = useRef(requestedChapter);
-  const statsPathRef = useRef<string | null>(null);
-  const statsTickRef = useRef(Date.now());
-  const statsChaptersRef = useRef(new Set<string>());
   const [chapter, setChapter] = useState<number | null>(null);
   const [frameReady, setFrameReady] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
@@ -63,7 +63,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [selectionNote, setSelectionNote] = useState("");
   const [footnote, setFootnote] = useState<{ text: string; id: string } | null>(null);
-  const [annFocus, setAnnFocus] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const track = usePlayerStore(currentTrack);
   const musicTrackId = usePlayerStore((state) => state.currentId);
@@ -131,12 +130,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     enabled: Boolean(path && chapter),
     staleTime: 10 * 60_000,
   });
-  const annotationsQuery = useQuery({
-    queryKey: ["reader-annotations", path],
-    queryFn: () => getAnnotations(path),
-    enabled: Boolean(path),
-  });
-  const anns = annotationsQuery.data?.anns ?? [];
   const meta = metaQuery.data;
   // savedParagraphRef: holds the item index we want to resume TTS from when the
   // chapter matching stateQuery.data?.pos?.ch first loads. Initialized lazily
@@ -148,53 +141,7 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
   const total = meta?.total ?? 0;
   const items = chapterQuery.data?.items ?? [];
 
-  useEffect(() => {
-    if (!path || !meta || !chapter) return;
-    if (statsPathRef.current !== path) {
-      startReadingSession({
-        path,
-        title: meta.title,
-        author: meta.author,
-        totalChapters: meta.total,
-      });
-      statsPathRef.current = path;
-      statsTickRef.current = Date.now();
-      statsChaptersRef.current = new Set();
-    }
-
-    const chapterKey = `${path}:${chapter}`;
-    if (!statsChaptersRef.current.has(chapterKey)) {
-      statsChaptersRef.current.add(chapterKey);
-      markChapterRead(path);
-      markChapterVisit(path, chapter);
-    }
-
-    const flush = () => {
-      const now = Date.now();
-      const elapsed = Math.min(30, Math.max(0, (now - statsTickRef.current) / 1000));
-      statsTickRef.current = now;
-      if (document.visibilityState !== "visible" || elapsed < 1) return;
-      recordReading({
-        path,
-        title: meta.title,
-        author: meta.author,
-        seconds: elapsed,
-        chapter,
-        totalChapters: meta.total,
-      });
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") statsTickRef.current = Date.now();
-      else flush();
-    };
-    const timer = window.setInterval(flush, 15_000);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      flush();
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [chapter, meta, path]);
+  useReadingStats({ path, meta, chapter });
 
   // autoPlayRef: when set to true the reader will speakFrom(0) after the next chapter finishes loading
   const autoPlayRef = useRef(false);
@@ -256,41 +203,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
       root.style.removeProperty("--tts-bar-height");
     };
   }, [tts.state]);
-
-  const createAnn = useMutation({
-    mutationFn: (color: Annotation["color"]) => {
-      if (!selection || !chapter) throw new Error(t("Chưa chọn đoạn văn."));
-      return createAnnotation(path, {
-        ch: chapter,
-        item: selection.item,
-        quote: selection.quote,
-        pre: selection.pre,
-        post: selection.post,
-        parts: selection.parts?.length ? selection.parts : undefined,
-        color,
-        note: selectionNote.trim(),
-      });
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] });
-      clearSelection();
-    },
-  });
-  const deleteAnn = useMutation({
-    mutationFn: (id: string) => deleteAnnotation(path, id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] }),
-  });
-  const editAnn = useMutation({
-    mutationFn: (ann: Annotation) => updateAnnotation(path, ann),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] }),
-  });
-  const lookup = useMutation({
-    mutationFn: (selected: Selection) =>
-      lookupReaderText(selected.quote, `${selected.pre} ${selected.quote} ${selected.post}`.trim()),
-    onSuccess: () => setLookupOpen(true),
-    onError: () => setLookupOpen(true),
-  });
-
 
   useEffect(() => {
     bootedRef.current = false;
@@ -502,6 +414,29 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     setSelectionNote("");
   }, []);
 
+  const annotations = useReaderAnnotations({
+    path,
+    chapter,
+    frameReady,
+    blocksRef,
+    selection,
+    selectionNote,
+    clearSelection,
+    setLookupOpen,
+    closeNotes: useCallback(() => setAnnOpen(false), []),
+    goChapterRef,
+  });
+  const {
+    anns,
+    createAnn,
+    deleteAnn,
+    editAnn,
+    lookup,
+    annFocus,
+    setAnnFocus,
+    jumpToAnnotation,
+  } = annotations;
+
   const closeFootnote = useCallback(() => {
     const doc = frameRef.current?.contentDocument;
     for (const mark of Array.from(doc?.querySelectorAll(".rd-fnmark") || [])) mark.classList.remove("rd-fnmark");
@@ -657,17 +592,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     }
   }, [anns, chapter, frameReady]);
 
-  useEffect(() => {
-    if (!annFocus || !frameReady || chapter == null) return;
-    const ann = anns.find((item) => item.id === annFocus);
-    if (!ann || ann.ch !== chapter) return;
-    const found = findQuote(blocksRef.current, ann);
-    if (found) {
-      try { found.element.scrollIntoView({ block: "center", behavior: "smooth" }); } catch { found.element.scrollIntoView(); }
-    }
-    setAnnFocus(null);
-  }, [annFocus, anns, chapter, frameReady]);
-
   const handleFrameLoad = useCallback(() => {
     applyFrameTheme();
     blocksRef.current = buildBlockMap(frameRef.current, items);
@@ -694,6 +618,9 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     pendingRestoreRef.current = null;
     savedParagraphRef.current = null;
   }, [chapter, total, tts]);
+
+
+  goChapterRef.current = goChapter;
 
   const search = useReaderSearch({
     path,
@@ -751,84 +678,20 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     win.scrollBy({ top: direction * step, behavior: "smooth" });
   }, [chapter, goChapter, settings.mode]);
 
-  useEffect(() => {
-    /**
-     * Keyboard shortcuts.
-     *
-     * Only the two arrows existed, which made the reader the one screen where a
-     * keyboard could not do what the buttons do. Space/T/N/"/" are what a
-     * reading app is expected to answer, and "?" lists them. ↓/↑ scroll the
-     * page (the iframe keeps the focus, so the browser cannot do it for us):
-     * a reader pressing an arrow wants to read on, not to leave the chapter.
-     */
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (!chapter) return;
-      switch (event.key) {
-        case "ArrowLeft":
-          event.preventDefault();
-          if (settings.mode === "page") turnPage(-1);
-          else goChapter(chapter - 1);
-          break;
-        case "ArrowRight":
-          event.preventDefault();
-          if (settings.mode === "page") turnPage(1);
-          else goChapter(chapter + 1);
-          break;
-        case "ArrowUp":
-          event.preventDefault();
-          scrollReading(-1);
-          break;
-        case "ArrowDown":
-          event.preventDefault();
-          scrollReading(1);
-          break;
-        case " ":
-          event.preventDefault();
-          tts.toggle();
-          break;
-        case "t":
-        case "T":
-          event.preventDefault();
-          openPanel("toc");
-          break;
-        case "/":
-          event.preventDefault();
-          openPanel("search");
-          break;
-        case "n":
-        case "N":
-          event.preventDefault();
-          openPanel("annotations");
-          break;
-        case "?":
-          event.preventDefault();
-          setShortcutsOpen(true);
-          break;
-        case "Escape":
-          if (tocOpen || searchOpen || ttsOpen || annOpen || settingsOpen) {
-            event.preventDefault();
-            openPanel(null);
-          }
-          break;
-        default:
-          break;
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    // The chapter text lives in an iframe: clicking it moves the focus out of
-    // this document, and without the second listener every shortcut below
-    // would stop answering — ↓ would fall back to the browser's own 40 px
-    // nudge instead of one page step.
-    const win = frameRef.current?.contentWindow ?? null;
-    win?.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      win?.removeEventListener("keydown", onKey);
-    };
-  }, [annOpen, chapter, frameReady, goChapter, scrollReading, searchOpen, settings.mode, settingsOpen, tocOpen, tts, ttsOpen, turnPage]);
+  useReaderShortcuts({
+    chapter,
+    mode: settings.mode,
+    frameRef,
+    frameReady,
+    tts,
+    openPanel,
+    setShortcutsOpen,
+    goChapter,
+    turnPage,
+    scrollReading,
+    anyPanelOpen: tocOpen || searchOpen || ttsOpen || annOpen || settingsOpen,
+  });
+
 
   const filteredChapters = useMemo(() => {
     if (!meta) return [];
@@ -867,12 +730,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     jump();
     return () => cancelAnimationFrame(frame);
   }, [tocOpen, chapter, filteredChapters]);
-
-  const jumpToAnnotation = (ann: Annotation) => {
-    setAnnOpen(false);
-    if (ann.id) setAnnFocus(ann.id);
-    if (ann.ch !== chapter) goChapter(ann.ch);
-  };
 
   const currentParagraph = useMemo(() => {
     if (tts.currentItem == null) return 0;
