@@ -273,6 +273,16 @@ export function applyAnnotations(frame: HTMLIFrameElement | null, annotations: A
 
 export type SelectionPart = { item: number | null; quote: string; pre: string; post: string };
 
+/** What the reader has selected, as the annotation API wants it. */
+export type Selection = {
+  item: number | null;
+  quote: string;
+  pre: string;
+  post: string;
+  /** One entry per paragraph the selection touches (see `selectionInfo`). */
+  parts?: SelectionPart[];
+};
+
 /** Index in `map.text` of a DOM boundary inside the block. */
 function offsetIndexFor(map: TextMap, container: Node, offset: number, isEnd: boolean) {
   let best = isEnd ? map.positions.length : 0;

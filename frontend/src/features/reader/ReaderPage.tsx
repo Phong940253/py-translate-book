@@ -3,179 +3,33 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ReaderPanel } from "./ReaderPanel";
-import {
-  AlignJustify,
-  AlignLeft,
-  AudioLines,
-  ArrowLeft,
-  Bot,
-  ChevronLeft,
-  ChevronRight,
-  Ellipsis,
-  Headphones,
-  Highlighter,
-  Keyboard,
-  ListTree,
-  Loader2,
-  Maximize2,
-  Minimize2,
-  Minus,
-  Music2,
-  Pause,
-  Play,
-  Plus,
-  RotateCcw,
-  Search,
-  Settings2,
-  Square,
-  StickyNote,
-  Trash2,
-  X,
-} from "lucide-react";
-import {
-  createAnnotation,
-  deleteAnnotation,
-  type AnnotationPart,
-  formatBytes,
-  getAnnotations,
-  getReaderChapter,
-  getReaderMeta,
-  getReaderState,
-  getTtsCacheStatus,
-  inspectTtsCache,
-  inspectTtsCacheChapters,
-  lookupReaderText,
-  saveReaderState,
-  searchReaderBook,
-  startTtsCache,
-  stopTtsCache,
-  clearTtsCache,
-  deleteTtsCacheChapter,
-  deleteTtsCacheRange,
-  updateAnnotation,
-  type Annotation,
-  type ReaderMeta,
-  type ReaderSearchHit,
-  type ReaderState,
-  type TtsChapterCacheStatus,
-} from "../../lib/api";
+import { ArrowLeft, Bot, ChevronLeft, ChevronRight, Ellipsis, Headphones, Highlighter, Keyboard, ListTree, Loader2, Maximize2, Minimize2, Pause, Play, Search, Settings2, Square, StickyNote, X } from "lucide-react";
+import { createAnnotation, deleteAnnotation, getAnnotations, getReaderChapter, getReaderMeta, getReaderState, lookupReaderText, saveReaderState, updateAnnotation, type Annotation, type ReaderState } from "../../lib/api";
 import { cn } from "../../lib/cn";
+import { clamp } from "../../lib/num";
+import { chapterTitle } from "./chapterTitle";
 import { rememberBook } from "../../lib/lastBook";
 import { markChapterRead, markChapterVisit, recordReading, startReadingSession } from "../../lib/readingStats";
 import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
-import {
-  READER_MARK_CSS,
-  applyAnnotations,
-  buildBlockMap,
-  clearQueryMarks,
-  findQuote,
-  focusQueryHit,
-  highlightQuery,
-  selectionInfo,
-  type BlockMap,
-} from "./readerDom";
+import { READER_MARK_CSS, applyAnnotations, buildBlockMap, findQuote, selectionInfo, type BlockMap, type Selection } from "./readerDom";
+import { SETTINGS_KEY, defaultSettings, loadSettings, pageThemes, type ReaderSettings } from "./settings";
 import { useReaderTts } from "./useReaderTts";
 import { useReaderSearch } from "./hooks/useReaderSearch";
+import { annotationColors } from "./panels/annotationColors";
+import { FootnoteSheet } from "./panels/FootnoteSheet";
+import { LookupDialog } from "./panels/LookupDialog";
+import { MobileMenu } from "./panels/MobileMenu";
+import { NotesPanel } from "./panels/NotesPanel";
+import { SearchPanel } from "./panels/SearchPanel";
+import { SettingsPanel } from "./panels/SettingsPanel";
+import { ShortcutsDialog } from "./panels/ShortcutsDialog";
+import { TocPanel } from "./panels/TocPanel";
+import { TtsPanel } from "./panels/TtsPanel";
+import type { PanelName } from "./panels/PanelName";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { t } from "../../lib/i18n";
-import { confirmAction, promptText } from "../../lib/dialog";
-import { useToast } from "../../lib/toast";
-
-type ReaderSettings = {
-  size: number;
-  lh: number;
-  width: number;
-  margin: number;
-  /** Paragraph gap in line-height units, and first-line indent in em. */
-  gap: number;
-  indent: number;
-  ls: number;
-  align: "left" | "justify";
-  family: "serif" | "sans";
-  breakWords: boolean;
-  overrideFont: boolean;
-  pageTheme: "app" | "light" | "sepia" | "dark" | "black" | "custom" | "deep-yellow";
-  customBg: string;
-  customFg: string;
-  mode: "scroll" | "page";
-  columns: 1 | 2;
-};
-
-const SETTINGS_KEY = "v2.reader.settings";
-const defaultSettings: ReaderSettings = {
-  size: 19,
-  lh: 1.78,
-  width: 760,
-  margin: 24,
-  gap: 0.75,
-  indent: 0,
-  ls: 0,
-  align: "left",
-  family: "serif",
-  breakWords: false,
-  overrideFont: false,
-  pageTheme: "app",
-  customBg: "#f7f3e8",
-  customFg: "#312b22",
-  mode: "scroll",
-  columns: 1,
-};
-
-function loadSettings(): ReaderSettings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return defaultSettings;
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
-    return { ...defaultSettings, ...parsed };
-  } catch {
-    return defaultSettings;
-  }
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, value));
-}
-
-function chapterTitle(meta: ReaderMeta | undefined, n: number) {
-  return meta?.chapters.find((chapter) => chapter.n === n)?.title || `Chương ${n}`;
-}
-
-const pageThemes: Array<{ id: ReaderSettings["pageTheme"]; label: string; swatch: string; bg?: string; fg?: string }> = [
-  { id: "app", label: "Theo WebUI", swatch: "bg-gradient-to-br from-[#151a22] to-[#f3f5f8]" },
-  { id: "light", label: t("Sáng"), swatch: "bg-[#f5f6fa]", bg: "#f5f6fa", fg: "#202633" },
-  { id: "sepia", label: "Sepia", swatch: "bg-[#f3ead9]", bg: "#f3ead9", fg: "#3d3225" },
-  { id: "dark", label: t("Tối"), swatch: "bg-[#151a22]", bg: "#151a22", fg: "#e7e9ee" },
-  { id: "black", label: t("Đen"), swatch: "bg-black", bg: "#000000", fg: "#d8d8d8" },
-  { id: "deep-yellow", label: t("Đậm vàng"), swatch: "bg-[#FFB300]", bg: "#FFB300", fg: "#000000" },
-  { id: "custom", label: t("Tùy chỉnh"), swatch: "bg-gradient-to-br from-amber-200 to-sky-300" },
-];
-
-const annotationColors: Array<{ id: Annotation["color"]; label: string; className: string }> = [
-  { id: "yellow", label: t("Vàng"), className: "bg-yellow-400" },
-  { id: "green", label: t("Xanh lá"), className: "bg-ok" },
-  { id: "blue", label: t("Xanh dương"), className: "bg-info" },
-  { id: "pink", label: t("Hồng"), className: "bg-pink-400" },
-];
-
-function formatEta(seconds?: number | null) {
-  if (seconds == null || !Number.isFinite(seconds)) return "—";
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = Math.round(seconds % 60);
-  return `${minutes}m ${rest}s`;
-}
-
-type Selection = {
-  item: number | null;
-  quote: string;
-  pre: string;
-  post: string;
-  /** One entry per paragraph the selection touches (see `selectionInfo`). */
-  parts?: AnnotationPart[];
-};
-
-export function ReaderPage() {
+import { useToast } from "../../lib/toast";export function ReaderPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -227,7 +81,6 @@ export function ReaderPage() {
   };
   const toggleMusic = usePlayerStore((state) => state.toggle);
 
-  type PanelName = "toc" | "search" | "tts" | "annotations" | "settings";
   const openPanel = useCallback((panel: PanelName | null) => {
     setTocOpen(panel === "toc");
     setSearchOpen(panel === "search");
@@ -384,27 +237,6 @@ export function ReaderPage() {
   });
 
   const cache = useTtsCacheControls({ path, chapter, voice: tts.voice, open: ttsOpen });
-  const {
-    cacheChapters,
-    setCacheChapters,
-    cacheEngines,
-    setCacheEngines,
-    showCachedChapters,
-    setShowCachedChapters,
-    cacheRangeFrom,
-    setCacheRangeFrom,
-    cacheRangeTo,
-    setCacheRangeTo,
-    cacheStatus,
-    inspectCache,
-    chapterCacheQuery,
-    startCache,
-    stopCache,
-    deleteCacheChapter,
-    deleteCacheRange,
-    clearCache,
-  } = cache;
-
   // Height of the read-aloud bar, published for the same reason MusicPlayer
   // publishes `--bgm-bar-height`: the selection toolbar is fixed at the bottom
   // and used to be placed over these bars instead of above them.
@@ -872,21 +704,6 @@ export function ReaderPage() {
     goChapter,
     closePanel: useCallback(() => setSearchOpen(false), []),
   });
-  const {
-    scope: searchScope,
-    setScope: setSearchScope,
-    q: searchQ,
-    setQ: setSearchQ,
-    result: searchResult,
-    busy: searchBusy,
-    chapterHits,
-    setChapterHits,
-    hitIndex,
-    setHitIndex,
-    run: runSearch,
-    goto: gotoSearchHit,
-  } = search;
-
 
   const turnPage = useCallback((direction: number) => {
     const doc = frameRef.current?.contentDocument;
@@ -1062,17 +879,6 @@ export function ReaderPage() {
     return items.slice(0, tts.currentItem + 1).filter((item) => item.type === "p").length;
   }, [items, tts.currentItem]);
   const totalParagraphs = useMemo(() => items.filter((item) => item.type === "p").length, [items]);
-  const cacheJob = cacheStatus.data?.job;
-  const cachePercent = cacheJob && cacheJob.chars_total
-    ? Math.min(100, Math.round(((cacheJob.chars_done || 0) / cacheJob.chars_total) * 100))
-    : 0;
-  // Inclusive chapter range for the bulk delete, bounded by the document so a
-  // typo cannot point at a chapter that does not exist.
-  const rangeLo = clamp(Math.min(cacheRangeFrom ?? chapter ?? 1, cacheRangeTo ?? chapter ?? 1), 1, meta?.total || 1);
-  const rangeHi = clamp(Math.max(cacheRangeFrom ?? chapter ?? 1, cacheRangeTo ?? chapter ?? 1), 1, meta?.total || 1);
-  const cachedInRange = (chapterCacheQuery.data?.chapters || []).filter(
-    (item) => item.n >= rangeLo && item.n <= rangeHi,
-  ).length;
 
   if (!path) {
     return (
@@ -1370,621 +1176,87 @@ export function ReaderPage() {
       ) : null}
 
       {/* TOC */}
-      <ReaderPanel
-        open={tocOpen}
-        onOpenChange={(open) => { setTocOpen(open); if (open) setTocQuery(""); }}
-        modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(92vw,25rem)] sm:border-l sm:border-t-0"
-        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
-        motion="right"
-        drag
-      >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <div>
-            <Dialog.Title className="text-base font-semibold text-ink">Mục lục</Dialog.Title>
-            <Dialog.Description className="mt-0.5 text-xs text-muted">{total} chương · {meta.title}</Dialog.Description>
-          </div>
-          <Dialog.Close asChild>
-            <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng mục lục")}><X className="h-5 w-5" /></button>
-          </Dialog.Close>
-        </div>
-        <div className="border-b border-line p-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-            <input className="input pl-9" type="search" placeholder={t("Tìm chương…")} value={tocQuery} onChange={(event) => setTocQuery(event.target.value)} autoFocus />
-          </div>
-          <button className="btn btn-ghost mt-2 w-full justify-start text-xs" onClick={() => openPanel("search")}>
-            <Search className="h-3.5 w-3.5" /> Tìm trong toàn bộ sách
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2" ref={tocListRef}>
-          {filteredChapters.length ? (
-            <ol className="space-y-0.5">
-              {filteredChapters.map((item) => (
-                <li key={item.n}>
-                  <button
-                    data-ch={item.n}
-                    className={cn(
-                      "flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors duration-150",
-                      item.n === chapter
-                        ? "bg-accent-soft font-semibold text-accent"
-                        : "text-muted hover:bg-surface-2 hover:text-ink",
-                    )}
-                    onClick={() => { goChapter(item.n); setTocOpen(false); }}
-                  >
-                    <span className="mt-0.5 w-8 shrink-0 text-right text-xs tabular-nums text-faint">{item.n}</span>
-                    <span className="min-w-0">{item.title || `Chương ${item.n}`}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          ) : <p className="p-6 text-center text-sm text-muted">{t("Không có chương phù hợp.")}</p>}
-        </div>
-      </ReaderPanel>
+      <TocPanel
+        tocOpen={tocOpen}
+        setTocOpen={setTocOpen}
+        tocQuery={tocQuery}
+        setTocQuery={setTocQuery}
+        tocListRef={tocListRef}
+        filteredChapters={filteredChapters}
+        chapter={chapter}
+        goChapter={goChapter}
+        total={total}
+        meta={meta}
+        openPanel={openPanel}
+        search={search}
+      />
 
       {/* Footnote popup (same affordance as the v1 reader) */}
-      <ReaderPanel
-        open={Boolean(footnote)}
-        onOpenChange={(open) => { if (!open) closeFootnote(); }}
-        contentClassName="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-dialog outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5"
-        overlayClassName="fixed inset-0 z-[70] bg-black/45 backdrop-blur-sm"
-        motion="bottom"
-        drag
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink">
-              <StickyNote className="h-4 w-4 text-accent" /> Chú thích
-            </Dialog.Title>
-            <Dialog.Description className="mt-0.5 text-xs text-muted">Nội dung chú thích trong sách · #{footnote?.id}</Dialog.Description>
-          </div>
-          <Dialog.Close asChild>
-            <button className="focus-ring flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng chú thích")}><X className="h-4 w-4" /></button>
-          </Dialog.Close>
-        </div>
-        <p className="mt-4 whitespace-pre-line text-sm leading-7 text-ink">{footnote?.text || "Không có nội dung chú thích."}</p>
-      </ReaderPanel>
+      <FootnoteSheet
+        footnote={footnote}
+        closeFootnote={closeFootnote}
+      />
 
       {/* TTS / music panel */}
-      <ReaderPanel
-        open={ttsOpen}
-        onOpenChange={setTtsOpen}
-        modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
-        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
-        motion="right"
-        drag
-      >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <div>
-            <Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Headphones className="h-4 w-4 text-accent" /> {t("Đọc aloud")}</Dialog.Title>
-            <Dialog.Description className="mt-0.5 text-xs text-muted">{t("TTS cục bộ · lưu cache theo chương")}</Dialog.Description>
-          </div>
-          <Dialog.Close asChild>
-            <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng TTS")}><X className="h-5 w-5" /></button>
-          </Dialog.Close>
-        </div>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
-          <section className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="label">{t("Giọng đọc")}</span>
-              <span className={cn("text-xs", tts.status?.state === "ready" ? "text-ok" : "text-warning")}>
-                {tts.status?.state === "ready" ? t("Sẵn sàng") : tts.status?.state === "loading" ? t("Đang nạp model…") : tts.status?.state === "error" ? t("Lỗi model") : t("Chưa nạp")}
-              </span>
-            </div>
-            <select className="input" value={tts.voice} onChange={(event) => tts.setVoice(event.target.value)} disabled={!tts.voices.length}>
-              {!tts.voices.length ? <option value="">{t("Đang tải giọng…")}</option> : null}
-              {tts.voices.map((voice) => (
-                <option key={voice.id} value={voice.id}>
-                  {voice.label || voice.id}{voice.gender ? ` · ${voice.gender}` : ""}{voice.region ? ` · ${voice.region}` : ""}
-                </option>
-              ))}
-            </select>
-            {tts.error ? <p className="text-xs text-danger">{tts.error}</p> : null}
-            {tts.status?.error ? <p className="text-xs text-danger">{tts.status.error}</p> : null}
-            <div className="flex flex-wrap gap-2">
-              <button className="btn btn-primary flex-1" onClick={tts.toggle}>
-                {tts.state === "playing" ? <Pause className="h-4 w-4" /> : tts.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-                {tts.state === "playing" ? t("Tạm dừng") : tts.state === "paused" || tts.resumeItem != null ? t("Tiếp tục") : t("Đọc chương")}
-              </button>
-              <button className="btn btn-secondary" onClick={tts.stop} disabled={tts.state === "idle"} aria-label="Dừng"><Square className="h-4 w-4" /></button>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button className="btn btn-secondary min-h-9 px-2 text-xs" onClick={() => tts.seek(-1)} disabled={tts.state === "idle"} aria-label={t("Đoạn trước")}>
-                <ChevronLeft className="h-4 w-4" /> Đoạn trước
-              </button>
-              <button className="btn btn-secondary min-h-9 px-2 text-xs" onClick={() => tts.seek(1)} disabled={tts.state === "idle"} aria-label={t("Đoạn sau")}>
-                Đoạn sau <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-            <button className="btn btn-ghost min-h-9 w-full text-xs" onClick={() => void tts.test()} disabled={tts.state !== "idle" || tts.testing || tts.status?.state !== "ready"}>
-              {tts.testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Headphones className="h-4 w-4" />}
-              {tts.testing ? t("Đang nghe thử…") : t("Nghe thử giọng đọc")}
-            </button>
-            <p className="text-xs text-faint">Đoạn {currentParagraph || "—"} / {totalParagraphs || "—"} · {chapterTitle(meta, chapter)}</p>
-          </section>
-
-          <section>
-            <div className="flex items-center justify-between">
-              <label className="label" htmlFor="tts-rate">{t("Tốc độ đọc")}</label>
-              <span className="text-xs tabular-nums text-muted">{tts.rate.toFixed(2)}×</span>
-            </div>
-            <input id="tts-rate" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="0.6" max="2" step="0.05" value={tts.rate} onChange={(event) => tts.setRate(Number(event.target.value))} />
-            <label className="mt-4 flex items-center gap-2 text-sm text-muted">
-              <input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={autoScroll} onChange={(event) => setAutoScroll(event.target.checked)} />
-              Tự cuộn theo câu đang đọc
-            </label>
-          </section>
-
-          <section className="rounded-xl border border-line bg-surface-2/50 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">Cache TTS</h3>
-              <span className="text-xs text-muted">{cacheStatus.data?.disk ? `${formatBytes(cacheStatus.data.disk.bytes || 0)} · ${cacheStatus.data.disk.files || 0} file` : "—"}</span>
-            </div>
-            {inspectCache.data ? (
-              <p className="mt-2 text-xs text-muted">Chương {chapter}: {inspectCache.data.cached}/{inspectCache.data.pieces} đoạn đã có cache.</p>
-            ) : null}
-            <button
-              className="btn btn-ghost mt-3 min-h-8 w-full px-2 text-xs"
-              onClick={() => setShowCachedChapters((value) => !value)}
-            >
-              {showCachedChapters ? t("Ẩn chapter đã cache") : t("Xem chapter đã cache")}
-            </button>
-            {showCachedChapters && chapterCacheQuery.isLoading ? (
-              <p className="mt-2 text-xs text-muted">{t("Đang tải danh sách chapter cache…")}</p>
-            ) : null}
-            {showCachedChapters && chapterCacheQuery.data?.chapters?.length ? (
-              <div className="mt-3 max-h-52 space-y-1 overflow-y-auto rounded-lg border border-line p-2">
-                {chapterCacheQuery.data.chapters.map((item) => {
-                  return (
-                    <div key={item.n} className="flex items-center gap-1">
-                      <button
-                        className={cn(
-                          "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-surface-2",
-                          item.n === chapter ? "bg-accent-soft text-accent" : "text-muted",
-                        )}
-                        onClick={() => setChapter(item.n)}
-                      >
-                        <span className="w-10 shrink-0 tabular-nums">#{item.n}</span>
-                        <span className="min-w-0 flex-1 truncate">{formatBytes(item.bytes || 0)}</span>
-                        <span className="shrink-0 tabular-nums text-ok">{item.cached} đoạn</span>
-                      </button>
-                      <button
-                        className="focus-ring rounded-md p-1.5 text-faint hover:bg-danger/10 hover:text-danger"
-                        title={`Xoá cache chương ${item.n}`}
-                        aria-label={`Xoá cache chương ${item.n}`}
-                        disabled={deleteCacheChapter.isPending}
-                        onClick={async () => {
-                          const ok = await confirmAction({
-                            title: t("Xoá cache TTS của chương {n}?", { n: item.n }),
-                            description: t("Audio sẽ được tạo lại khi nghe chương này."),
-                            confirmLabel: t("Xoá"),
-                            danger: true,
-                          });
-                          if (ok) deleteCacheChapter.mutate(item.n);
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-            {showCachedChapters && !chapterCacheQuery.isLoading && chapterCacheQuery.data && !chapterCacheQuery.data.chapters.length ? (
-              <p className="mt-2 text-xs text-muted">{t("Chưa có chapter cache cho voice này.")}</p>
-            ) : null}
-            {showCachedChapters && chapterCacheQuery.isError ? <p className="mt-2 text-xs text-danger">{t("Không tải được danh sách chapter cache.")}</p> : null}
-            {cacheJob ? (
-              <div className="mt-3 space-y-2">
-                <div className="flex items-center justify-between text-xs text-muted">
-                  <span>
-                    {cacheJob.state === "running"
-                      ? (cacheJob.waiting_chapter
-                        ? `Chờ dịch chương ${cacheJob.waiting_chapter}…`
-                        : `Đang render chương ${cacheJob.ch_now || "…"} · ${cacheJob.workers || 1} engine${cacheJob.auto_workers ? t(" (tự động)") : ""}`)
-                      : cacheJob.state}
-                  </span>
-                  <span>{cacheJob.ch_done || 0}/{cacheJob.chapters || 0} ch · ETA {formatEta(cacheJob.eta)}</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full bg-accent transition-all" style={{ width: `${cachePercent}%` }} /></div>
-                {cacheJob.state === "running" && cacheJob.active?.length ? (
-                  <ul className="space-y-0.5 text-xs text-muted">
-                    {cacheJob.active.map((slot) => (
-                      <li key={slot.slot}>
-                        Máy {slot.slot}: chương {slot.ch} · đoạn {slot.piece}/{slot.pieces}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <label className="min-w-20 flex-1 space-y-1">
-                <span className="text-xs uppercase tracking-wide text-faint">{t("Số chương")}</span>
-                <input className="input min-h-8 py-1 text-xs" type="number" min={1} max={999} value={cacheChapters} onChange={(event) => setCacheChapters(clamp(Number(event.target.value) || 1, 1, 999))} />
-              </label>
-              <label className="min-w-20 flex-1 space-y-1" title={t("0 = tự động theo độ dài chương (tối đa 3)")}>
-                <span className="text-xs uppercase tracking-wide text-faint">Số engine</span>
-                <input
-                  className="input min-h-8 py-1 text-xs"
-                  type="number"
-                  min={0}
-                  max={4}
-                  value={cacheEngines}
-                  onChange={(event) => {
-                    const next = clamp(Number(event.target.value) || 0, 0, 4);
-                    setCacheEngines(next);
-                    try { localStorage.setItem("reader.cacheEngines", String(next)); } catch { /* quota */ }
-                  }}
-                />
-              </label>
-              <button className="btn btn-secondary min-h-8 px-2 text-xs" onClick={() => startCache.mutate()} disabled={startCache.isPending || cacheJob?.state === "running"}>Pre-render</button>
-              <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => stopCache.mutate()} disabled={cacheJob?.state !== "running"}>Dừng</button>
-              <button className="btn btn-ghost min-h-8 px-2 text-xs text-danger" onClick={async () => {
-                const ok = await confirmAction({
-                  title: t("Xoá toàn bộ cache TTS?"),
-                  description: t("Mọi chương sẽ phải tạo audio lại từ đầu."),
-                  confirmLabel: t("Xoá tất cả"),
-                  danger: true,
-                });
-                if (ok) clearCache.mutate();
-              }}>{t("Xoá")}</button>
-            </div>
-            <div className="mt-3 rounded-lg border border-line p-2">
-              <p className="text-xs font-medium text-ink">{t("Xoá cache audio theo khoảng")}</p>
-              <div className="mt-2 flex items-end gap-2">
-                <label className="min-w-16 flex-1 space-y-1">
-                  <span className="text-xs uppercase tracking-wide text-faint">{t("Từ chương")}</span>
-                  <input
-                    className="input min-h-8 py-1 text-xs"
-                    type="number"
-                    min={1}
-                    max={meta.total}
-                    value={rangeLo}
-                    onChange={(event) => setCacheRangeFrom(clamp(Number(event.target.value) || 1, 1, meta.total))}
-                  />
-                </label>
-                <label className="min-w-16 flex-1 space-y-1">
-                  <span className="text-xs uppercase tracking-wide text-faint">{t("Đến chương")}</span>
-                  <input
-                    className="input min-h-8 py-1 text-xs"
-                    type="number"
-                    min={1}
-                    max={meta.total}
-                    value={rangeHi}
-                    onChange={(event) => setCacheRangeTo(clamp(Number(event.target.value) || 1, 1, meta.total))}
-                  />
-                </label>
-              </div>
-              <p className="mt-1 text-xs text-muted">
-                {showCachedChapters && chapterCacheQuery.data
-                  ? t("Trong khoảng: {n} chương đã cache.", { n: cachedInRange })
-                  : t("Bật “Xem chapter đã cache” để thấy số chương có audio.")}
-              </p>
-              <button
-                className="btn btn-ghost mt-2 min-h-8 w-full px-2 text-xs text-danger"
-                disabled={deleteCacheRange.isPending}
-                onClick={async () => {
-                  const ok = await confirmAction({
-                    title: t("Xoá cache TTS chương {from}–{to}?", { from: rangeLo, to: rangeHi }),
-                    description: t("Audio của các chương trong khoảng này sẽ được tạo lại khi nghe hoặc pre-render."),
-                    confirmLabel: t("Xoá khoảng"),
-                    danger: true,
-                  });
-                  if (ok) deleteCacheRange.mutate({ from: rangeLo, to: rangeHi });
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t("Xoá khoảng")}
-              </button>
-              {deleteCacheRange.isError ? (
-                <p className="mt-1 text-xs text-danger">
-                  {deleteCacheRange.error instanceof Error ? deleteCacheRange.error.message : "Không xoá được khoảng này."}
-                </p>
-              ) : null}
-            </div>
-            {cacheJob?.skipped_chapters?.length ? (
-              <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>
-            ) : null}
-            {startCache.isError ? <p className="mt-2 text-xs text-danger">{startCache.error instanceof Error ? startCache.error.message : "Không bắt đầu được cache."}</p> : null}
-          </section>
-
-          <section>
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> {t("Nhạc nền")}</h3>
-              <div className="flex items-center gap-3">
-                <button
-                  className={cn(
-                    "focus-ring flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink",
-                    backgroundMode && "bg-accent-soft text-accent",
-                  )}
-                  onClick={toggleBackgroundMode}
-                  aria-label={backgroundMode ? t("Tắt chế độ phát nền tương thích") : t("Bật chế độ phát nền tương thích")}
-                  aria-pressed={backgroundMode}
-                  title={backgroundMode ? t("Tắt chế độ phát nền tương thích YouTube") : t("Bật chế độ phát nền tương thích YouTube")}
-                >
-                  <AudioLines className="h-4 w-4" />
-                </button>
-                <Link to="/music" className="text-xs text-accent hover:underline">{t("Quản lý")}</Link>
-              </div>
-            </div>
-            {track ? (
-              <div className="mt-2 flex items-center gap-2 rounded-xl border border-line bg-surface-2/50 p-2">
-                <button className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-accent-ink" onClick={toggleMusic}>{musicPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}</button>
-                <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-ink">{track.title}</p><p className="truncate text-xs text-faint">{track.artist || "Nhạc nền"}</p></div>
-              </div>
-            ) : <p className="mt-2 text-xs text-muted">{t("Chưa chọn bài. Mở thư viện nhạc để phát dưới giọng đọc.")}</p>}
-            {tracks.length ? (
-              <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
-                {tracks.slice(0, 8).map((item) => (
-                  <button key={item.id} className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs", item.id === track?.id ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-ink")} onClick={() => playTrack(item)}>
-                    <Music2 className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{item.title}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </section>
-        </div>
-      </ReaderPanel>
+      <TtsPanel
+        ttsOpen={ttsOpen}
+        setTtsOpen={setTtsOpen}
+        chapter={chapter}
+        setChapter={setChapter}
+        currentParagraph={currentParagraph}
+        totalParagraphs={totalParagraphs}
+        autoScroll={autoScroll}
+        setAutoScroll={setAutoScroll}
+        cache={cache}
+        tts={tts}
+        total={total}
+        meta={meta}
+        track={track}
+        tracks={tracks}
+        playTrack={playTrack}
+        musicPlaying={musicPlaying}
+        toggleMusic={toggleMusic}
+        backgroundMode={backgroundMode}
+        toggleBackgroundMode={toggleBackgroundMode}
+      />
 
       {/* Search */}
-      <ReaderPanel
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        modal={false}
-        contentClassName="fixed left-1/2 top-24 z-[110] flex max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-2xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-dialog outline-none sm:top-[8vh] sm:max-h-[84dvh]"
-        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
-        motion="center"
-      >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <div><Dialog.Title className="text-base font-semibold text-ink">{t("Tìm trong sách")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{meta.title}</Dialog.Description></div>
-          <Dialog.Close asChild><button className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-4 w-4" /></button></Dialog.Close>
-        </div>
-        <form className="space-y-3 border-b border-line p-4" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" />
-            <input className="input pl-9" autoFocus type="search" placeholder={t("Nhập từ hoặc câu…")} value={searchQ} onChange={(event) => setSearchQ(event.target.value)} />
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "book" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("book")}>{t("Toàn sách")}</button>
-            <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "chapter" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("chapter")}>{t("Chương này")}</button>
-            <button className="btn btn-secondary ml-auto min-h-8 px-3 text-xs" type="submit" disabled={searchBusy || !searchQ.trim()}>{searchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Tìm</button>
-            {chapterHits.length ? <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => { clearQueryMarks(frameRef.current?.contentDocument); search.reset(true); }}>{t("Xoá dấu")}</button> : null}
-          </div>
-        </form>
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {searchScope === "chapter" && chapterHits.length ? (
-            <div className="mb-3 flex items-center gap-2 text-xs text-muted">
-              <span>{hitIndex + 1}/{chapterHits.length} kết quả trong chương</span>
-              <button className="btn btn-ghost min-h-7 px-2 text-xs" onClick={() => { const next = (hitIndex - 1 + chapterHits.length) % chapterHits.length; setHitIndex(next); focusQueryHit(chapterHits[next]); }}>{t("Trước")}</button>
-              <button className="btn btn-ghost min-h-7 px-2 text-xs" onClick={() => { const next = (hitIndex + 1) % chapterHits.length; setHitIndex(next); focusQueryHit(chapterHits[next]); }}>Sau</button>
-            </div>
-          ) : null}
-          {searchResult && searchScope === "chapter" ? <p className="p-3 text-sm text-muted">{searchResult.total ? `${searchResult.total} kết quả trong chương.` : "Không tìm thấy."}</p> : null}
-          {searchResult && searchScope === "book" ? (
-            searchResult.chapters.length ? (
-              <div className="space-y-3">
-                <p className="px-2 text-xs text-faint">{searchResult.total} kết quả{searchResult.truncated ? " (đã giới hạn)" : ""}</p>
-                {searchResult.chapters.map((item) => (
-                  <section key={item.n}>
-                    <button className="flex w-full items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-left text-sm font-medium text-ink hover:bg-surface-3" onClick={() => gotoSearchHit(item.n)}>
-                      <span className="text-xs text-faint">{item.n}</span><span className="min-w-0 flex-1 truncate">{item.title}</span><span className="text-xs text-accent">{item.count}</span>
-                    </button>
-                    <div className="mt-1 space-y-0.5">
-                      {item.hits.map((hit) => (
-                        <button key={`${item.n}-${hit.off}`} className="line-clamp-2 w-full rounded px-3 py-1.5 text-left text-xs leading-5 text-muted hover:bg-surface-2" onClick={() => gotoSearchHit(item.n)}>{hit.snip}</button>
-                      ))}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            ) : <p className="p-3 text-sm text-muted">{t("Không tìm thấy kết quả.")}</p>
-          ) : null}
-          {!searchResult ? <p className="p-4 text-center text-sm text-muted">{t("Tìm theo từ hoặc câu trong toàn bộ sách hoặc chương hiện tại.")}</p> : null}
-        </div>
-      </ReaderPanel>
+      <SearchPanel
+        searchOpen={searchOpen}
+        setSearchOpen={setSearchOpen}
+        chapter={chapter}
+        frameRef={frameRef}
+        meta={meta}
+        search={search}
+      />
 
       {/* Annotations */}
-      <ReaderPanel
-        open={annOpen}
-        onOpenChange={setAnnOpen}
-        modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,25rem)] sm:border-l sm:border-t-0"
-        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
-        motion="right"
-        drag
-      >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><StickyNote className="h-4 w-4 text-accent" /> {t("Ghi chú & đánh dấu")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{anns.length} mục · bôi đen chữ để thêm mới</Dialog.Description></div>
-          <Dialog.Close asChild><button className="flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-5 w-5" /></button></Dialog.Close>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {!anns.length ? <p className="p-6 text-center text-sm text-muted">{t("Chưa có ghi chú. Bôi đen một đoạn trong chương để đánh dấu.")}</p> : (
-            <div className="space-y-2">
-              {anns.slice().sort((a, b) => (a.ch - b.ch) || String(a.id).localeCompare(String(b.id))).map((ann) => (
-                <article key={ann.id || `${ann.ch}-${ann.quote}`} className="rounded-xl border border-line bg-surface-2/50 p-3">
-                  <div className="flex items-start gap-2">
-                    <span className={cn("mt-1 h-3 w-3 shrink-0 rounded-full", annotationColors.find((color) => color.id === ann.color)?.className || "bg-yellow-400")} />
-                    <button className="min-w-0 flex-1 text-left" onClick={() => jumpToAnnotation(ann)}>
-                      <p className="line-clamp-3 text-xs leading-5 text-ink">{ann.quote}</p>
-                      <p className="mt-1 text-xs text-faint">Chương {ann.ch}{ann.note ? " · có ghi chú" : ""}</p>
-                    </button>
-                    <button className="text-faint hover:text-ink" onClick={async () => {
-                      if (!ann.id) return;
-                      const note = await promptText({
-                        title: t("Ghi chú cho đánh dấu"),
-                        label: t("Ghi chú"),
-                        defaultValue: ann.note || "",
-                        multiline: true,
-                        confirmLabel: t("Lưu"),
-                      });
-                      if (note !== null) editAnn.mutate({ ...ann, note });
-                    }} aria-label="Sửa ghi chú"><Highlighter className="h-3.5 w-3.5" /></button>
-                    <button className="text-faint hover:text-danger" onClick={async () => {
-                      if (!ann.id) return;
-                      const ok = await confirmAction({
-                        title: t("Xoá đánh dấu này?"),
-                        description: ann.quote,
-                        confirmLabel: t("Xoá"),
-                        danger: true,
-                      });
-                      if (ok) deleteAnn.mutate(ann.id);
-                    }} aria-label={t("Xoá")}><Trash2 className="h-3.5 w-3.5" /></button>
-                  </div>
-                  {ann.note ? <p className="mt-2 whitespace-pre-wrap border-t border-line pt-2 text-xs leading-5 text-muted">{ann.note}</p> : null}
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-      </ReaderPanel>
+      <NotesPanel
+        annOpen={annOpen}
+        setAnnOpen={setAnnOpen}
+        anns={anns}
+        deleteAnn={deleteAnn}
+        editAnn={editAnn}
+        jumpToAnnotation={jumpToAnnotation}
+      />
 
       {/* Lookup */}
-      <ReaderPanel
-        open={lookupOpen}
-        onOpenChange={setLookupOpen}
-        contentClassName="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-dialog outline-none"
-        overlayClassName="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
-        motion="center"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div><Dialog.Title className="flex items-center gap-2 text-base font-semibold text-ink"><Bot className="h-4 w-4 text-accent" /> {t("Giải thích")}</Dialog.Title><Dialog.Description className="mt-1 line-clamp-2 text-xs text-muted">{selection?.quote}</Dialog.Description></div>
-          <Dialog.Close asChild><button className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng")}><X className="h-4 w-4" /></button></Dialog.Close>
-        </div>
-        <div className="mt-4">
-          {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang hỏi AI…")}</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
-          {lookup.data?.engine ? <p className="mt-3 text-xs text-faint">Provider: {lookup.data.engine}</p> : null}
-        </div>
-      </ReaderPanel>
+      <LookupDialog
+        lookupOpen={lookupOpen}
+        setLookupOpen={setLookupOpen}
+        selection={selection}
+        lookup={lookup}
+      />
 
       {/* Settings */}
-      <ReaderPanel
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        modal={false}
-        contentClassName="fixed inset-x-0 bottom-0 top-24 z-[110] flex flex-col border-t border-line bg-surface shadow-dialog outline-none sm:inset-x-auto sm:inset-y-auto sm:right-0 sm:top-14 sm:h-[calc(100dvh-3.5rem)] sm:w-[min(94vw,26rem)] sm:border-l sm:border-t-0"
-        overlayClassName="fixed inset-x-0 bottom-0 top-24 z-40 bg-black/55 backdrop-blur-sm sm:top-14"
-        motion="right"
-        drag
-      >
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <div><Dialog.Title className="text-base font-semibold text-ink">{t("Cài đặt đọc")}</Dialog.Title><Dialog.Description className="mt-0.5 text-xs text-muted">{t("Chỉ áp dụng cho trình đọc này.")}</Dialog.Description></div>
-          <Dialog.Close asChild><button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng cài đặt")}><X className="h-5 w-5" /></button></Dialog.Close>
-        </div>
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-5">
-          <section>
-            <div className="flex items-center justify-between"><span className="label">{t("Chế độ đọc")}</span><span className="text-xs text-muted">{settings.mode === "page" ? `${settings.columns} cột` : "Cuộn"}</span></div>
-            <div className="mt-3 flex gap-2">
-              <button className={cn("btn flex-1", settings.mode === "scroll" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, mode: "scroll" }))}>Cuộn</button>
-              <button className={cn("btn flex-1", settings.mode === "page" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, mode: "page" }))}>Trang</button>
-            </div>
-            {settings.mode === "page" ? (
-              <div className="mt-2 flex gap-2">
-                {[1, 2].map((columns) => <button key={columns} className={cn("btn flex-1 min-h-8 text-xs", settings.columns === columns ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, columns: columns as 1 | 2 }))}>{columns} cột</button>)}
-              </div>
-            ) : null}
-          </section>
-
-          <section>
-            <div className="flex items-center justify-between"><label className="label" htmlFor="reader-size">Cỡ chữ</label><span className="text-xs tabular-nums text-muted">{settings.size}px</span></div>
-            <input id="reader-size" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="15" max="32" step="1" value={settings.size} onChange={(event) => setSettings((prev) => ({ ...prev, size: Number(event.target.value) }))} />
-          </section>
-          <section>
-            <div className="flex items-center justify-between"><label className="label" htmlFor="reader-lh">{t("Giãn dòng")}</label><span className="text-xs tabular-nums text-muted">{settings.lh.toFixed(2)}</span></div>
-            <input id="reader-lh" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="1.35" max="2.2" step="0.05" value={settings.lh} onChange={(event) => setSettings((prev) => ({ ...prev, lh: Number(event.target.value) }))} />
-          </section>
-          <section>
-            <div className="flex items-center justify-between"><label className="label" htmlFor="reader-width">{t("Độ rộng cột chữ")}</label><span className="text-xs tabular-nums text-muted">{settings.width}px</span></div>
-            <input id="reader-width" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="520" max="1120" step="20" value={settings.width} onChange={(event) => setSettings((prev) => ({ ...prev, width: Number(event.target.value) }))} />
-          </section>
-          <section>
-            <div className="flex items-center justify-between"><label className="label" htmlFor="reader-ls">{t("Giãn chữ")}</label><span className="text-xs tabular-nums text-muted">{settings.ls}px</span></div>
-            <input id="reader-ls" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="0" max="4" step="0.5" value={settings.ls} onChange={(event) => setSettings((prev) => ({ ...prev, ls: Number(event.target.value) }))} />
-          </section>
-          <section>
-            <div className="flex items-center justify-between"><label className="label" htmlFor="reader-margin">Lề trang</label><span className="text-xs tabular-nums text-muted">{settings.margin}px</span></div>
-            <input id="reader-margin" className="mt-3 h-1.5 w-full accent-[var(--color-accent)]" type="range" min="8" max="64" step="4" value={settings.margin} onChange={(event) => setSettings((prev) => ({ ...prev, margin: Number(event.target.value) }))} />
-          </section>
-
-          <section>
-            <span className="label">{t("Khoảng cách đoạn")}</span>
-            <div className="mt-3 grid grid-cols-3 gap-2">
-              {[{ value: 0.55, label: "Chặt" }, { value: 0.75, label: "Vừa" }, { value: 1, label: "Rộng" }].map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  className={cn("btn min-h-8 text-xs", Math.abs(settings.gap - item.value) < 0.01 ? "btn-primary" : "btn-secondary")}
-                  aria-pressed={Math.abs(settings.gap - item.value) < 0.01}
-                  onClick={() => setSettings((prev) => ({ ...prev, gap: item.value }))}
-                >
-                  {t(item.label)}
-                </button>
-              ))}
-            </div>
-          </section>
-          <section>
-            <span className="label">{t("Thụt đầu dòng")}</span>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {[{ value: 0, label: "Không" }, { value: 1.5, label: "1,5 chữ" }].map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  className={cn("btn min-h-8 text-xs", settings.indent === item.value ? "btn-primary" : "btn-secondary")}
-                  aria-pressed={settings.indent === item.value}
-                  onClick={() => setSettings((prev) => ({ ...prev, indent: item.value }))}
-                >
-                  {t(item.label)}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section>
-            <span className="label">Kiểu chữ</span>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {[{ id: "serif" as const, label: "Serif", sample: "Aa" }, { id: "sans" as const, label: "Sans", sample: "Aa" }].map((item) => (
-                <button key={item.id} className={cn("focus-ring rounded-xl border px-3 py-3 text-left", settings.family === item.id ? "border-accent bg-accent-soft" : "border-line bg-surface-2")} onClick={() => setSettings((prev) => ({ ...prev, family: item.id }))} aria-pressed={settings.family === item.id}>
-                  <span className={cn("text-lg", item.id === "sans" && "font-sans")} style={item.id === "serif" ? { fontFamily: "var(--font-reading)" } : undefined}>{item.sample}</span><span className="ml-2 text-xs text-muted">{item.label}</span>
-                </button>
-              ))}
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.overrideFont} onChange={(event) => setSettings((prev) => ({ ...prev, overrideFont: event.target.checked }))} /> {t("Luôn dùng font đã chọn")}</label>
-          </section>
-
-          <section>
-            <span className="label">{t("Căn chữ")}</span>
-            <div className="mt-3 flex gap-2">
-              <button className={cn("btn flex-1", settings.align === "left" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, align: "left" }))}><AlignLeft className="h-4 w-4" /> {t("Trái")}</button>
-              <button className={cn("btn flex-1", settings.align === "justify" ? "btn-primary" : "btn-secondary")} onClick={() => setSettings((prev) => ({ ...prev, align: "justify" }))}><AlignJustify className="h-4 w-4" /> {t("Đều")}</button>
-            </div>
-            <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.breakWords} onChange={(event) => setSettings((prev) => ({ ...prev, breakWords: event.target.checked }))} /> {t("Ngắt từ dài")}</label>
-          </section>
-
-          <section>
-            <span className="label">{t("Nền trang đọc")}</span>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {pageThemes.map((item) => (
-                <button key={item.id} className={cn("flex items-center gap-2 rounded-xl border p-2 text-left text-xs transition-colors duration-150", settings.pageTheme === item.id ? "border-accent bg-accent-soft text-accent" : "border-line bg-surface-2 text-muted hover:border-accent/40")} onClick={() => setSettings((prev) => ({ ...prev, pageTheme: item.id }))}>
-                  <span className={cn("h-5 w-5 shrink-0 rounded border border-line-strong", item.swatch)} />{item.label}
-                </button>
-              ))}
-            </div>
-            {settings.pageTheme === "custom" ? (
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <label className="space-y-1 text-xs text-muted">Nền<input className="input h-9 p-1" type="color" value={settings.customBg} onChange={(event) => setSettings((prev) => ({ ...prev, customBg: event.target.value }))} /></label>
-                <label className="space-y-1 text-muted">Chữ<input className="input h-9 p-1" type="color" value={settings.customFg} onChange={(event) => setSettings((prev) => ({ ...prev, customFg: event.target.value }))} /></label>
-              </div>
-            ) : null}
-          </section>
-
-          <div className="flex items-center gap-2">
-            <button className="btn btn-secondary flex-1" onClick={() => setSettings((prev) => ({ ...prev, size: clamp(prev.size - 1, 15, 32) }))}><Minus className="h-4 w-4" /> Nhỏ</button>
-            <button className="btn btn-secondary flex-1" onClick={() => setSettings((prev) => ({ ...prev, size: clamp(prev.size + 1, 15, 32) }))}><Plus className="h-4 w-4" /> Lớn</button>
-          </div>
-          <button className="btn btn-ghost w-full text-xs" onClick={() => setSettings(defaultSettings)}><RotateCcw className="h-3.5 w-3.5" /> {t("Khôi phục mặc định")}</button>
-        </div>
-      </ReaderPanel>
+      <SettingsPanel
+        settingsOpen={settingsOpen}
+        setSettingsOpen={setSettingsOpen}
+        settings={settings}
+        setSettings={setSettings}
+        defaultSettings={defaultSettings}
+        pageThemes={pageThemes}
+      />
 
       {/*
         The phone toolbar carried seven 32px icons in a 40px strip. Seven
@@ -1992,85 +1264,21 @@ export function ReaderPage() {
         fit TTS and settings. It keeps the two chapter arrows and puts the rest
         in one sheet of full-width rows.
       */}
-      <Dialog.Root open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm sm:hidden" />
-          <Dialog.Content
-            data-testid="reader-menu"
-            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-dialog outline-none sm:hidden"
-          >
-            <div className="mb-2 flex items-center justify-between">
-              <Dialog.Title className="text-sm font-bold text-ink">{t("Công cụ")}</Dialog.Title>
-              <Dialog.Close asChild>
-                <button type="button" className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2" aria-label={t("Đóng")}>
-                  <X className="h-5 w-5" />
-                </button>
-              </Dialog.Close>
-            </div>
-            <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-              {[
-                { label: t("Đọc aloud / TTS"), icon: Headphones, onClick: () => openPanel("tts") },
-                { label: t("Tìm trong sách"), icon: Search, onClick: () => openPanel("search") },
-                { label: t("Mục lục"), icon: ListTree, onClick: () => openPanel("toc") },
-                { label: t("Ghi chú & đánh dấu"), icon: StickyNote, onClick: () => openPanel("annotations") },
-                { label: t("Cài đặt đọc"), icon: Settings2, onClick: () => openPanel("settings") },
-                {
-                  label: fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình"),
-                  icon: fullscreen ? Minimize2 : Maximize2,
-                  onClick: () => void toggleFullscreen(),
-                },
-                { label: t("Phím tắt"), icon: Keyboard, onClick: () => setShortcutsOpen(true) },
-              ].map((item) => (
-                <Dialog.Close asChild key={item.label}>
-                  <button
-                    type="button"
-                    className="focus-ring flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
-                    onClick={item.onClick}
-                  >
-                    <item.icon className="h-4 w-4 shrink-0 text-muted" /> {item.label}
-                  </button>
-                </Dialog.Close>
-              ))}
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+            <MobileMenu
+        mobileMenuOpen={mobileMenuOpen}
+        setMobileMenuOpen={setMobileMenuOpen}
+        setShortcutsOpen={setShortcutsOpen}
+        openPanel={openPanel}
+        fullscreen={fullscreen}
+        toggleFullscreen={toggleFullscreen}
+        settings={settings}
+        search={search}
+      />
 
-      <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm" />
-          <Dialog.Content
-            data-testid="reader-shortcuts"
-            className="fixed left-1/2 top-1/2 z-[131] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-dialog outline-none"
-          >
-            <div className="mb-3 flex items-center justify-between">
-              <Dialog.Title className="text-base font-semibold text-ink">{t("Phím tắt")}</Dialog.Title>
-              <Dialog.Close asChild>
-                <button type="button" className="focus-ring flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-surface-2" aria-label={t("Đóng")}>
-                  <X className="h-4 w-4" />
-                </button>
-              </Dialog.Close>
-            </div>
-            <dl className="divide-y divide-line text-sm">
-              {[
-                ["Space", t("Đọc / tạm dừng")],
-                ["← →", t("Trang trước / sau (hoặc chương)")],
-                ["↑ ↓", t("Cuộn lên / xuống")],
-                ["T", t("Mục lục")],
-                ["/", t("Tìm trong sách")],
-                ["N", t("Ghi chú & đánh dấu")],
-                ["Esc", t("Đóng bảng đang mở")],
-                ["?", t("Danh sách phím tắt")],
-              ].map(([key, label]) => (
-                <div key={key} className="flex items-center justify-between gap-3 py-2">
-                  <dt><kbd className="rounded-md border border-line bg-surface-2 px-2 py-0.5 font-mono text-xs text-ink">{key}</kbd></dt>
-                  <dd className="text-right text-muted">{label}</dd>
-                </div>
-              ))}
-            </dl>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+            <ShortcutsDialog
+        shortcutsOpen={shortcutsOpen}
+        setShortcutsOpen={setShortcutsOpen}
+      />
 
     </div>
   );
