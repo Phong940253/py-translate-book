@@ -1,4 +1,8 @@
-# Kế hoạch dọn các file lớn
+# Kế hoạch dọn các file lớn (Python)
+
+> **Phần frontend đã tách ra `cleanup-frontend.md`** — file lớn nhất repo là
+> `ReaderPage.tsx` 2179 dòng, cần kế hoạch riêng (32 state, 9 panel, e2e 41 test).
+> File này chỉ nói về Python: `src/pytb`, `webui`, `apps`.
 
 > Mục đích: chia những file/hàm đang quá lớn thành đơn vị đọc được trong một lần,
 > **không đổi hành vi, không đổi API, không đổi route**. Đây là kế hoạch *move-only*:
@@ -24,18 +28,10 @@
 | `webui/music.py` | 630 | `_run_import` 130 |
 | `webui/api/jobs.py` | 609 | `api_job_stream` 108, `api_job_chapters` 100, `gen` 88 |
 
-### Frontend (hiện **không có** ratchet nào canh kích thước)
+### Frontend
 
-| file | dòng | dấu hiệu |
-|---|---|---|
-| `features/reader/ReaderPage.tsx` | **2179** | 32 `useState`, 26 `useEffect`, 17 `useCallback`, 1 hàm `ReaderPage()` ~2000 dòng |
-| `features/library/LibraryPage.tsx` | 1066 | 1 component khổng lồ |
-| `lib/api.ts` | 1058 | 71 hàm API không chia nhóm |
-| `features/reader/useReaderTts.ts` | 1055 | 9 `useState` + 17 `useEffect` + 20 `useCallback`: 3 player trong 1 hook |
-| `features/jobs/JobPage.tsx` | 699 | |
-| `lib/copy.ts` | 614 | bảng chuỗi, ổn |
-| `features/music/MusicPage.tsx` | 597 | |
-| `features/music/MusicPlayer.tsx` | 462 | |
+`hygiene.py` **không** quét frontend, nên không có cổng nào canh kích thước ở đó.
+Số đo và kế hoạch riêng: **`cleanup-frontend.md`**.
 
 ### 24 hàm > 80 dòng (Python), xếp theo độ dài
 
@@ -90,12 +86,9 @@
 |---|---|---|
 | P0 | `tts/engine.py` 1180 → ≤ 900 | còn 20 dòng là **vỡ ratchet**; thêm 1 feature TTS là fail ngay |
 | P1 | `job.py::run_translation` 461 → 4 hàm | nửa file là 1 hàm; mọi thay đổi đường ống dịch phải cuộn 461 dòng |
-| P2 | `ReaderPage.tsx` 2179 → hook + panel | file lớn nhất repo, 32 state; càng để càng đắt |
-| P3 | `translate/segments.py` + `chunks.py` | 4 hàm > 120 dòng nhưng rủi ro nhất → làm khi có thời gian đo QA |
-| P4 | `useReaderTts.ts` 1055 → 3 hook | 3 player trong 1 hook, đang là nơi sinh bug (resume, pacing) |
-| P5 | `lib/api.ts` 1058 → 6 file + index | cơ học, rủi ro ~0, làm lúc nào cũng được |
-| P6 | `library_db.py`, `webui/api/jobs.py`, `i18n.py` | đang ổn; làm sau cùng cho gọn |
-| P7 | thêm ratchet kích thước cho frontend (tuỳ chọn) | chỉ có ý nghĩa sau khi P2/P4/P5 xong |
+| P2 | `translate/segments.py` + `chunks.py` | 4 hàm > 120 dòng nhưng rủi ro nhất → làm khi có thời gian đo QA |
+| P3 | `library_db.py`, `webui/api/jobs.py`, `i18n.py` | đang ổn; làm sau cùng cho gọn |
+| — | **frontend** (`ReaderPage.tsx` 2179, `LibraryPage.tsx` 1066, `lib/api.ts` 1059, `useReaderTts.ts` 1055) | xem `cleanup-frontend.md` (P0–P6), không trộn vào file này |
 
 ## 3. Từng bước
 
@@ -141,34 +134,15 @@ ràng buộc đã học: mất checkpoint thì resume dịch lại từ đầu).
 Test: `tests.test_job_core`, `test_checkpoint*`, `test_webui_jobs` (resume/stop),
 và một job thật 2 chương qua UI 5058.
 
-### P2 — `frontend/src/features/reader/ReaderPage.tsx` (2179 → ≤ 600)
+### Frontend → `cleanup-frontend.md`
 
-Tách theo *nguồn trạng thái*, không theo khối JSX. 6 commit nhỏ, chạy
-`reader-*.e2e.mjs` sau mỗi commit:
+Các phase frontend cũ (`ReaderPage.tsx`, `useReaderTts.ts`, `lib/api.ts`, ratchet
+kích thước frontend) đã chuyển sang **`docs/cleanup-frontend.md`** với số đo chi
+tiết: ranh giới cắt theo dòng (panel nào ở dòng nào), 7 hook cần tách, 2 module
+thuần cần ra `lib/`, và bộ test canh từng bước. Ở đây chỉ giữ Python để mỗi file
+kế hoạch có một chủ.
 
-1. `useReaderDoc.ts` — `metaQuery`/`tocQuery`/`chapterQuery`, `blocksRef`,
-   `frameReady`, iframe `onLoad`, điều hướng chương (`goChapter`, `requestedChapter`).
-2. `useReaderPanels.ts` — 8 cờ panel (`toc/shortcuts/mobileMenu/settings/tts/ann/
-   search/lookup`) + `openPanel` để chỉ một panel mở tại một thời điểm.
-3. `useReaderShortcuts.ts` — toàn bộ `keydown` (Space/←/→/↑/↓/T///N/Esc/?),
-   gồm cả listener gắn vào `contentWindow` của iframe (AGENTS §10c). Đây là hook
-   **đã có test**: `reader-keys.e2e.mjs` 4 test.
-4. `useReaderSync.ts` — đồng bộ vị trí hai thiết bị (`write only pos+settings`,
-   guard 30 s, chỉ tiến) + reading stats.
-5. `features/reader/panels/*.tsx` — mỗi `ReaderPanel` (TOC, cài đặt, ghi chú, tìm,
-   giải thích, phím tắt, menu công cụ) thành file riêng, nhận props thay vì closure.
-   Chú ý: dialog confirm/prompt trong root riêng phải tự bọc `MotionProvider` (§9).
-6. `ReaderBar.tsx` / `ReaderTopBar.tsx` — thanh dưới (tiến độ, điều hướng) và thanh
-   trên (tên sách, công cụ), để `ReaderPage` còn là *lắp ghép*.
-
-Xong khi: `ReaderPage.tsx` ≤ 600 dòng; không file mới nào > 400; `--tts-bar-height`
-vẫn do chính thanh đọc công bố qua `ResizeObserver` (đừng thay bằng hằng số).
-
-Test sau mỗi bước: `npx tsc --noEmit`, `node --test frontend/tests/*.test.mjs`,
-`reader-typography/selection/autoadvance/search-layout/keys` (12 test), cuối cùng
-chạy cả `reader-*.e2e.mjs` (41 test: 40 pass, 1 skip là `AudioLines`).
-
-### P3 — `src/pytb/translate/segments.py` (883) + `chunks.py` (806)
+### P2 — `src/pytb/translate/segments.py` (883) + `chunks.py` (806)
 
 Chỉ tách ranh giới **vòng retry/validate** khỏi **gọi model** khỏi **parse output**:
 
@@ -184,39 +158,7 @@ Test: `tests.test_segments`, `test_translator`, `test_hanviet_calque`,
 `tools/qa/scan_segment_markers.py` trên ít nhất 3 EPUB đã dịch (0 leak), và 1 job
 2 chương thật.
 
-### P4 — `frontend/src/features/reader/useReaderTts.ts` (1055 → 3 hook ≤ 400)
-
-Ba player đang chung một hook, chia theo *nguồn phát*:
-
-1. `useParagraphBuffer.ts` — `chunkCacheRef`, `inflightRef`, `fetchParagraph`,
-   `primeCache`, `paragraphAudio` (WAV theo câu, `/api/tts/stream`).
-2. `useChapterPlayer.ts` — `loadBundle`, `playBundle` (byte map, `exact`, rAF
-   sampler, `?from=`), `chapter_audio` meta cache.
-3. `useMediaSession.ts` — `registerMediaSource`, `claimMediaOwner`,
-   `setMediaOwnerPlaybackState`, freeze watchdog (chỉ **một** owner được ghi
-   `navigator.mediaSession`).
-4. `useReaderTts.ts` còn lại: state máy (`idle/loading/playing/paused`), `playFrom`,
-   `pause`/`resume` (kèm `pausedAtRef`, `droppedRef`, `watchRestarted`), `seek`, `test`.
-
-Interface trả về **giữ nguyên** (`state, error, currentItem, resumeItem, voice,
-setVoice, rate, setRate, voices, status, play, pause, resume, toggle, stop, seek,
-test, speakFrom`) để `ReaderPage`/`ReaderPanel` không phải sửa.
-
-Test: `reader-tts-resume` (3), `reader-chapter-audio` (10), `reader-tts-highlight`,
-`reader-chapter-pacing`, `background-audio` (biết trước 2 fail vì headless không
-có tiếng).
-
-### P5 — `frontend/src/lib/api.ts` (1058 → 6 file)
-
-`lib/api/` theo domain: `jobs.ts`, `reader.ts`, `tts.ts`, `library.ts`, `music.ts`,
-`config.ts`, `types.ts`; `lib/api/index.ts` **re-export toàn bộ** để 40+ chỗ
-`import … from "../lib/api"` không phải sửa. Ràng buộc: `tests/test_links.py` đọc
-literal `/api/...` trong `frontend/src` → path phải vẫn là chuỗi literal trong file
-mới (nó tự walk cả thư mục, không cần sửa test).
-
-Test: `npx tsc --noEmit`, `python -m unittest tests.test_links`, build.
-
-### P6 — phần còn lại (làm lúc rảnh)
+### P3 — phần còn lại (làm lúc rảnh)
 
 - `webui/library_db.py::scan` (188) → `_index_book(card)` + `_index_audio(card)`;
   test `test_library_index`, `test_webui_library`.
@@ -227,16 +169,6 @@ Test: `npx tsc --noEmit`, `python -m unittest tests.test_links`, build.
 - `webui/music.py::_run_import` (130) → `_import_from_url` + `_import_from_playlist`.
 - `src/pytb/engines/base.py::system_prompt` (125) → hằng chuỗi theo mảnh (đọc dễ hơn).
 
-### P7 — ratchet cho frontend (tuỳ chọn, sau khi P2/P4/P5 xong)
-
-`tools/qa/hygiene.py` mới chỉ quét Python, nên `ReaderPage.tsx` đã lớn lên mà không
-ai chặn. Đề xuất thêm 2 chỉ số vào chính script đó (không thêm công cụ mới):
-
-- `frontend_modules`: số file `frontend/src/**/*.{ts,tsx}` quá 600 dòng;
-- `frontend_god_components`: số file quá 1200 dòng.
-
-Chốt baseline sau khi dọn xong, để không tái phát.
-
 ## 4. Không làm (có lý do)
 
 - **`src/pytb/rules/store.py`**: vừa sửa xong logic relationships (latest-wins,
@@ -244,8 +176,8 @@ Chốt baseline sau khi dọn xong, để không tái phát.
   với vùng vừa ổn định — để ít nhất 1 tháng.
 - **`apps/translate.py::main` (148)**: argparse của CLI; tách ra chỉ làm khó đọc
   luồng tham số. Giữ.
-- **`lib/copy.ts` (614), `webui/i18n.py` TRANSLATIONS**: là *dữ liệu*, không phải
-  logic. Chỉ tách khi cần (P6).
+- **`webui/i18n.py` TRANSLATIONS**: là *dữ liệu*, không phải logic. Chỉ tách khi cần
+  (P3).
 - **File 600–900 dòng**: không phải vấn đề. Ngưỡng đáng lo là > 1000 hoặc một hàm
   > 150 dòng.
 - **Không đổi cấu trúc thư mục để "đẹp"**: mọi bước ở trên là tách file trong cùng
@@ -278,12 +210,10 @@ node --test --test-concurrency=4 tests/*.e2e.mjs               # 76 / 74 pass / 
 |---|---|---|---|
 | P0 | 1–2 | 1–2 h | thấp (có test TTS dày) |
 | P1 | 4 | 3–4 h | trung bình (checkpoint/resume) |
-| P2 | 6 | 1,5–2 ngày | trung bình (26 effect, e2e 41 test canh) |
-| P3 | 4 | 1 ngày | **cao** (chất lượng dịch) |
-| P4 | 4 | 1 ngày | trung bình (đã có 15 test TTS) |
-| P5 | 1 | 1 h | ~0 |
-| P6 | 4 | 1 ngày | thấp |
-| P7 | 1 | 1 h | ~0 |
+| P2 | 4 | 1 ngày | **cao** (chất lượng dịch) |
+| P3 | 4 | 1 ngày | thấp |
+| frontend | xem `cleanup-frontend.md` | ~4–5 ngày | thấp–trung bình |
 
-Thứ tự khuyến nghị: **P0 → P5 → P1 → P4 → P2 → P3 → P6 → P7** (P5 rẻ và cơ học,
-P0 gấp vì sát trần ratchet; P3 để cuối vì tốn thời gian đo QA nhất).
+Thứ tự khuyến nghị: **P0 → P1 → P3 → P2** (P0 gấp vì cách trần ratchet 20 dòng,
+P2 để cuối vì tốn thời gian đo QA nhất). Frontend chạy song song được — hai bộ test
+không giao nhau.
