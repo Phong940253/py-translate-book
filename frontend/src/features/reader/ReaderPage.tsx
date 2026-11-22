@@ -76,6 +76,8 @@ import {
   type BlockMap,
 } from "./readerDom";
 import { useReaderTts } from "./useReaderTts";
+import { useReaderSearch } from "./hooks/useReaderSearch";
+import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { t } from "../../lib/i18n";
 import { confirmAction, promptText } from "../../lib/dialog";
 import { useToast } from "../../lib/toast";
@@ -208,24 +210,6 @@ export function ReaderPage() {
   const [selectionNote, setSelectionNote] = useState("");
   const [footnote, setFootnote] = useState<{ text: string; id: string } | null>(null);
   const [annFocus, setAnnFocus] = useState<string | null>(null);
-  const [searchScope, setSearchScope] = useState<"book" | "chapter">("book");
-  const [searchQ, setSearchQ] = useState("");
-  const [searchResult, setSearchResult] = useState<ReaderSearchHit | null>(null);
-  const [searchBusy, setSearchBusy] = useState(false);
-  const [chapterHits, setChapterHits] = useState<HTMLElement[]>([]);
-  const [hitIndex, setHitIndex] = useState(0);
-  const [pendingQuery, setPendingQuery] = useState<{ q: string; ch: number } | null>(null);
-  const [cacheChapters, setCacheChapters] = useState(50);
-  // 0 = auto: the job picks 1-3 engines per chapter by its size.
-  const [cacheEngines, setCacheEngines] = useState(() => {
-    try {
-      return clamp(Number(localStorage.getItem("reader.cacheEngines")) || 0, 0, 4);
-    } catch { return 0; }
-  });
-  const [showCachedChapters, setShowCachedChapters] = useState(false);
-  // Range delete: null = follow the chapter currently being read.
-  const [cacheRangeFrom, setCacheRangeFrom] = useState<number | null>(null);
-  const [cacheRangeTo, setCacheRangeTo] = useState<number | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const track = usePlayerStore(currentTrack);
   const musicTrackId = usePlayerStore((state) => state.currentId);
@@ -399,6 +383,28 @@ export function ReaderPage() {
     onEnd: useCallback(() => jumpChapter(1), [jumpChapter]),
   });
 
+  const cache = useTtsCacheControls({ path, chapter, voice: tts.voice, open: ttsOpen });
+  const {
+    cacheChapters,
+    setCacheChapters,
+    cacheEngines,
+    setCacheEngines,
+    showCachedChapters,
+    setShowCachedChapters,
+    cacheRangeFrom,
+    setCacheRangeFrom,
+    cacheRangeTo,
+    setCacheRangeTo,
+    cacheStatus,
+    inspectCache,
+    chapterCacheQuery,
+    startCache,
+    stopCache,
+    deleteCacheChapter,
+    deleteCacheRange,
+    clearCache,
+  } = cache;
+
   // Height of the read-aloud bar, published for the same reason MusicPlayer
   // publishes `--bgm-bar-height`: the selection toolbar is fixed at the bottom
   // and used to be placed over these bars instead of above them.
@@ -418,26 +424,6 @@ export function ReaderPage() {
       root.style.removeProperty("--tts-bar-height");
     };
   }, [tts.state]);
-
-  const cacheStatus = useQuery({
-    queryKey: ["tts-cache-status"],
-    queryFn: getTtsCacheStatus,
-    enabled: ttsOpen,
-    refetchInterval: (query) => (query.state.data?.job?.state === "running" ? 1500 : false),
-  });
-  const inspectCache = useQuery({
-    queryKey: ["tts-cache-inspect", path, chapter, tts.voice],
-    queryFn: () => inspectTtsCache(path, chapter!, tts.voice),
-    enabled: ttsOpen && Boolean(path && chapter),
-    staleTime: 10_000,
-  });
-  const chapterCacheQuery = useQuery({
-    queryKey: ["tts-cache-chapters", path, tts.voice],
-    queryFn: () => inspectTtsCacheChapters(path, tts.voice),
-    enabled: ttsOpen && showCachedChapters && Boolean(path),
-    staleTime: 10_000,
-    refetchInterval: (query) => (query.state.data?.job?.state === "running" ? 5_000 : false),
-  });
 
   const createAnn = useMutation({
     mutationFn: (color: Annotation["color"]) => {
@@ -473,63 +459,6 @@ export function ReaderPage() {
     onError: () => setLookupOpen(true),
   });
 
-  const startCache = useMutation({
-    mutationFn: () => startTtsCache(path, chapter!, cacheChapters, tts.voice, cacheEngines),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
-    },
-  });
-  const stopCache = useMutation({
-    mutationFn: stopTtsCache,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
-    },
-  });
-  const deleteCacheChapter = useMutation({
-    mutationFn: (ch: number) => deleteTtsCacheChapter(path, ch, tts.voice),
-    onSuccess: (_data, ch) => {
-      // Drop the row from the cached list instead of refetching it: rebuilding
-      // that listing walks the whole TTS store on the server (~4 s on a large
-      // cache), which is what made the delete button feel stuck.
-      queryClient.setQueryData<{ voice: string; chapters: TtsChapterCacheStatus[] }>(
-        ["tts-cache-chapters", path, tts.voice],
-        (prev) => (prev ? { ...prev, chapters: prev.chapters.filter((item) => item.n !== ch) } : prev),
-      );
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
-    },
-  });
-  const deleteCacheRange = useMutation({
-    mutationFn: (range: { from: number; to: number }) =>
-      deleteTtsCacheRange(path, range.from, range.to, tts.voice),
-    onSuccess: (_data, range) => {
-      // Same reasoning as the single-chapter delete: prune the known list
-      // locally (a refetch rebuilds the whole listing on the server).
-      queryClient.setQueryData<{ voice: string; chapters: TtsChapterCacheStatus[] }>(
-        ["tts-cache-chapters", path, tts.voice],
-        (prev) =>
-          prev
-            ? {
-              ...prev,
-              chapters: prev.chapters.filter((item) => item.n < range.from || item.n > range.to),
-            }
-            : prev,
-      );
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
-    },
-  });
-  const clearCache = useMutation({
-    mutationFn: clearTtsCache,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-inspect"] });
-      void queryClient.invalidateQueries({ queryKey: ["tts-cache-chapters"] });
-    },
-  });
 
   useEffect(() => {
     bootedRef.current = false;
@@ -721,9 +650,7 @@ export function ReaderPage() {
     if (!autoPlayRef.current) tts.stop();
     setFrameReady(0);
     setSelection(null);
-    setChapterHits([]);
-    setHitIndex(0);
-    setPendingQuery(null);
+    search.reset();
     setAnnFocus(null);
     setFootnote(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -899,15 +826,6 @@ export function ReaderPage() {
   }, [anns, chapter, frameReady]);
 
   useEffect(() => {
-    if (!pendingQuery || !frameReady || chapter == null || chapter !== pendingQuery.ch) return;
-    const hits = highlightQuery(frameRef.current, blocksRef.current, pendingQuery.q);
-    setChapterHits(hits);
-    setHitIndex(0);
-    if (hits[0]) focusQueryHit(hits[0]);
-    setPendingQuery(null);
-  }, [pendingQuery, frameReady, chapter]);
-
-  useEffect(() => {
     if (!annFocus || !frameReady || chapter == null) return;
     const ann = anns.find((item) => item.id === annFocus);
     if (!ann || ann.ch !== chapter) return;
@@ -944,6 +862,31 @@ export function ReaderPage() {
     pendingRestoreRef.current = null;
     savedParagraphRef.current = null;
   }, [chapter, total, tts]);
+
+  const search = useReaderSearch({
+    path,
+    chapter,
+    frameReady,
+    frameRef,
+    blocksRef,
+    goChapter,
+    closePanel: useCallback(() => setSearchOpen(false), []),
+  });
+  const {
+    scope: searchScope,
+    setScope: setSearchScope,
+    q: searchQ,
+    setQ: setSearchQ,
+    result: searchResult,
+    busy: searchBusy,
+    chapterHits,
+    setChapterHits,
+    hitIndex,
+    setHitIndex,
+    run: runSearch,
+    goto: gotoSearchHit,
+  } = search;
+
 
   const turnPage = useCallback((direction: number) => {
     const doc = frameRef.current?.contentDocument;
@@ -1107,51 +1050,6 @@ export function ReaderPage() {
     jump();
     return () => cancelAnimationFrame(frame);
   }, [tocOpen, chapter, filteredChapters]);
-
-  const runSearch = async () => {
-    const q = searchQ.trim();
-    if (!q || !path) return;
-    setSearchBusy(true);
-    setSearchResult(null);
-    try {
-      if (searchScope === "chapter") {
-        const hits = highlightQuery(frameRef.current, blocksRef.current, q);
-        setChapterHits(hits);
-        setHitIndex(0);
-        if (hits[0]) focusQueryHit(hits[0]);
-        setSearchResult({
-          query: q,
-          total: hits.length,
-          truncated: false,
-          chapters: [],
-        });
-      } else {
-        const result = await searchReaderBook(path, q);
-        setSearchResult(result);
-        clearQueryMarks(frameRef.current?.contentDocument);
-        setChapterHits([]);
-      }
-    } catch (error) {
-      setSearchResult({
-        query: q,
-        total: 0,
-        truncated: false,
-        chapters: [],
-      });
-      setSearchBusy(false);
-      toast.error(error instanceof Error ? error.message : t("Tìm kiếm thất bại."));
-      return;
-    }
-    setSearchBusy(false);
-  };
-
-  const gotoSearchHit = (ch: number) => {
-    const q = searchQ.trim();
-    if (!q) return;
-    setPendingQuery({ q, ch });
-    setSearchOpen(false);
-    if (ch !== chapter) goChapter(ch);
-  };
 
   const jumpToAnnotation = (ann: Annotation) => {
     setAnnOpen(false);
@@ -1852,7 +1750,7 @@ export function ReaderPage() {
             <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "book" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("book")}>{t("Toàn sách")}</button>
             <button type="button" className={cn("btn min-h-8 px-3 text-xs", searchScope === "chapter" ? "btn-primary" : "btn-ghost")} onClick={() => setSearchScope("chapter")}>{t("Chương này")}</button>
             <button className="btn btn-secondary ml-auto min-h-8 px-3 text-xs" type="submit" disabled={searchBusy || !searchQ.trim()}>{searchBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Tìm</button>
-            {chapterHits.length ? <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => { clearQueryMarks(frameRef.current?.contentDocument); setChapterHits([]); setSearchResult(null); }}>{t("Xoá dấu")}</button> : null}
+            {chapterHits.length ? <button type="button" className="btn btn-ghost min-h-8 px-2 text-xs" onClick={() => { clearQueryMarks(frameRef.current?.contentDocument); search.reset(true); }}>{t("Xoá dấu")}</button> : null}
           </div>
         </form>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
