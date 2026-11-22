@@ -10,6 +10,8 @@ wrong in this codebase and compares them with ``docs/hygiene-baseline.json``:
 * ``undocumented``    modules and classes without a docstring
 * ``long_functions``  functions over 80 lines
 * ``large_modules``   modules over 1 200 lines
+* ``frontend_big_modules``  ``frontend/src`` TS/TSX files over 600 lines
+* ``frontend_god_files``    ... over 1 200 lines
 * ``todo_comments``   ``TODO``/``FIXME``/``XXX`` markers
 
 Usage::
@@ -38,6 +40,12 @@ SCAN_DIRS = ("src/pytb", "webui", "apps")
 SKIP_DIRS = {"__pycache__", "static", "templates", "node_modules"}
 FUNCTION_LIMIT = 80
 MODULE_LIMIT = 1200
+# The React app has no linter either, and ``tsc`` does not care how long a file
+# is: ReaderPage.tsx reached 2 179 lines without a single failing check. Same
+# ratchet, two more counters, measured on ``frontend/src``.
+FRONTEND_DIR = "frontend/src"
+FRONTEND_FILE_LIMIT = 600
+FRONTEND_GOD_LIMIT = 1200
 MARKERS = ("TODO", "FIXME", "XXX")
 
 
@@ -67,11 +75,29 @@ def _comments(source: str) -> list[str]:
     return out
 
 
+def _frontend_modules() -> list[str]:
+    found: list[str] = []
+    for root, dirs, files in os.walk(os.path.join(ROOT, FRONTEND_DIR)):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for name in files:
+            if name.endswith((".ts", ".tsx", ".mjs")):
+                found.append(os.path.join(root, name))
+    return sorted(found)
+
+
 def measure() -> dict[str, int]:
     counts = {key: 0 for key in (
         "broad_except", "silent_except", "print_calls", "undocumented",
         "long_functions", "large_modules", "todo_comments",
+        "frontend_big_modules", "frontend_god_files",
     )}
+    for path in _frontend_modules():
+        with open(path, encoding="utf-8") as handle:
+            lines = len(handle.read().splitlines())
+        if lines > FRONTEND_FILE_LIMIT:
+            counts["frontend_big_modules"] += 1
+        if lines > FRONTEND_GOD_LIMIT:
+            counts["frontend_god_files"] += 1
     for path in _modules():
         with open(path, encoding="utf-8") as handle:
             source = handle.read()

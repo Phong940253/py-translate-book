@@ -526,7 +526,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `reader-cache-range-delete.e2e.mjs` 2 pass), vẫn 2 fail `AudioLines`,
   chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
-  `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`.
+  `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`,
+  `frontend_big_modules 6` (>600 dòng), `frontend_god_files 1` (>1200 dòng) — hai chỉ
+  số cuối quét `frontend/src`, vì `tsc` không quan tâm độ dài file.
 - Nợ đã biết: file quá lớn — kế hoạch chia tách từng bước ở
   `docs/cleanup-large-files.md` (Python: `pytb/tts/engine.py` 1180 dòng, cách trần
   ratchet 1200 đúng 20 dòng; `job.run_translation` 461 dòng) và

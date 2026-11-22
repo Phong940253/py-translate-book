@@ -1,5 +1,7 @@
 {
   "broad_except": 76,
+  "frontend_big_modules": 6,
+  "frontend_god_files": 1,
   "large_modules": 0,
   "long_functions": 24,
   "print_calls": 9,
