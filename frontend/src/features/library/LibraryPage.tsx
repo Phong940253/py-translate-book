@@ -57,6 +57,7 @@ import {
 import { t } from "../../lib/i18n";
 import { confirmAction, promptText } from "../../lib/dialog";
 import { useToast, errorMessage } from "../../lib/toast";
+import { useLibraryQuery, type LibrarySort } from "./useLibraryQuery";
 import { BookDrawer } from "./BookDrawer";
 import { ContentSearch } from "./ContentSearch";
 
@@ -91,8 +92,6 @@ const statusLabel: Record<string, string> = {
   untranslated: t("Bản gốc"),
 };
 
-type LibrarySort = "added" | "name" | "chapters" | "edited" | "read";
-
 const sortOptions: Array<{ id: LibrarySort; label: string }> = [
   { id: "added", label: t("Ngày thêm") },
   { id: "name", label: t("Tên") },
@@ -114,17 +113,14 @@ type PreviewState = { path: string; name: string; title: string; chapter: number
 
 export function LibraryPage() {
   const reduce = useReducedMotionPref();
-  const [params, setParams] = useSearchParams();
-  // Filters live in the URL: a filtered library can be bookmarked, shared and
-  // survives the back button, which is what people expect from a search page.
-  const query = params.get("q") ?? "";
-  const status = params.get("status") ?? "all";
-  const sort = (params.get("sort") as LibrarySort) || "added";
-  const page = Math.max(1, Number(params.get("page") || 1));
-  const collection = params.get("collection");
-
-  const [searchDraft, setSearchDraft] = useState(query);
   const [preview, setPreview] = useState<PreviewState | null>(null);
+
+  const lib = useLibraryQuery({ preview });
+  const {
+    query, status, sort, page, collection, update, searchDraft, setSearchDraft,
+    library, continueShelf, collections, scanStatus, previewQuery, itemsParams,
+  } = lib;
+
   const [manageOpen, setManageOpen] = useState(false);
   const [drawerCard, setDrawerCard] = useState<LibraryCard | null>(null);
   const [showContentSearch, setShowContentSearch] = useState(false);
@@ -141,86 +137,7 @@ export function LibraryPage() {
     [offlineBooks],
   );
 
-  const update = (next: Record<string, string | number | null>) => {
-    const merged = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(next)) {
-      if (value === null || value === "" || value === "all" || (key === "page" && Number(value) === 1)) {
-        merged.delete(key);
-      } else {
-        merged.set(key, String(value));
-      }
-    }
-    setParams(merged, { replace: true });
-  };
-
-  // Debounce typing → URL. 250 ms is enough that a fast typist issues one query.
-  useEffect(() => {
-    setSearchDraft(query);
-  }, [query]);
-
-  useEffect(() => {
-    if (searchDraft === query) return;
-    const timer = window.setTimeout(() => update({ q: searchDraft, page: 1 }), 250);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchDraft]);
-
   const phone = usePhoneLayout();
-  const itemsParams = useMemo(
-    () => ({
-      q: query,
-      status: status === "all" ? "" : status,
-      sort,
-      page,
-      perPage: phone ? PAGE_SIZE_PHONE : PAGE_SIZE,
-      collection: collection ? Number(collection) : null,
-    }),
-    [collection, page, phone, query, sort, status],
-  );
-
-
-  const library = useQuery({
-    queryKey: ["library-items", itemsParams],
-    queryFn: () => getLibraryItems(itemsParams),
-    // While the index is being built the list is empty: poll until it is not.
-    refetchInterval: (result) =>
-      result.state.data?.indexing || result.state.data?.scanning ? 2000 : false,
-  });
-
-  // Switching between the two page sizes can leave the URL on a page that no
-  // longer exists; fall back to the last real page instead of an empty grid.
-  useEffect(() => {
-    const pages = library.data?.pages;
-    if (pages && page > pages) update({ page: pages });
-  }, [library.data?.pages, page]);
-
-  const continueShelf = useQuery({
-    queryKey: ["library-continue"],
-    queryFn: () => getContinueReading(6),
-    // The shelf is a reading position, and reading happens on another device
-    // too — a minute-old shelf is wrong often enough to notice.
-    staleTime: 15_000,
-    refetchInterval: 30_000,
-  });
-
-  const collections = useQuery({
-    queryKey: ["library-collections"],
-    queryFn: getCollections,
-  });
-
-  const scanStatus = useQuery({
-    queryKey: ["library-status"],
-    queryFn: getLibraryStatus,
-    refetchInterval: (result) => (result.state.data?.scanning ? 2000 : false),
-  });
-
-  const previewQuery = useQuery({
-    queryKey: ["preview", preview?.path, preview?.chapter],
-    queryFn: () => previewBook(preview!.path, preview!.chapter),
-    enabled: Boolean(preview),
-    staleTime: 60_000,
-  });
-
   const cards = library.data?.items ?? [];
   const facets = library.data?.facets;
   const showShelf = !query && status === "all" && page === 1 && !collection;
