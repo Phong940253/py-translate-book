@@ -6,7 +6,12 @@
 //     second while the paragraph card simply followed along;
 //  2. anything that tore the session down *while it was paused* (the OS media
 //     session "stop" action, a sync jump) left the play button starting at the
-//     chapter's first paragraph again, because `stop()` clears the current item.
+//     chapter's first paragraph again, because `stop()` clears the current item;
+//  3. a phone (Android Chrome after ~30 s idle, iOS under memory pressure)
+//     releases the media resource and then *ignores* the write back into
+//     `currentTime` — no error, no seek — so the chapter played from its first
+//     second again while the card sat still. The seek is now verified, and a
+//     lost one is repaired by asking for a file that starts at the paragraph.
 //
 // The reader pressed "play", not "read the chapter from the top".
 import test from "node:test";
@@ -75,6 +80,7 @@ async function openReader(browser, t) {
     const pause = HTMLMediaElement.prototype.pause;
     window.__playFrom = [];
     window.__dropPlayhead = false;
+    window.__refuseSeek = false;
     HTMLMediaElement.prototype.pause = function (...args) {
       const wasPlaying = !this.paused;
       const result = pause.apply(this, args);
@@ -85,6 +91,16 @@ async function openReader(browser, t) {
               this.currentTime = 0;
             } catch {
               // ignore: the point is to simulate the loss
+            }
+            if (window.__refuseSeek) {
+              // Android Chrome comes back non-seekable and swallows the write
+              // without an error: the element keeps playing from 0.
+              const proto = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime");
+              Object.defineProperty(this, "currentTime", {
+                configurable: true,
+                get: () => proto.get.call(this),
+                set: () => undefined,
+              });
             }
           }
         }, 400);
@@ -275,4 +291,41 @@ test("playing again after the session was stopped continues at the same paragrap
   assert.ok(bundle.length > 0, "the cached chapter is played again");
   const from = Number((bundle[0].match(/[?&]from=(\d+)/) || [])[1]);
   assert.ok(from >= 2, `play restarted at the chapter's first paragraph (from=${from})`);
+});
+
+test("a phone that refuses the seek still continues at the paused paragraph", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, requests } = await openReader(browser, t);
+  await startReading(page);
+  await waitForCard(page, PARAGRAPHS[1].slice(0, 20));
+
+  // Pause, then let the phone drop the resource (Android Chrome ~30 s) and
+  // refuse to write the playhead back: the seek in `resume()` is silently lost,
+  // which used to play the chapter over from its first second.
+  await page.evaluate(() => {
+    window.__dropPlayhead = true;
+    window.__refuseSeek = true;
+  });
+  await page.getByLabel("Tạm dừng đọc").first().click();
+  await page.waitForTimeout(1200);
+
+  requests.length = 0;
+  await page.evaluate(() => { window.__playFrom = []; });
+  await page.getByLabel("Tiếp tục đọc").first().click();
+
+  // The restart is noticed within the grace window, and the repair asks the
+  // server for a file that starts at paragraph 2 instead of seeking.
+  await page.waitForFunction(
+    () => window.__playFrom.length >= 2,
+    null,
+    { timeout: 15000 },
+  );
+  const first = await page.evaluate(() => window.__playFrom[0]);
+  assert.ok(first < 1, `the mock played from the file's start (${first}s), so the seek was refused`);
+
+  const bundles = requests.filter((url) => !url.includes("meta=1"));
+  const from = Number((bundles[bundles.length - 1].match(/[?&]from=(\d+)/) || [])[1]);
+  assert.equal(from, 2, `the repair did not ask for paragraph 2 (asked for ${from}): ${bundles.join(" ")}`);
+  assert.equal(await cardText(page), PARAGRAPHS[1].slice(0, 20), "the card is still on the paused paragraph");
 });

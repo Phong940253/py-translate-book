@@ -40,6 +40,38 @@ const DEBUG = (() => {
 /** Paragraphs buffered around the playing one so playback never waits on the
  *  network mid-chapter (the whole point of preloading the stream). */
 const PREFETCH_AHEAD = 3;
+// How long a resume gives its seek to take effect before deciding the playhead
+// really is back at the start of the file.
+const RESUME_GRACE_MS = 1200;
+
+/**
+ * Notice a resume that restarted the file instead of continuing it.
+ *
+ * Desktop browsers keep the playhead of a paused element, so restoring it with
+ * `currentTime` works there. A phone lets the element drop its media resource
+ * (Android Chrome at about half a minute, iOS under memory pressure): the
+ * playhead comes back at 0 and the seek back is a request the browser may
+ * refuse without telling anyone — the reader then hears the chapter from its
+ * first second while the card sits on the paused paragraph.
+ *
+ * Nothing observable says in advance whether a seek survived, so it is checked
+ * afterwards: within `RESUME_GRACE_MS` playback must reach the saved position,
+ * otherwise `repair()` is called to start a file that *begins* at the
+ * paragraph (a fresh request, not a jump inside a loaded one).
+ */
+function watchRestarted(audio: HTMLAudioElement, target: number, isLive: () => boolean, repair: () => void) {
+  const startedAt = Date.now();
+  const tick = () => {
+    if (!isLive()) return;
+    if (audio.currentTime >= target - 1.5) return; // the seek took effect
+    if (Date.now() - startedAt >= RESUME_GRACE_MS) {
+      repair();
+      return;
+    }
+    window.setTimeout(tick, 150);
+  };
+  window.setTimeout(tick, 150);
+}
 
 function storedVoice() {
   try {
@@ -119,6 +151,12 @@ export function useReaderTts({
   // drop the media resource comes back with `currentTime === 0`, and `play()`
   // then restarts the chapter from its first second.
   const pausedAtRef = useRef<{ src: string; time: number } | null>(null);
+  // The media resource was released while it sat paused (`emptied`): the saved
+  // playhead means nothing any more, the element will start at 0.
+  const droppedRef = useRef(false);
+  // `resume` is declared above `playFrom`, so it reaches it through a ref set
+  // once the callback exists.
+  const playFromRef = useRef<((index: number) => void) | null>(null);
   const playResolveRef = useRef<(() => void) | null>(null);
   const onEndRef = useRef<(() => void) | undefined>(onEnd);
   // Frontend audio buffer: WAV chunks per paragraph so /api/tts/stream is
@@ -187,9 +225,18 @@ export function useReaderTts({
     audio.preload = "auto";
     audio.preservesPitch = true;
     audioRef.current = audio;
+    // A phone releases the media resource of an element that sits idle long
+    // enough. `emptied` is the only warning before the playhead reads 0 again,
+    // and it lets "tiếp tục" skip a seek that is going to be refused instead of
+    // playing the chapter over from its first second.
+    const onEmptied = () => {
+      if (pausedRef.current) droppedRef.current = true;
+    };
+    audio.addEventListener("emptied", onEmptied);
     return () => {
       tokenRef.current += 1;
       playResolveRef.current?.();
+      audio.removeEventListener("emptied", onEmptied);
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -231,6 +278,7 @@ export function useReaderTts({
     const audio = audioRef.current;
     if (!audio || state !== "playing") return;
     pausedRef.current = true;
+    droppedRef.current = false;
     pausedAtRef.current = { src: audio.currentSrc || audio.src, time: audio.currentTime };
     audio.pause();
     setState("paused");
@@ -242,7 +290,20 @@ export function useReaderTts({
     pausedRef.current = false;
     setState("playing");
     const saved = pausedAtRef.current;
+    const dropped = droppedRef.current;
     pausedAtRef.current = null;
+    droppedRef.current = false;
+    const item = () => currentItemRef.current ?? resumeItemRef.current;
+
+    // The resource was released while it sat paused, so the playhead of that
+    // file is gone and asking it to seek is a request the browser may quietly
+    // ignore. Fetch a file that *starts* at the paragraph instead; there is no
+    // seek to lose.
+    if (dropped && saved && item() != null) {
+      playFromRef.current?.(item() as number);
+      return;
+    }
+
     // A long pause lets the browser drop the resource, and the element comes
     // back with `currentTime` at 0 — so "tiếp tục" restarted the chapter from
     // its first second while the card followed along. Put the playhead back on
@@ -255,12 +316,27 @@ export function useReaderTts({
       try {
         audio.currentTime = saved.time;
       } catch {
-        // not seekable yet (metadata still loading) — the next resume fixes it
+        // not seekable yet (metadata still loading) — the check below repairs it
       }
     };
     if (audio.readyState >= 1) restore();
     else audio.addEventListener("loadedmetadata", restore, { once: true });
-    void audio.play().catch((err: unknown) => {
+    const token = tokenRef.current;
+    void audio.play().then(() => {
+      // The seek is not reported as successful or refused, so it is verified:
+      // desktop keeps the playhead, a phone may have restarted the file under
+      // us (that is the "reads the chapter from the top again" report).
+      if (!saved || saved.time < 1) return;
+      watchRestarted(
+        audio,
+        saved.time,
+        () => tokenRef.current === token && audioRef.current === audio,
+        () => {
+          const at = item();
+          if (at != null) playFromRef.current?.(at);
+        },
+      );
+    }).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "Không phát được audio.");
       setState("paused");
     });
@@ -895,6 +971,7 @@ export function useReaderTts({
   resumeRef.current = resume;
   stopRef.current = stop;
   seekRef.current = seek;
+  playFromRef.current = (index: number) => void playFrom(index);
   useEffect(() => registerMediaSource("tts", {
     isPlaying: () => stateRef.current === "playing",
     pause: () => pauseRef.current(),

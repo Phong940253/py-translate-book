@@ -220,9 +220,30 @@ bình thường — `pause()` ghi `{src, time}`, `resume()` đặt lại `curren
 play nếu nguồn vẫn seekable; (2) phiên bị xoá *trong lúc pause* (media-session
 `stop` của OS, đồng bộ vị trí hai thiết bị) → `stop()` xoá `currentItem` nên nút
 play quay về đoạn 1 — `resumeItemRef` giữ đoạn đang đọc qua `stop()` (reset khi đổi
-chương) và `play()` dùng nó, nhãn panel đổi thành "Tiếp tục". Test
-`frontend/tests/reader-tts-resume.e2e.mjs` (2 test, mock chapter-audio có hỗ trợ
-HTTP Range vì nguồn không seekable thì không đặt lại được playhead).
+chương) và `play()` dùng nó, nhãn panel đổi thành "Tiếp tục".
+
+**Trên điện thoại còn đường thứ ba: seek bị từ chối mà không báo lỗi.** Desktop
+giữ playhead của element đang pause, nên `currentTime = …` sống được tới `play()`.
+Android Chrome nhả media resource của element idle sau ~30 s, iOS thì khi thiếu
+bộ nhớ — lúc ấy element báo `emptied`, `currentTime` về 0, và **viết `currentTime`
+bị nuốt im lặng** (không throw, không seek): `play()` lại đọc từ giây đầu của file
+(= đầu chương với bundle). Nên:
+
+- `pause()` ghi cờ `droppedRef` khi thấy `emptied` lúc đang `paused` — `resume()`
+  biết chắc playhead đã mất và **không seek**, mà gọi `playFrom(paragraph)` để lấy
+  một virtual file *bắt đầu đúng đoạn* (`?from=<item>` — không có seek nào để thua).
+- Kể cả khi không có `emptied`, seek vẫn có thể rơi: sau `play()` resolves,
+  `watchRestarted()` cho seek một cửa sổ `RESUME_GRACE_MS` (1,2 s) để `currentTime`
+  chạy tới vị trí đã lưu; không tới (hay chạy từ 0 lên) thì gọi `playFrom(paragraph)`
+  như trên. Đây là cơ chế *verify rồi sửa* — không có cách nào đoán trước một seek
+  có sống hay không.
+
+Test
+`frontend/tests/reader-tts-resume.e2e.mjs` (3 test): mock chapter-audio có hỗ trợ
+HTTP Range (nguồn không seekable thì không đặt lại được playhead); test thứ ba
+định nghĩa `currentTime` setter no-op ngay trên element để đóng vai Android từ chối
+seek, rồi khẳng định repair phải xin `?from=<đoạn đang pause>` — bỏ nhánh repair là
+fail (play chạy hết bundle rồi chuyển chương).
 
 ### P3 — Background mode
 - `document.visibilitychange` → `hidden`: bật `backgroundMode = true`.

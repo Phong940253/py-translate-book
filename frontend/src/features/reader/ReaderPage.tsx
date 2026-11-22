@@ -987,7 +987,7 @@ export function ReaderPage() {
     const view = (doc?.scrollingElement as HTMLElement | null) ?? doc?.documentElement ?? null;
     if (!win || !view) return;
     // A third of the page: one press reads as a scroll, not as a jump.
-    const step = 80;
+    const step = Math.max(120, Math.round(view.clientHeight * 0.34));
     win.scrollBy({ top: direction * step, behavior: "smooth" });
   }, [chapter, goChapter, settings.mode]);
 
