@@ -17,6 +17,14 @@ from typing import Iterable
 
 #: Paths the React app calls, grouped by the module that owns them.
 API_PATHS: dict[str, tuple[str, ...]] = {
+    "auth": (
+        "/api/auth/login",
+        "/api/auth/logout",
+        "/api/auth/me",
+        "/api/auth/password",
+        "/api/admin/users",
+        "/api/admin/users/<user_id>",
+    ),
     "shell": ("/api/bootstrap",),
     "jobs": (
         "/api/jobs",

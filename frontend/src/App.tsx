@@ -30,6 +30,7 @@ const ConfigSettingsPage = lazy(() => import("./features/config/ConfigSettingsPa
 const AdvancedConfigPage = lazy(() => import("./features/config/AdvancedConfigPage").then((mod) => ({ default: mod.AdvancedConfigPage })));
 const SettingsPage = lazy(() => import("./features/settings/SettingsPage").then((mod) => ({ default: mod.SettingsPage })));
 const StatisticsPage = lazy(() => import("./features/statistics/StatisticsPage").then((mod) => ({ default: mod.StatisticsPage })));
+const LoginPage = lazy(() => import("./features/auth/LoginPage").then((mod) => ({ default: mod.LoginPage })));
 const ReaderPage = lazy(() => import("./features/reader/ReaderPage").then((mod) => ({ default: mod.ReaderPage })));
 
 const queryClient = new QueryClient({
@@ -76,6 +77,7 @@ export default function App() {
                     <Routes>
                       <Route element={<AppShell />}>
                         <Route index element={<DashboardPage />} />
+                        <Route path="login" element={<LoginPage />} />
                         <Route path="jobs" element={<JobsPage />} />
                         <Route path="jobs/new" element={<NewJobPage />} />
                         <Route path="jobs/:id" element={<JobPage />} />

@@ -10,4 +10,5 @@ export * from "./library";
 export * from "./jobs";
 export * from "./reader";
 export * from "./tts";
+export * from "./auth";
 export * from "./config";

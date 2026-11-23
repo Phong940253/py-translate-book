@@ -277,6 +277,16 @@ walk store.
   last_seen`, để sách đang dịch dở vẫn cập nhật được.
 - **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
   thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
+- **Đăng nhập: LAN = chủ, ngoài LAN = reader** (`docs/login-plan.md`). `guards.py`
+  quyết định vai trò (`g.role`) **trước** mọi thứ khác; nó nhận LAN bằng
+  `remote_addr` + dải viết tường minh `10/8, 172.16/12, 192.168/16, fc00::/7`
+  (+`PYTB_LAN_RANGES`), `loopback`/`link-local`. **Đừng dùng
+  `ipaddress.is_private`**: nó trả True cho cả dải tài liệu `203.0.113.0/24`, tức
+  một IP công cộng thành admin (đã xảy ra, test `test_auth.py` ghim lại). Không
+  bao giờ tin `X-Forwarded-For` trừ `PYTB_TRUST_PROXY=1`. Ghi được phép cho reader
+  nằm trong `READER_WRITES` (`/api/reader/state`, `/api/reader/annotations`,
+  `/api/reading/sync`); route quản trị nằm trong `_OWNER_ONLY_PREFIXES`. Không có
+  `users.json` (hoặc chưa có account) → giữ nguyên hành vi cũ: chỉ LAN vào được.
 - **PWA: precache shell phải đọc hash từ `index.html`.** `webui/static/app/sw.js`
   (`frontend/public/sw.js`) cài đặt khi `load`, tức là lượt tải đầu **không** do
   worker kiểm soát — asset đã tải trước đó không bao giờ vào cache, và lần offline

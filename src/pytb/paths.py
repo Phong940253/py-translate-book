@@ -91,6 +91,8 @@ CACHE_DIR = _prefer("PYTB_CACHE_DIR", data_path("cache"), os.path.join(PROJECT_R
 TTS_CACHE_DIR = os.path.join(CACHE_DIR, "tts")
 LIBRARY_DB_PATH = os.path.join(CACHE_DIR, "library.sqlite3")
 READING_STATS_PATH = os.path.join(CACHE_DIR, "reading_stats.json")
+#: Accounts and sessions for the WebUI login (see pytb/users.py).
+USERS_PATH = os.path.join(CACHE_DIR, "users.json")
 
 MUSIC_DIR = _prefer("PYTB_MUSIC_DIR", data_path("music"), os.path.join(PROJECT_ROOT, "music"))
 ILLUSTRATION_DIR = _prefer(
@@ -157,7 +159,7 @@ def migrate_jobs() -> int:
 
 def ensure_runtime_dirs() -> None:
     """Create the folders a fresh checkout needs (never inside the package)."""
-    for path in (DATA_ROOT, CACHE_DIR, os.path.dirname(READING_STATS_PATH)):
+    for path in (DATA_ROOT, CACHE_DIR, os.path.dirname(READING_STATS_PATH), os.path.dirname(USERS_PATH)):
         try:
             os.makedirs(path, exist_ok=True)
         except OSError:
