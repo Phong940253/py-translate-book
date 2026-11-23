@@ -7,8 +7,14 @@ người dùng, không đăng xuất, và hành vi mặc định (LAN mở) khô
 
 ## 1. Phạm vi
 
-Trong phạm vi: nhiều người dùng, đăng nhập bằng mật khẩu, phiên có hạn, đăng
-xuất, phân quyền tối thiểu (chủ / khách), rate limit đăng nhập.
+Trong phạm vi: **hai loại người dùng** — chủ (LAN, không cần đăng nhập) và người
+đọc (ngoài LAN, mặc định chỉ đọc) — cộng mật khẩu cho chủ khi ở ngoài LAN, phiên
+có hạn, đăng xuất, rate limit đăng nhập.
+
+Nguyên tắc do chủ máy chốt: **LAN là chủ**. Mọi request từ dải mạng nội bộ được coi
+là chính chủ (một người, nhiều thiết bị), không bắt đăng nhập — điện thoại, tablet,
+laptop trong nhà mở là vào thẳng. Người ngoài (4G, internet) mặc định **chỉ đọc**;
+muốn làm gì đó cần quyền ghi thì phải đăng nhập.
 Ngoài phạm vi: đăng ký tự do, email xác thực, OAuth bên thứ ba, quên mật khẩu
 qua email (máy này không có SMTP).
 
@@ -52,22 +58,53 @@ qua email (máy này không có SMTP).
 Tất cả phải khai trong `webui/links.py` (nếu không `tests/test_links.py` fail) và
 có test trong `tests/test_auth.py`.
 
-## 4. Chặn ở đâu
+## 4. Vai trò và cách nhận diện
+
+| Nguồn request | Vai trò | Cách nhận | Đăng nhập |
+|---|---|---|---|
+| LAN (`127.0.0.1`, `10/8`, `172.16/12`, `192.168/16`, `::1`, `fe80::/10`) | `owner` | tự động | không |
+| Ngoài LAN, chưa đăng nhập | `reader` | mặc định | không bắt buộc |
+| Ngoài LAN, đã đăng nhập | `reader` (hoặc `owner` nếu là chủ) | cookie phiên | có |
+
+Nhận diện LAN bằng `request.remote_addr` qua `ipaddress.ip_address(...).is_private`
+— **không bao giờ** tin `X-Forwarded-For` trừ khi `PYTB_TRUST_PROXY=1` (nếu không,
+ai gửi header `X-Forwarded-For: 192.168.1.5` là thành chủ).
+
+Ma trận quyền:
+
+| Việc | `reader` | `owner` |
+|---|---|---|
+| Đọc thư viện, chương, mục lục, ảnh, tìm trong sách | ✓ | ✓ |
+| Nghe TTS, xem thống kê của chính thiết bị | ✓ | ✓ |
+| Lưu vị trí đọc, ghi chú/highlight (`PUT /api/reader/state`, `/api/reader/annotations`) | ✓ | ✓ |
+| Tạo/sửa/xoá job dịch, crawl, config, xoá cache, thêm sách | ✗ 403 | ✓ |
+| Quản lý user, đổi mật khẩu người khác | ✗ | ✓ |
+
+Vì sao `reader` vẫn được ghi vị trí + ghi chú: người đọc phải nhớ mình đang ở đâu
+và highlight của họ là dữ liệu của họ, không phải quyền quản trị.
+
+Cookie phiên chỉ dành cho chủ khi ở ngoài LAN (điện thoại 4G) — nó phát cookie,
+và mọi thiết bị LAN vẫn vào thẳng nên "lười đăng nhập" vẫn đúng.
+
+## 4b. Chặn ở đâu
 
 `webui/guards.py` đã là chỗ duy nhất mọi request đi qua. Thêm một lớp **trước**
 `PYTB_WEBUI_TOKEN`:
 
-1. Path công khai: `/health`, `/api/auth/login`, `/sw.js`, `/manifest.webmanifest`,
-   `/assets/*`, `/icon-*`, `/favicon.svg` (không có static thì không hiện được
-   trang đăng nhập).
-2. Có `users.json` → mọi thứ khác cần session hợp lệ; không có session thì
-   API trả 401 JSON, trang trả shell để React mở `/login`.
-3. Không có `users.json` → hành vi **y như hiện nay** (opt-in, LAN mở). Đây là
-   điều kiện không được phá: người đang dùng không bị chặn sau khi update.
+1. Gán vai trò **trước** mọi thứ khác: `g.user = lan_owner or session_user or
+   reader`. Không có `users.json` thì vẫn là `reader` ngoài LAN / `owner` trong LAN
+   (hành vi mặc định, không cần thiết lập gì).
+2. Path công khai (không cần vai trò): `/health`, `/api/auth/*`, `/sw.js`,
+   `/manifest.webmanifest`, `/assets/*`, `/icon-*`, `/favicon.svg` — thiếu static
+   thì không hiện nổi trang đăng nhập.
+3. Còn lại: `reader` thì chỉ nhận các route trong bảng quyền ở §4; route ghi trả
+   **403 JSON** (`{"error": "cần quyền quản trị"}`), không phải 401 — 401 chỉ dùng
+   khi chủ ở ngoài LAN chưa đăng nhập mà gọi API quản trị (để UI mở `/login`).
+4. Kiểm tra bằng decorator `@requires("owner")` (mặc định route là `reader`), không
+   rải `if` trong từng route; `guards.py` là chỗ duy nhất quyết định.
 
-Phân quyền: `role: "guest"` chỉ GET `/api/library`, `/api/reader/*`, `/api/tts/*`
-(đọc + nghe). Mọi POST/PUT/DELETE (job, crawl, config, xoá cache) là `owner`.
-Kiểm tra ở decorator `@requires("owner")` thay vì rải `if` trong route.
+UI: React đọc `GET /api/auth/me` → `{user: {role: "owner"|"reader"}, lan: true}`,
+ẩn nút quản trị khi `reader`. Server vẫn là nơi chặn thật.
 
 ## 5. Rate limit (gộp luôn F7 đang treo)
 
@@ -79,6 +116,8 @@ Kiểm tra ở decorator `@requires("owner")` thay vì rải `if` trong route.
 
 ## 6. Frontend
 
+- `/login` chỉ để chủ đăng nhập khi đang ở ngoài LAN (4G); trong LAN app vào thẳng,
+  header hiện "Chủ (LAN)" chứ không có form.
 - `frontend/src/features/auth/LoginPage.tsx` + `useSession()` (query `/api/auth/me`,
   `staleTime: 60_000`), route `/login` ngoài `AppShell`.
 - `lib/api/http.ts`: nhận 401 → xoá cache query, `navigate("/login")` một lần
@@ -95,14 +134,29 @@ Kiểm tra ở decorator `@requires("owner")` thay vì rải `if` trong route.
 4. `rate_limit.py` + 429 ở login (đóng F7).
 5. Frontend: login page, 401 handler, quyền ở UI. `tsc` + `node --test` + e2e mới
    `auth-login.e2e.mjs` (đăng nhập, sai mật khẩu, 401 → về /login, logout).
-6. Docs: `docs/security-review.md` (F7 đóng), `README` mục "Bật đăng nhập",
-   `AGENTS.md` §9 cạm bẫy: cookie phải `HttpOnly`, session phải hash, path công
-   khai phải đủ để trang login render được.
+6. Docs: `docs/security-review.md` (F7 đóng), `README` mục "Ai được làm gì"
+   (LAN = chủ, ngoài LAN = chỉ đọc, đổi bằng `PYTB_TRUST_PROXY`/`PYTB_LAN_RANGES`),
+   `AGENTS.md` §9 cạm bẫy: cookie phải `HttpOnly`, session phải hash, path công khai
+   phải đủ để trang login render được, và **không tin `X-Forwarded-For`**.
+
+## 9. Rủi ro phải nói rõ
+
+LAN = chủ nghĩa là ai vào được WiFi nhà (khách, hàng xóm biết mật khẩu WiFi, thiết
+bị IoT bị chiếm) cũng là chủ. Chủ máy đã chấp nhận đánh đổi này để khỏi đăng nhập
+trên nhiều thiết bị; ghi lại để sau này không ai ngạc nhiên. Giảm nhẹ nếu cần:
+`PYTB_LAN_RANGES=192.168.1.0/24` giới hạn đúng dải nhà, và WiFi khách dùng VLAN
+riêng là đủ.
 
 ## 8. Kiểm chứng & tiêu chí xong
 
 - `python -m unittest`: thêm ≥ 20 test (hash, hết hạn, xoá session, role, 429, path công khai).
-- Không có `users.json` → 0 thay đổi hành vi (test cũ xanh, không sửa test để pass).
-- Có `users.json` → `curl` không cookie trả 401 JSON; 6 lần sai mật khẩu → 429.
+- **Test LAN/ngoài LAN** (quan trọng nhất): request với `remote_addr=127.0.0.1`,
+  `192.168.1.20`, `10.0.0.5`, `::1` → `owner` và `POST /api/jobs` được phép;
+  `remote_addr=203.0.113.9` không cookie → `reader`, `POST /api/jobs` = 403,
+  `GET /api/reader/doc` = 200, `PUT /api/reader/state` = 200.
+- `X-Forwarded-For: 192.168.1.5` từ IP công cộng **không** thành `owner`
+  (và thành `owner` khi đặt `PYTB_TRUST_PROXY=1`).
+- Không có `users.json` → không chặn gì trong LAN (test cũ xanh, không sửa test để pass).
+- 6 lần sai mật khẩu → 429.
 - Cookie sống qua restart server (session trong file, không trong RAM).
 - e2e: 3 kịch bản như §7.5; đăng xuất xong back button không vào lại được.
