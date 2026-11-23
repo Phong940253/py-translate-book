@@ -30,8 +30,21 @@ test("an idle but visible tab credits nothing", () => {
 });
 
 test("silence just under the limit still counts, because a page takes time", () => {
+  // A slow reader working through one screen: 50 s since the last scroll.
   const now = 90 * S;
-  assert.equal(creditSeconds({ now, tick: now - 15 * S, lastActivity: 0 }), 15);
+  assert.equal(creditSeconds({ now, tick: now - 15 * S, lastActivity: 40 * S }), 15);
+});
+
+test("one walk-away can cost at most a minute of phantom time", () => {
+  const away = IDLE_LIMIT_MS + 1;
+  const now = 60 * 60 * S;
+  assert.equal(creditSeconds({ now, tick: now - away, lastActivity: now - away }), 0);
+  // …and the interval that straddles the limit is capped by the time since the
+  // last sign of life, never by the whole gap.
+  assert.equal(
+    creditSeconds({ now, tick: now - 5 * 60 * S, lastActivity: now - 30 * S }),
+    30,
+  );
 });
 
 test("the interval is never credited past the last sign of life", () => {
@@ -49,12 +62,12 @@ test("a clock jump or a slept laptop cannot arrive as one huge credit", () => {
   // interval of 200 s must arrive as the cap, not as 200 s of reading.
   const now = 9 * 60 * 60 * S;
   assert.equal(
-    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - 119 * S }),
+    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - IDLE_LIMIT_MS }),
     MAX_SECONDS_PER_TICK,
   );
   // …and it cannot be credited twice for the same interval either.
   assert.equal(
-    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - 119 * S, playing: true }),
+    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - IDLE_LIMIT_MS, playing: true }),
     MAX_SECONDS_PER_TICK,
   );
 });
@@ -71,7 +84,7 @@ test("junk timestamps credit nothing", () => {
   assert.equal(creditSeconds({ now: NaN, tick: 0, lastActivity: 0 }), 0);
   assert.equal(creditSeconds({ now: 10 * S, tick: NaN, lastActivity: 0 }), 0);
   assert.equal(creditSeconds({ now: 10 * S, tick: 0, lastActivity: NaN }), 0);
-  assert.ok(IDLE_LIMIT_MS > MAX_SECONDS_PER_TICK);
+  assert.ok(IDLE_LIMIT_MS >= MAX_SECONDS_PER_TICK);
 });
 
 test("the client cap matches the cap the stored stats enforce", () => {

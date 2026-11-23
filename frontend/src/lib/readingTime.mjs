@@ -17,8 +17,16 @@
 /** Hard cap on a single credit, matching the server-side guard. */
 export const MAX_SECONDS_PER_TICK = 60;
 
-/** Silence after which the reader is assumed to have walked away. */
-export const IDLE_LIMIT_MS = 120_000;
+/**
+ * Silence after which the reader is assumed to have walked away.
+ *
+ * This is also the worst-case over-credit of one walk-away, so it trades two
+ * mistakes against each other: too low and a slow reader who is working through
+ * one long screen without scrolling loses time; too high and an abandoned tab
+ * quietly earns it. 60 s is a screen of text for a slow reader, and a minute of
+ * phantom time is the worst a single absence can cost.
+ */
+export const IDLE_LIMIT_MS = 60_000;
 
 /**
  * Seconds worth crediting for one interval.

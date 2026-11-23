@@ -281,7 +281,7 @@ walk store.
   *visible* làm một chương hiện 20+ phút dù không ai đụng vào (tab mở trên bàn,
   cửa sổ không focus vẫn `visible`). Điều kiện đủ giờ là: tab visible **và** có
   dấu hiệu sống (`pointerdown`/`keydown`/`wheel`/`touchstart`/`scroll`/`focus`)
-  trong 120 s gần nhất, **hoặc** đang phát audio (`tts.state === "playing"` — nghe
+  trong 60 s gần nhất, **hoặc** đang phát audio (`tts.state === "playing"` — nghe
   là đọc). `lib/readingTime.mjs` tính số giây được cộng cho một interval và không
   bao giờ cộng quá thời gian kể từ dấu hiệu sống cuối, cũng không quá 60 s
   (laptop sleep / tab bị throttle không được đến như một cục).

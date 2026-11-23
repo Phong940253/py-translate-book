@@ -3,7 +3,7 @@
  *
  * Time is credited only for intervals the reader was actually reading: the tab
  * visible *and* focused, and either a sign of life (scroll, key, tap) within the
- * last two minutes or audio playing. Counting every visible interval credited
+ * last minute or audio playing. Counting every visible interval credited
  * hours to a chapter nobody touched — see `lib/readingTime.mjs`.
  */
 import { useEffect, useRef } from "react";
