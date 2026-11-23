@@ -287,6 +287,40 @@ class TestResumeTranslatesFromTheOriginal(unittest.TestCase):
             self.assertEqual(fh.read(), before)
         self.assertEqual(_load_checkpoint(cp)["last_completed_chapter"], 3)
 
+    def test_a_new_model_continues_the_same_job(self):
+        """Switching model must not throw away the finished chapters.
+
+        A job at chapter 345 was resumed with a different model and started
+        again from chapter 1: the model was part of the checkpoint signature, so
+        the checkpoint was ignored — and, because the resume then looked like a
+        fresh start, the step that copies the already-translated chapters out of
+        the existing output EPUB was skipped too. The model is a decision about
+        the rest of the book, not a different book.
+        """
+        self._run(StubEngine())
+        cp = _default_checkpoint_file(self.out)
+        done = _load_checkpoint(cp)["last_completed_chapter"]
+        self.assertEqual(done, 3)
+
+        # Same job, different model. Pretend chapter 3 was the last one saved.
+        self._set_last_completed(2)
+        engine = StubEngine()
+        stats = run_translation(
+            config={},
+            input=self.src,
+            output=self.out,
+            engine="openai",
+            engine_obj=engine,
+            model="another-model",
+            from_chapter=1,
+            to_chapter=3,
+        )
+        self.assertEqual(stats["chapters_processed"], 1, "it translated chapters 1-3 again")
+        self.assertEqual(_load_checkpoint(cp)["last_completed_chapter"], 3)
+        # The chapters it did not touch keep the words of the model that wrote them.
+        book = epub.read_epub(self.out)
+        self.assertIn("Xin chào", self._content(book.get_item_with_href("ch1.xhtml")))
+
     def test_restore_without_a_range_still_restores_everything(self):
         self._run(StubEngine())
         book = epub.read_epub(self.src)

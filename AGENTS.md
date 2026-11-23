@@ -277,6 +277,13 @@ walk store.
   last_seen`, để sách đang dịch dở vẫn cập nhật được.
 - **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
   thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
+- **Model KHÔNG nằm trong checkpoint signature**: đổi model giữa sách là quyết định
+  về phần còn lại, không phải sách khác. Trước đây nó nằm trong signature nên job
+  ở chương 345 resume bằng model khác bị coi là job mới: checkpoint bị bỏ (→ về
+  chương 1) *và* bước chép các chương đã dịch từ output cũ bị bỏ theo (điều kiện
+  `last_completed_chapter >= start`). Model vẫn được ghi vào checkpoint (để biết
+  chương nào do model nào viết) và log nói rõ khi nó đổi. Test
+  `tests/test_job_core.py::test_a_new_model_continues_the_same_job`.
 - **`save_config_dict` từ chối bỏ section** trừ khi caller nói rõ
   (`allow_remove=[name]`): một config một phần ghi đè đã xoá cả block
   `webai:`, và job sau đó chạy bằng default mà không báo gì.

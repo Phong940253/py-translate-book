@@ -442,6 +442,12 @@ def run_translation(
         logging.info("Deleted checkpoint file: %s", _checkpoint_file)
 
     checkpoint_data = _load_checkpoint(_checkpoint_file) if resume_enabled else {}
+    # What makes a checkpoint usable *for this job*. The model is deliberately
+    # not in here: switching model is a decision about the rest of the book, not
+    # a different job, and treating it as one threw away a checkpoint of 345
+    # finished chapters (and, because the resume then looked like a fresh start,
+    # the chapter copy-out from the existing output EPUB as well). The model is
+    # still recorded so the log and the checkpoint say which one wrote which part.
     checkpoint_signature = {
         "input": os.path.abspath(input),
         "output": os.path.abspath(output),
@@ -449,13 +455,19 @@ def run_translation(
         "from_lang": from_lang,
         "to_lang": to_lang,
     }
-    if model is not None:
-        checkpoint_signature["model"] = model
+
+    if checkpoint_data and model is not None and checkpoint_data.get("model") not in (None, model):
+        logging.info(
+            "Continuing at chapter %s with a different model (%s -> %s): the chapters "
+            "already translated keep the model that wrote them.",
+            int(checkpoint_data.get("last_completed_chapter", 0) or 0) + 1,
+            checkpoint_data.get("model"),
+            model,
+        )
 
     if checkpoint_data:
-        # Name the field that differs: "signature mismatch" alone sent someone
-        # asking why a job at chapter 345 restarted at 1. It is almost always the
-        # model — that one is copied from the job, not from the config file.
+        # Name the field that differs: "signature mismatch" alone is not
+        # actionable on its own.
         changed = [
             f"{key}: {checkpoint_data.get(key)!r} -> {value!r}"
             for key, value in checkpoint_signature.items()
@@ -620,6 +632,7 @@ def run_translation(
                         _checkpoint_file,
                         {
                             **checkpoint_signature,
+                            "model": model or checkpoint_data.get("model"),
                             "from_chapter": start,
                             "to_chapter": end,
                             # never move the marker backwards (a run that resumes
@@ -675,6 +688,7 @@ def run_translation(
                         _checkpoint_file,
                         {
                             **checkpoint_signature,
+                            "model": model or checkpoint_data.get("model"),
                             "from_chapter": start,
                             "to_chapter": end,
                             "last_completed_chapter": max(
@@ -698,6 +712,7 @@ def run_translation(
                 _checkpoint_file,
                 {
                     **checkpoint_signature,
+                    "model": model or checkpoint_data.get("model"),
                     "from_chapter": start,
                     "to_chapter": end,
                     "last_completed_chapter": max(end, last_completed_chapter),
