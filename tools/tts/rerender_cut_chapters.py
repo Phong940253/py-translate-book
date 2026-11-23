@@ -33,6 +33,10 @@ cache = TTSChapterCache(str(TTS_CACHE_DIR))
 for book, chs in work.items():
     for ch in chs:
         try:
+            have = cache.cached_chapters(book, VOICE)
+            if any(int(h.get("ch", 0)) == int(ch) for h in have):
+                print("already rendered", book, ch, flush=True)
+                continue
             if args.dry_run:
                 print("would delete", book, ch, flush=True)
                 continue
@@ -60,7 +64,8 @@ for book, chs in work.items():
         while True:
             time.sleep(5)
             s = eng.cache_status()
-            if s.get("state") not in ("running", "warming"):
-                print("  done", ch, {k: s.get(k) for k in ("chapters_done", "chapters_total", "errors")}, flush=True)
+            job = s.get("job") or {}
+            if job.get("state") not in ("running", "warming"):
+                print("  done", ch, {k: job.get(k) for k in ("chapters_done", "chapters_total", "errors")}, flush=True)
                 break
 print("ALL DONE", flush=True)
