@@ -78,12 +78,79 @@ Ba process giữ nguyên wall time → gần như tuyến tính (3 × 1,25 = 3,7
 worker, ~2,7 phút với 3 worker. Muốn nhanh hơn nữa: thêm worker (pre-render đã
 cho 1–4, `_AUTO_WORKERS_CAP`), không phải mua GPU AMD.
 
-## 5. Kết luận
+## 5. Batcher trên ONNX/DirectML: đã thử, và nó **không dùng được**
+
+Câu hỏi đặt ra sau §4: batching 32/64 luồng *trên lý thuyết* nhanh hơn bao
+nhiêu? Trả lời bằng hai bước: (a) đo chi phí một bước decode để biết bao nhiêu
+phần là chi phí cố định (thứ batch chia sẻ được), (b) sửa graph cho có trục
+batch rồi đo thật.
+
+### 5a. Một bước decode đắt vì overhead, nên batch *phải* có lợi
+
+Gọi lặp `vieneu_decode_step.onnx` với KV dài P, sau khi warm (ms/call):
+
+| P | 16 | 64 | 256 | 512 |
+|---|---|---|---|---|
+| CPU | 13,0 | 13,3 | 14,7 | 17,1 |
+| DirectML | 7,1 | 11,3 | 16,3 | 29,6 |
+
+Khớp `T(P) = 12,9 ms + 8,27 µs × P`: ở P=256 **86% thời gian mỗi frame là chi
+phí cố định**, chỉ ~2 ms là tính toán. Ngoại suy (overhead trả 1 lần/call):
+batch 32 được ~14× ở P=64, ~9,5× ở P=128, ~6× ở P=256, ~3,7× ở P=512; batch 64
+chỉ hơn batch 32 khoảng 1,1–1,3×. Tức là trần nằm ở **4–14×**, không phải 50×.
+
+### 5b. Đo thật: prefill batch được, decode thì không
+
+Graph export với batch **tĩnh = 1** (ORT từ chối thẳng: *"Got: 2 Expected: 1"*).
+Sửa trục 0 của mọi input/output thành `'B'`, và 4 chỗ `Reshape` cứng
+(`[1,1,12,64]`, `[1,1,4,64]` ×2, `[1,1,-1]`) thành `0` (ONNX quy ước: `0` =
+"lấy lại dim đó từ input") thì graph chạy được với mọi batch. Đo, và **kiểm tra
+tính đúng** bằng cách lặp cùng một input B lần (mọi hàng phải giống nhau và
+giống kết quả B=1):
+
+| graph | CPU B=1 → B=32 | DML B=1 → B=32 | đúng? |
+|---|---|---|---|
+| prefill | 43,5 → 34,1 ms/seq (**1,28×**) | 23,0 → 6,0 ms/seq (**3,86×**) | ✅ maxdiff 0 (DML 3e-6) |
+| decode step | 15,2 → 2,5 ms/seq (**6,04×**) | 18,8 → 7,0 ms/seq (**2,69×**) | ❌ maxdiff **0,19** |
+| acoustic step | 0,4 → 0,2 ms/seq (2,7×) | không chạy (DML `Add`: *parameter is incorrect*) | ❌ maxdiff **4,05** |
+
+Con số 6× trên decode đúng với ngoại suy ở §5a — nhưng **nó tính sai**. Các
+hàng trong batch không trộn vào nhau (spread giữa các hàng = 0), nhưng mỗi hàng
+cho ra giá trị khác B=1. Truy tới tensor đầu tiên lệch: chính **mặt nạ nhân
+quả** (`/Concat_5` → `/Reshape_3` → `/Where_output_0`, lệch đúng 1,0 tức 0↔1 bị
+lật). Mask trong graph được dựng bằng `Shape`/`Reshape` **giả định batch = 1**,
+nên khi B>1 nó so sánh sai trục và đổi cả pattern attention.
+
+Kết luận: **không có đường tắt "sửa dim là batch được"**. Muốn batch thật phải
+export lại từ model torch với batch động + **attention mask là input**, rồi
+left-pad theo bucket và xử lý EOS từng hàng — đúng những gì
+`v3_turbo_serve/{batched_backbone,batched_acoustic,fused}.py` làm, và chúng cần
+torch/CUDA.
+
+### 5c. Kể cả batch được thì DirectML vẫn thua
+
+Ở B=32, decode trên DML là 7,0 ms/seq còn CPU là 2,5 ms/seq — **CPU batched
+nhanh hơn DML batched 2,8×**. DML chỉ thắng ở prefill (3,86×), mà prefill là
+~50 ms trên một đoạn vài chục giây audio, tức phần không đáng kể. Nên batch
+không cứu được DirectML; nó chỉ xác nhận lại §3.
+
+Ghi chú tái lập: cần gói `onnx` để sửa graph. Đã cài tạm vào env `tts-dml` rồi
+**gỡ và trả `protobuf` về 5.29.6** (onnx 1.23 đòi protobuf ≥ 6.31, xung đột với
+`grpcio-status` của env) — env đã về đúng trạng thái ban đầu. Script đo nằm ở
+`.tmp/` (scratch, không commit): `bench_decode_step.py`, `make_batched_onnx.py`,
+`patch_reshape.py`, `bench_batched_graphs2.py`, `check_rows.py`,
+`find_divergence.py`.
+
+## 6. Kết luận
 
 - Con số 50–91× là **CUDA-only**; muốn nó thì phải có NVIDIA + torch CUDA, máy
   này không có và không giả lập được.
 - Trên RX 6700 XT, DirectML là **đường chậm hơn**, không phải đường nhanh hơn:
   đừng bật `onnxruntime-directml` cho TTS.
+- Batch trên ONNX **không bật được bằng sửa graph**: mask nhân quả bị nướng ở
+  batch=1, sửa dim thì chạy nhưng ra số sai (và DML còn không chạy nổi graph
+  acoustic batched). Trần 4,5–6× trên CPU là thật nhưng chỉ tới được bằng cách
+  export lại model — không đáng so với việc thêm worker.
 - Đòn tăng tốc thực tế: **nhiều worker process** (gần tuyến tính tới 3 process
   đo được) và có thể thử `precision="int8"` (vieneu: nhanh ~3×/frame nhưng cần
   CPU VNNI để không méo tiếng) — chưa đo, chưa bật.
