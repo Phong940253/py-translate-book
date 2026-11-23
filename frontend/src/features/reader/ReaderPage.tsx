@@ -128,8 +128,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
   const total = meta?.total ?? 0;
   const items = chapterQuery.data?.items ?? [];
 
-  useReadingStats({ path, meta, chapter });
-
   // autoPlayRef: when set to true the reader will speakFrom(0) after the next chapter finishes loading
   const autoPlayRef = useRef(false);
   // The chapter whose document is actually inside the iframe. Auto-advance
@@ -169,6 +167,8 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     onPrevChapter: useCallback(() => jumpChapter(-1), [jumpChapter]),
     onEnd: useCallback(() => jumpChapter(1), [jumpChapter]),
   });
+
+  useReadingStats({ path, meta, chapter, playing: tts.state === "playing" });
 
   const { stateQuery } = useReaderSync({
     path,

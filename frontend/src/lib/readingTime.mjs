@@ -1,0 +1,41 @@
+// How many seconds of the last interval were actually spent reading.
+//
+// The reader used to credit every interval the tab was *visible*, so a reader
+// left open on a desk with nobody touching it accumulated time: a single chapter
+// showed 20+ minutes even though nobody had read a line. Two things have to be
+// true for time to count:
+//
+//  * the page is visible (a hidden tab is not being read);
+//  * something happened recently — a scroll, a key, a tap — or audio is playing.
+//    `IDLE_LIMIT_MS` is generous on purpose: reading a page of a long chapter
+//    without touching anything is normal, so the limit is measured from the last
+//    real interaction, not from the last flush.
+//
+// The interval itself is capped: a laptop that slept, a tab that was throttled,
+// or a clock jump must not arrive as one huge credit.
+
+/** Hard cap on a single credit, matching the server-side guard. */
+export const MAX_SECONDS_PER_TICK = 60;
+
+/** Silence after which the reader is assumed to have walked away. */
+export const IDLE_LIMIT_MS = 120_000;
+
+/**
+ * Seconds worth crediting for one interval.
+ * @param {{ now: number, tick: number, lastActivity: number, playing?: boolean }} state
+ * @returns {number} whole seconds, 0 when nothing should be credited
+ */
+export function creditSeconds({ now, tick, lastActivity, playing = false }) {
+  if (!Number.isFinite(now) || !Number.isFinite(tick)) return 0;
+  const since = (now - tick) / 1000;
+  if (!Number.isFinite(since) || since < 1) return 0; // shorter than a second
+  if (!playing) {
+    if (!Number.isFinite(lastActivity)) return 0;
+    if (now - lastActivity > IDLE_LIMIT_MS) return 0;
+    // Never credit more than the time since the last sign of life: the part of
+    // the interval before that belongs to nobody.
+    const alive = Math.max(0, (now - lastActivity) / 1000);
+    return Math.floor(Math.min(since, alive, MAX_SECONDS_PER_TICK));
+  }
+  return Math.floor(Math.min(since, MAX_SECONDS_PER_TICK));
+}

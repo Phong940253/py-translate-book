@@ -277,6 +277,15 @@ walk store.
   last_seen`, để sách đang dịch dở vẫn cập nhật được.
 - **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
   thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
+- **Thời gian đọc phải chứng minh được là đang đọc.** Đếm mọi interval khi tab
+  *visible* làm một chương hiện 20+ phút dù không ai đụng vào (tab mở trên bàn,
+  cửa sổ không focus vẫn `visible`). Điều kiện đủ giờ là: tab visible **và** có
+  dấu hiệu sống (`pointerdown`/`keydown`/`wheel`/`touchstart`/`scroll`/`focus`)
+  trong 120 s gần nhất, **hoặc** đang phát audio (`tts.state === "playing"` — nghe
+  là đọc). `lib/readingTime.mjs` tính số giây được cộng cho một interval và không
+  bao giờ cộng quá thời gian kể từ dấu hiệu sống cuối, cũng không quá 60 s
+  (laptop sleep / tab bị throttle không được đến như một cục).
+  `frontend/tests/reading-time.test.mjs`.
 - **Model KHÔNG nằm trong checkpoint signature**: đổi model giữa sách là quyết định
   về phần còn lại, không phải sách khác. Trước đây nó nằm trong signature nên job
   ở chương 345 resume bằng model khác bị coi là job mới: checkpoint bị bỏ (→ về
