@@ -453,14 +453,22 @@ def run_translation(
         checkpoint_signature["model"] = model
 
     if checkpoint_data:
-        signature_mismatch = any(
-            checkpoint_data.get(key) != value
+        # Name the field that differs: "signature mismatch" alone sent someone
+        # asking why a job at chapter 345 restarted at 1. It is almost always the
+        # model — that one is copied from the job, not from the config file.
+        changed = [
+            f"{key}: {checkpoint_data.get(key)!r} -> {value!r}"
             for key, value in checkpoint_signature.items()
-        )
-        if signature_mismatch:
+            if checkpoint_data.get(key) != value
+        ]
+        if changed:
             logging.warning(
-                "Checkpoint signature mismatch. Ignoring previous checkpoint at %s",
+                "Checkpoint signature mismatch (%s). Ignoring previous checkpoint at %s "
+                "- the job will start at chapter %s and the chapters already in the "
+                "output EPUB will be translated again.",
+                ", ".join(changed),
                 _checkpoint_file,
+                start,
             )
             checkpoint_data = {}
 
