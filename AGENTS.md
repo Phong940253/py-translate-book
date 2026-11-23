@@ -468,6 +468,18 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   đọc qua `stop()` (chỉ reset khi đổi chương) và `play()` dùng nó, panel đổi nhãn
   "Đọc chương" → "Tiếp tục". Test `frontend/tests/reader-tts-resume.e2e.mjs` (2):
   bỏ nhánh restore là fail (`played from 0s`), bỏ `resumeItemRef` là fail (`from=0`).
+  (3) lỗi thứ ba, user báo lại trên điện thoại: "tạm dừng lâu thì tiếp tục ở một
+  đoạn **ngẫu nhiên phía trước**", trong khi nút "Đoạn trước/Đoạn sau" vẫn đúng và
+  card trên thanh noti vẫn còn. Nguyên nhân: `pausedAtRef` chỉ giữ `{src, time}`,
+  nên khi phải sửa (fetch `?from=`) thì nó hỏi `currentItemRef` — mà card đã bị
+  đẩy lùi trong lúc pause, vì element đang giữ resource đã bị nhả vẫn phát
+  `timeupdate`/`durationchange` với `currentTime = 0`. Ba chỗ sửa: `pausedAtRef`
+  ghi thêm `item` (đoạn đang đọc lúc pause) và `resume()` ưu tiên nó; `onTime`
+  trong `useChapterBundle` **không cập nhật card khi `pausedRef`**; `stop()`
+  gán `resumeItemRef = currentItemRef` trước khi xoá (OS gửi `stop` giữa lúc pause
+  thì lần bấm play sau vẫn đúng đoạn). Test thứ 4 của
+  `reader-tts-resume.e2e.mjs` giả lập đúng cảnh này (nhả resource + `timeupdate`
+  với `currentTime = 0`) và đòi `?from=<đoạn đã pause>`.
 - **Bundle không *bắt đầu* đúng paragraph được hỏi thì nó không có paragraph đó.**
   Pre-render dừng trước cuối chương (hoặc một đoạn không render được, ví dụ dòng chỉ
   có `……`), nên `items[]` của cache thiếu đoạn đích; lúc đó *cả server* (`_items`

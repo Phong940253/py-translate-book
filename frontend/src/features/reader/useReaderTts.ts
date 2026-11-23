@@ -147,7 +147,10 @@ export function useReaderTts({
   // Playhead at the moment of a pause. A pause long enough for the browser to
   // drop the media resource comes back with `currentTime === 0`, and `play()`
   // then restarts the chapter from its first second.
-  const pausedAtRef = useRef<{ src: string; time: number } | null>(null);
+  // It also records *which paragraph* was being read: a resume that has to fetch
+  // a fresh file must ask for that paragraph, not for whatever the card happens
+  // to say after the resource was dropped (see `pause`).
+  const pausedAtRef = useRef<{ src: string; time: number; item: number | null } | null>(null);
   // The media resource was released while it sat paused (`emptied`): the saved
   // playhead means nothing any more, the element will start at 0.
   const droppedRef = useRef(false);
@@ -244,6 +247,11 @@ export function useReaderTts({
   }, [frameRef]);
 
   const stop = useCallback(() => {
+    // Keep the paragraph that was being read: the lock screen can send `stop`
+    // during a pause (or the OS reclaims the session), and the next press of
+    // play must continue there instead of at the paragraph the session opened
+    // with — which is what made "tiếp tục" jump backwards after a long pause.
+    resumeItemRef.current = currentItemRef.current ?? resumeItemRef.current;
     tokenRef.current += 1;
     abortInflight();
     pausedRef.current = false;
@@ -266,7 +274,11 @@ export function useReaderTts({
     if (!audio || state !== "playing") return;
     pausedRef.current = true;
     droppedRef.current = false;
-    pausedAtRef.current = { src: audio.currentSrc || audio.src, time: audio.currentTime };
+    pausedAtRef.current = {
+      src: audio.currentSrc || audio.src,
+      time: audio.currentTime,
+      item: currentItemRef.current ?? resumeItemRef.current,
+    };
     audio.pause();
     setState("paused");
   }, [state]);
@@ -280,7 +292,11 @@ export function useReaderTts({
     const dropped = droppedRef.current;
     pausedAtRef.current = null;
     droppedRef.current = false;
-    const item = () => currentItemRef.current ?? resumeItemRef.current;
+    // Not `currentItemRef`: while the element sat with a released resource the
+    // card can drift backwards (its position is computed from a `currentTime`
+    // that has just been reset to 0). The paragraph recorded at pause time is the
+    // only one we know the reader was actually listening to.
+    const item = () => saved?.item ?? currentItemRef.current ?? resumeItemRef.current;
 
     // The resource was released while it sat paused, so the playhead of that
     // file is gone and asking it to seek is a request the browser may quietly

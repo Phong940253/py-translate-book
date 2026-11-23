@@ -81,6 +81,7 @@ async function openReader(browser, t) {
     window.__playFrom = [];
     window.__dropPlayhead = false;
     window.__refuseSeek = false;
+    window.__releaseOnPause = false;
     HTMLMediaElement.prototype.pause = function (...args) {
       const wasPlaying = !this.paused;
       const result = pause.apply(this, args);
@@ -91,6 +92,16 @@ async function openReader(browser, t) {
               this.currentTime = 0;
             } catch {
               // ignore: the point is to simulate the loss
+            }
+            if (window.__releaseOnPause) {
+              // A long enough pause releases the resource outright: the element
+              // fires `emptied` and the next play() has no playhead at all.
+              this.removeAttribute("src");
+              this.load();
+              // A released resource also reports a zero playhead to whoever is
+              // listening, which is what walked the paragraph card backwards.
+              this.dispatchEvent(new Event("timeupdate"));
+              this.dispatchEvent(new Event("durationchange"));
             }
             if (window.__refuseSeek) {
               // Android Chrome comes back non-seekable and swallows the write
@@ -328,4 +339,40 @@ test("a phone that refuses the seek still continues at the paused paragraph", as
   const from = Number((bundles[bundles.length - 1].match(/[?&]from=(\d+)/) || [])[1]);
   assert.equal(from, 2, `the repair did not ask for paragraph 2 (asked for ${from}): ${bundles.join(" ")}`);
   assert.equal(await cardText(page), PARAGRAPHS[1].slice(0, 20), "the card is still on the paused paragraph");
+});
+
+// A pause long enough that the browser releases the media resource (Android Chrome
+// after ~30 s, iOS under memory pressure) while the lock-screen card is still
+// showing the book: the element fires `emptied`, `currentTime` is 0, and the card
+// used to walk back to an earlier paragraph — so "tiếp tục" continued from there
+// instead of from the paragraph the reader paused on.
+test("a pause long enough to release the resource resumes at the paused paragraph", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, requests } = await openReader(browser, t);
+  await startReading(page);
+  await waitForCard(page, PARAGRAPHS[1].slice(0, 20));
+
+  await page.evaluate(() => {
+    window.__dropPlayhead = true;
+    window.__releaseOnPause = true;
+  });
+  await page.getByLabel("Tạm dừng đọc").first().click();
+  await page.waitForTimeout(1500);
+  assert.equal(await cardText(page), PARAGRAPHS[1].slice(0, 20), "the card must not move while paused");
+
+  requests.length = 0;
+  await page.getByLabel("Tiếp tục đọc").first().click();
+  await page.waitForTimeout(2500);
+
+  const asked = requests
+    .filter((url) => !url.includes("meta=1"))
+    .map((url) => Number((url.match(/[?&]from=(\d+)/) || [])[1]))
+    .filter((n) => Number.isFinite(n));
+  assert.ok(
+    asked.includes(2),
+    `resume did not ask for the paused paragraph (asked for from=${asked.join(", ") || "nothing"})`,
+  );
+  assert.ok(!asked.includes(0) && !asked.includes(1), `resume restarted earlier (from=${asked.join(", ")})`);
+  await waitForCard(page, PARAGRAPHS[1].slice(0, 20));
 });

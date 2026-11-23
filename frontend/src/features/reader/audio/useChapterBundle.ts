@@ -192,6 +192,13 @@ export function useChapterBundle({
         let lastIndex = -1;
         const onTime = () => {
           if (token !== tokenRef.current) return;
+          // Paused: the element may be sitting on a released resource whose
+          // `currentTime` is 0, which would walk the card back to the top of the
+          // chapter and make "tiếp tục" resume from there.
+          // Paused: the element may be sitting on a released resource whose
+          // `currentTime` is 0, which would walk the card back to the top of the
+          // chapter and make "tiếp tục" resume from there.
+          if (pausedRef.current) return;
           const found = cardIndex({
             items,
             byBytes,
