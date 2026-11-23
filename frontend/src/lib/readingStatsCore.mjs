@@ -288,3 +288,80 @@ export function mergeReadingStats(stats, remote) {
   }
   return { ...stats, days, books };
 }
+
+// --- Outlier repair -------------------------------------------------------
+//
+// The idle bug credited every interval while a tab was visible, so single
+// chapters ended up with time nobody spent reading them. Chapters are the only
+// place that detail still exists (the server keeps aggregates), so the repair is
+// winsorisation at load time:
+//
+//   * a chapter is judged against its own book, never across books — a 50-chapter
+//     book and a 900-chapter one have different chapter lengths;
+//   * the fence is `max(2 × median, Q3 + 3 × IQR)`: the IQR rule catches a real
+//     tail, the median rule keeps a genuinely long chapter (a book whose chapters
+//     are uniform has a tiny IQR, and trimming it to Q3 would punish reading);
+//   * a book with fewer than SANITIZE_MIN_SAMPLE timed chapters has no
+//     distribution to judge against, so it is left alone;
+//   * a trimmed chapter keeps its time at the fence rather than being deleted:
+//     the chapter was read, only the clock was wrong.
+
+export const SANITIZE_MIN_SAMPLE = 5;
+
+export function quantile(sorted, q) {
+  if (!sorted.length) return 0;
+  const pos = (sorted.length - 1) * q;
+  const low = Math.floor(pos);
+  const high = Math.ceil(pos);
+  if (low === high) return sorted[low];
+  return sorted[low] + (sorted[high] - sorted[low]) * (pos - low);
+}
+
+/** Upper bound for one chapter's seconds in a book, 0 when there is no sample. */
+export function chapterFence(values) {
+  const sorted = values.filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+  if (sorted.length < SANITIZE_MIN_SAMPLE) return 0;
+  const iqrFence = quantile(sorted, 0.75) + 3 * (quantile(sorted, 0.75) - quantile(sorted, 0.25));
+  const medianFence = 2 * quantile(sorted, 0.5);
+  return Math.round(Math.max(iqrFence, medianFence));
+}
+
+/**
+ * Trim chapters that can only exist because time was credited while nobody was
+ * reading, and drop the same seconds from the book and day totals.
+ * @returns {{ stats: object, removed: Array<{path: string, chapter: string, from: number, to: number}> }}
+ */
+export function sanitizeStats(stats) {
+  const removed = [];
+  for (const [path, chapters] of Object.entries(stats.chapters || {})) {
+    const entries = Object.entries(chapters || {});
+    const fence = chapterFence(entries.map(([, value]) => Number(value?.seconds)));
+    if (!fence) continue;
+    let excess = 0;
+    for (const [chapter, value] of entries) {
+      const seconds = Number(value?.seconds);
+      if (!Number.isFinite(seconds) || seconds <= fence) continue;
+      excess += seconds - fence;
+      value.seconds = fence;
+      removed.push({ path, chapter, from: seconds, to: fence });
+    }
+    const book = stats.books?.[path];
+    if (book && excess > 0) {
+      book.seconds = Math.max(0, Math.round((Number(book.seconds) || 0) - excess));
+    }
+  }
+  // A day cannot hold more time than every book has taken in total. The same bug
+  // inflated the daily keys, and the book total is the only bound that needs no
+  // invention: if the days add up to more, they are scaled down together.
+  const bookTotal = Object.values(stats.books || {}).reduce(
+    (sum, book) => sum + (Number(book?.seconds) || 0),
+    0,
+  );
+  const days = Object.values(stats.days || {});
+  const dayTotal = days.reduce((sum, day) => sum + (Number(day?.seconds) || 0), 0);
+  if (bookTotal > 0 && dayTotal > bookTotal) {
+    const scale = bookTotal / dayTotal;
+    for (const day of days) day.seconds = Math.round((Number(day.seconds) || 0) * scale);
+  }
+  return { stats, removed };
+}

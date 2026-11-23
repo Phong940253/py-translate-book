@@ -8,6 +8,7 @@ import {
   emptyStats,
   markChapterVisit as applyVisit,
   normalizeStats,
+  sanitizeStats,
   type ChapterStat,
   type ReadingBook,
   type ReadingDay,
@@ -24,7 +25,13 @@ const DEVICE_KEY = "v2.readingDevice";
 function load(): ReadingStats {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
-    return normalizeStats(raw) ?? emptyStats();
+    const stats = normalizeStats(raw) ?? emptyStats();
+    // Outlier repair runs on every load (it is idempotent): chapters inflated by
+    // the old idle bug are trimmed to the book's own fence, and the next push
+    // replaces the inflated totals on the server.
+    const { stats: clean, removed } = sanitizeStats(stats);
+    if (removed.length) save(clean);
+    return clean;
   } catch {
     return emptyStats();
   }

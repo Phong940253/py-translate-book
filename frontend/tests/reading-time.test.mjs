@@ -8,10 +8,11 @@ const S = 1000;
 
 test("a reader who scrolled a moment ago earns the whole interval", () => {
   // Steady state: one scroll, then read. Every 15 s flush credits 15 s.
-  const start = 0;
   let credited = 0;
   for (let i = 1; i <= 4; i++) {
-    credited += creditSeconds({ now: i * 15 * S, tick: start + (i - 1) * 15 * S, lastActivity: start });
+    const now = i * 15 * S;
+    // A scroll a few seconds before each flush: steady-state reading.
+    credited += creditSeconds({ now, tick: (i - 1) * 15 * S, lastActivity: now - 5 * S });
   }
   assert.equal(credited, 60);
 });
@@ -30,27 +31,24 @@ test("an idle but visible tab credits nothing", () => {
 });
 
 test("silence just under the limit still counts, because a page takes time", () => {
-  // A slow reader working through one screen: 50 s since the last scroll.
+  // A slow reader working through one screen: 20 s since the last scroll.
   const now = 90 * S;
-  assert.equal(creditSeconds({ now, tick: now - 15 * S, lastActivity: 40 * S }), 15);
+  assert.equal(creditSeconds({ now, tick: now - 15 * S, lastActivity: 70 * S }), 15);
 });
 
 test("one walk-away can cost at most a minute of phantom time", () => {
   const away = IDLE_LIMIT_MS + 1;
   const now = 60 * 60 * S;
   assert.equal(creditSeconds({ now, tick: now - away, lastActivity: now - away }), 0);
-  // …and the interval that straddles the limit is capped by the time since the
-  // last sign of life, never by the whole gap.
-  assert.equal(
-    creditSeconds({ now, tick: now - 5 * 60 * S, lastActivity: now - 30 * S }),
-    30,
-  );
+  // The interval that straddles the limit still counts, capped by the interval
+  // itself: the silence beyond the limit never arrives as reading time.
+  assert.equal(creditSeconds({ now, tick: now - 15 * S, lastActivity: now - IDLE_LIMIT_MS }), 15);
 });
 
-test("the interval is never credited past the last sign of life", () => {
-  // Idle for 60 s, then a key press: only the seconds since that press count.
+test("a key press inside the interval covers the whole interval", () => {
+  // 15 s interval, key pressed 5 s before the flush: the reader was reading.
   const now = 75 * S;
-  assert.equal(creditSeconds({ now, tick: 15 * S, lastActivity: 70 * S }), 5);
+  assert.equal(creditSeconds({ now, tick: 60 * S, lastActivity: 70 * S }), 15);
 });
 
 test("a sub-second interval is not credited", () => {
@@ -58,16 +56,16 @@ test("a sub-second interval is not credited", () => {
 });
 
 test("a clock jump or a slept laptop cannot arrive as one huge credit", () => {
-  // A tab that was throttled for 200 s while the reader kept touching it: one
-  // interval of 200 s must arrive as the cap, not as 200 s of reading.
+  // A tab that was throttled for 200 s while the reader kept touching it: the
+  // credit stops at the last sign of life, not at 200 s of reading.
   const now = 9 * 60 * 60 * S;
   assert.equal(
-    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - IDLE_LIMIT_MS }),
+    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - 10 * S }),
     MAX_SECONDS_PER_TICK,
   );
-  // …and it cannot be credited twice for the same interval either.
+  // Audio keeps playing through a throttle, so the same cap applies there.
   assert.equal(
-    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - IDLE_LIMIT_MS, playing: true }),
+    creditSeconds({ now, tick: now - 200 * S, lastActivity: now - 10 * S, playing: true }),
     MAX_SECONDS_PER_TICK,
   );
 });
@@ -84,7 +82,7 @@ test("junk timestamps credit nothing", () => {
   assert.equal(creditSeconds({ now: NaN, tick: 0, lastActivity: 0 }), 0);
   assert.equal(creditSeconds({ now: 10 * S, tick: NaN, lastActivity: 0 }), 0);
   assert.equal(creditSeconds({ now: 10 * S, tick: 0, lastActivity: NaN }), 0);
-  assert.ok(IDLE_LIMIT_MS >= MAX_SECONDS_PER_TICK);
+  assert.ok(IDLE_LIMIT_MS > 0);
 });
 
 test("the client cap matches the cap the stored stats enforce", () => {

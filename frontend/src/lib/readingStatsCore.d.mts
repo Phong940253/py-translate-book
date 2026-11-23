@@ -69,6 +69,13 @@ export const MAX_SECONDS_PER_TICK: number;
 export function emptyStats(): ReadingStats;
 export function dayKey(timestamp: number): string;
 export function normalizeStats(raw: unknown): ReadingStats;
+export const SANITIZE_MIN_SAMPLE: number;
+export function quantile(sorted: number[], q: number): number;
+export function chapterFence(values: number[]): number;
+export function sanitizeStats(stats: ReadingStats): {
+  stats: ReadingStats;
+  removed: Array<{ path: string; chapter: string; from: number; to: number }>;
+};
 export function applySession(stats: ReadingStats, book: SessionBook, now: number): ReadingStats;
 export function applyReading(stats: ReadingStats, input: ReadingInput, now: number): ReadingStats;
 export function applyChapterRead(stats: ReadingStats, path: string, now: number): ReadingStats;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, BookOpen, ChevronRight, Clock3, Flame, ListTree, RotateCcw, TimerReset, Trash2, TrendingUp } from "lucide-react";
 import {
   bestDay,
@@ -46,7 +46,13 @@ export function StatisticsPage() {
   // phone and a desktop can share one chart. localhost with no sync yet just
   // keeps the local numbers.
   const remote = useQuery({ queryKey: ["reading-stats"], queryFn: getReadingStatsRemote, staleTime: 30_000 });
-  useEffect(() => { void pushReadingStats(local); }, [local]);
+  const queryClient = useQueryClient();
+  // The merge below takes the larger of the two copies per day/book, so a device
+  // that has just cleaned its own numbers would keep seeing the old inflated ones
+  // from the server until the next refetch. Push, then refetch.
+  useEffect(() => {
+    void pushReadingStats(local).then(() => queryClient.invalidateQueries({ queryKey: ["reading-stats"] }));
+  }, [local, queryClient]);
   const stats = useMemo(() => mergeReadingStats(local, remote.data), [local, remote.data]);
   const days = useMemo(() => dayWindow(stats, period), [period, stats]);
   const sum = totals(days);

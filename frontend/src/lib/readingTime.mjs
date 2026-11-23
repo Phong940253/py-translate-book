@@ -26,7 +26,7 @@ export const MAX_SECONDS_PER_TICK = 60;
  * quietly earns it. 60 s is a screen of text for a slow reader, and a minute of
  * phantom time is the worst a single absence can cost.
  */
-export const IDLE_LIMIT_MS = 60_000;
+export const IDLE_LIMIT_MS = 30_000;
 
 /**
  * Seconds worth crediting for one interval.
@@ -39,11 +39,11 @@ export function creditSeconds({ now, tick, lastActivity, playing = false }) {
   if (!Number.isFinite(since) || since < 1) return 0; // shorter than a second
   if (!playing) {
     if (!Number.isFinite(lastActivity)) return 0;
+    // A sign of life inside the interval means the reader was here for all of it
+    // (the interval is 15 s; there is nothing finer to divide it by). Longer
+    // silence than the limit credits nothing at all, so the worst a walk-away can
+    // cost is one limit's worth of phantom time, and only once.
     if (now - lastActivity > IDLE_LIMIT_MS) return 0;
-    // Never credit more than the time since the last sign of life: the part of
-    // the interval before that belongs to nobody.
-    const alive = Math.max(0, (now - lastActivity) / 1000);
-    return Math.floor(Math.min(since, alive, MAX_SECONDS_PER_TICK));
   }
   return Math.floor(Math.min(since, MAX_SECONDS_PER_TICK));
 }
