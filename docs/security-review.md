@@ -110,11 +110,23 @@ Sửa: từ chối `base_url`/webhook trỏ tới loopback, link-local (`169.254
 `10.*`, `172.16-31.*`, `192.168.*`, `.internal`; hoặc chỉ cho phép đặt trong
 `config.yaml` sửa tay.
 
-## F7 — Tốn CPU (low)
+## F7 — Tốn CPU (low) — ĐÃ ĐÓNG
 
 `/api/library/scan`, `/api/library/search?q=`, `/api/tts/cache/start`,
 `/api/tts/stream`, upload 64 MB: không giới hạn tần suất. Khi đã có token (F1) và
 LAN-only thì rủi ro thấp; nếu publish thì cần rate limit.
+
+Đã thêm `webui/rate_limit.py` (cửa sổ trượt trong RAM, một process):
+
+| Rule | Trần | Khoá theo |
+|---|---|---|
+| `login` | 5 lần / 5 phút | IP (`remote_addr`) |
+| `write` | 120 lần / 60 giây | IP |
+| `tts` | 180 lần / 60 giây | IP |
+
+`POST /api/auth/login` trả **429 + `Retry-After`**; lần bị từ chối **vẫn được ghi**
+nên spam tiếp tục bị khoá, còn đăng nhập thành công thì xoá bộ đếm của IP đó.
+Test: `tests/test_auth.py::test_six_attempts_are_too_many`.
 
 ## Đã kiểm tra và không thấy lỗi
 
@@ -143,7 +155,7 @@ cuộc tấn công nó chặn):
 | F5 | `_job_paths_error()` cho tạo job và PATCH: `input` phải là `.epub` có thật, `output` phải là `.epub` trong thư mục cho phép (`PROJECT_ROOT`, temp, `PYTB_JOB_ROOTS`), `config_path` là `.yaml`, rules là `.json` | input `win.ini` → 400, output `C:\Windows\evil.epub` → 400, job thường → 201 |
 | F6 | `_guard_endpoints()` chạy trước mọi lần lưu config: link-local/metadata luôn bị chặn; loopback/RFC1918 chỉ được giữ nếu **đã** có trong config (Ollama/webai), thêm mới thì bị từ chối trừ khi `PYTB_ALLOW_PRIVATE_ENDPOINTS=1` | `169.254.169.254` → 400, `10.1.2.3` mới → 400, `127.0.0.1:8080` đang dùng → 200 |
 
-F7 (rate limit) vẫn để ngỏ — chỉ cần khi publish thật.
+F7 (rate limit) đã đóng bằng `webui/rate_limit.py` (xem trên).
 
 Kiểm chứng trên server thật sau khi vá: `images traversal 404`, `download config
 400`, `job id delete 400`, `cross-site post 403`, trong khi thư viện/reader/job
@@ -159,7 +171,8 @@ khi đặt biến môi trường — mặc định app vẫn như cũ để khô
 1. F2 + F3 + F5 (đường dẫn): một helper `safe_path()` dùng chung, ba route dùng nó.
 2. F1 (token) + F4 (`Sec-Fetch-Site`): cùng một `before_request`.
 3. F6 (chặn SSRF) — danh sách địa chỉ nội bộ.
-4. F7 (rate limit) chỉ cần khi publish thật.
+4. F7 đã đóng (`webui/rate_limit.py`). Còn lại: đăng nhập nhiều người —
+   xem `docs/login-plan.md` (§ đã thực hiện: LAN = chủ, ngoài LAN = reader).
 
 Sau khi sửa: xoay lại (rotate) các API key trong `config.yaml` nếu app từng được
 mở ra ngoài loopback trước bản vá.

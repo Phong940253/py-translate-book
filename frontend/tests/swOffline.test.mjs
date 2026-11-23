@@ -12,7 +12,22 @@ test("the downloaded-book cache survives activation and the LRU budget", () => {
 });
 
 test("the shell cache version changed so installed workers update", () => {
-  assert.match(sw, /const CACHE = "pytb-app-v1"/);
+  // Bump this whenever the shell changes; an installed worker keeps the old copy
+  // until the name changes, and activate() deletes whatever is not listed.
+  assert.match(sw, /const CACHE = "pytb-app-v2"/);
+});
+
+test("installing caches the hashed assets, not just the html", () => {
+  // The first page load happens before the worker controls it, so its JS/CSS are
+  // never seen by the fetch handler: without reading index.html the first offline
+  // reload is an empty page.
+  assert.ok(sw.includes("precacheShell"), "the worker does not precache the shell");
+  assert.ok(/matchAll\(.*assets/.test(sw), "the precache does not look for built assets");
+});
+
+test("chapter audio is cached, and only a bounded number of bundles", () => {
+  assert.ok(sw.includes("/api/tts/chapter-audio"), "audio is skipped by the worker");
+  assert.match(sw, /const AUDIO_KEEP = \d+/);
 });
 
 test("content matching covers every read endpoint the reader uses", () => {

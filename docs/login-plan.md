@@ -160,3 +160,14 @@ riêng là đủ.
 - 6 lần sai mật khẩu → 429.
 - Cookie sống qua restart server (session trong file, không trong RAM).
 - e2e: 3 kịch bản như §7.5; đăng xuất xong back button không vào lại được.
+
+## 10. Trạng thái thực hiện
+
+Đã xong (commit `2e3ce07` + bản này): `pytb/users.py`, `webui/auth.py`,
+`webui/rate_limit.py`, vai trò trong `guards.py`, `/login`, `useSession()`,
+lọc nav theo vai trò, khối "Tài khoản" trong `/settings` (tạo owner đầu tiên,
+tạo/xoá reader, đổi mật khẩu, đăng xuất), test `tests/test_users.py` (8),
+`tests/test_auth.py` (10), e2e `frontend/tests/auth-roles.e2e.mjs` (3).
+
+Còn lại: `README` mục "Ai được làm gì" cho người dùng cuối; nếu muốn siết thêm thì
+`PYTB_LAN_RANGES` + VLAN cho WiFi khách (xem §9).

@@ -114,9 +114,10 @@ $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 
 # frontend: build vào webui/static/app/ rồi test
 cd frontend && npx tsc --noEmit && npm run build
-node --test frontend/tests/*.test.mjs        # 85 unit test, phải timeout vì node hay treo
+node --test --test-force-exit frontend/tests/*.test.mjs   # 115 unit test, ~0,4 s
 npx vite preview --port 4173 --strictPort    # cho e2e Playwright
-node --test --test-concurrency=4 frontend/tests/*.e2e.mjs  # 76 test / 74 pass / 2 fail, ~150 s
+node --test --test-force-exit --test-concurrency=4 frontend/tests/*.e2e.mjs
+# 81 test / 80 pass / 1 skip, wall 85 s (đo 2026-11). Không dùng `timeout`.
 # (2 fail = AudioLines; xem §11)
 
 # smoke server mới (KHÔNG đụng cổng 5000)
@@ -237,7 +238,15 @@ walk store.
 - **Port 5000 trả code cũ** → mọi smoke test dùng 5058.
 - **Playwright**: `waitUntil: "networkidle"` không bao giờ settle → dùng
   `domcontentloaded` + `waitForSelector`; `serviceWorkers: "block"`.
-- **`node --test` treo** sau khi in kết quả → luôn `timeout 240 node --test …`.
+- **`node --test` không tự thoát** (Playwright để lại handle mở nên event loop không
+  rỗng → process in xong kết quả rồi ngồi im; bọc `timeout` chỉ làm bạn *chờ* đủ số
+  giây đó). Dùng `--test-force-exit` (Node ≥ 22): thoát ngay sau khi test xong.
+  Cùng lý do, **process nền phải nhả hết fd**: `nohup <cmd> </dev/null >log 2>&1 &
+  disown` — nếu process nền còn giữ stdout của shell thì lệnh của agent *không bao
+  giờ trả về*, dù lệnh foreground đã xong (đo: giữ pipe = treo, nhả hết = 0,05 s).
+- **Chạy `node --test frontend/tests/*.test.mjs` từ `frontend/` cho ra 0 test trong
+  im lặng** (glob không khớp, Node coi path không tồn tại là "không có test"). Luôn
+  chạy từ repo root.
 - **Test patch module global**: tách module xong, `mock.patch("x.CONST")` phải trỏ
   module **sở hữu** hằng số, không phải shim. Tương tự `reader.os` (patch
   `os.walk` để đếm số lần duyệt store) là thứ shim phải re-export.

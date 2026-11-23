@@ -23,6 +23,7 @@ import { cn } from "../lib/cn";
 import { copy } from "../lib/copy";
 import { readerHref } from "../lib/lastBook";
 import { useTheme } from "../lib/theme";
+import { useSession } from "../features/auth/useSession";
 import { t } from "../lib/i18n";
 
 type NavItemDef = {
@@ -72,6 +73,14 @@ const moreNav: NavItemDef[] = [
   { to: "/settings", label: copy.nav.appearance, icon: Settings2 },
 ];
 
+/** Destinations that belong to the owner: job queue, keys, config editors. */
+const OWNER_ONLY = new Set(["/jobs", "/jobs/new", "/jobs/:id", "/illustrations", "/keys", "/config", "/config/settings"]);
+
+/** A reader gets the content pages; the controls belong to the owner. */
+function forRole(items: NavItemDef[], isOwner: boolean): NavItemDef[] {
+  return isOwner ? items : items.filter((item) => !OWNER_ONLY.has(item.to));
+}
+
 function NavItem({ item, compact = false }: { item: NavItemDef; compact?: boolean }) {
   const Icon = item.icon;
   return (
@@ -94,7 +103,7 @@ function NavItem({ item, compact = false }: { item: NavItemDef; compact?: boolea
   );
 }
 
-function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+function MoreSheet({ open, onOpenChange, isOwner }: { open: boolean; onOpenChange: (open: boolean) => void; isOwner: boolean }) {
   const { theme, cycleTheme } = useTheme();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -113,7 +122,7 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open:
             </Dialog.Close>
           </div>
           <nav className="grid grid-cols-2 gap-2" aria-label={t("Điều hướng khác")}>
-            {moreNav.map((item) => (
+            {forRole(moreNav, isOwner).map((item) => (
               <Dialog.Close asChild key={item.to}>
                 <NavLink
                   to={item.to}
@@ -154,6 +163,10 @@ function MoreSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open:
 export function AppShell() {
   const { theme, cycleTheme } = useTheme();
   const [moreOpen, setMoreOpen] = useState(false);
+  // Readers get the library, the reader and their statistics; the controls are
+  // the owner's. The server refuses the writes either way — this only keeps a
+  // reader from walking into dead ends.
+  const { isOwner } = useSession();
 
   return (
     <div className="min-h-dvh bg-bg text-ink">
@@ -175,13 +188,13 @@ export function AppShell() {
         </div>
 
         <nav className="mt-7 space-y-1" aria-label={t("Điều hướng chính")}>
-          {primaryNav.map((item) => <NavItem key={item.to} item={item} />)}
+          {forRole(primaryNav, isOwner).map((item) => <NavItem key={item.to} item={item} />)}
         </nav>
 
         <div className="mt-7">
           <p className="px-3 text-xs font-semibold uppercase tracking-[0.16em] text-faint">Cấu hình</p>
           <nav className="mt-2 space-y-1" aria-label="Cấu hình">
-            {configNav.map((item) => <NavItem key={item.to} item={item} />)}
+            {forRole(configNav, isOwner).map((item) => <NavItem key={item.to} item={item} />)}
           </nav>
         </div>
 
@@ -234,7 +247,7 @@ export function AppShell() {
 
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label={t("Điều hướng di động")}>
         <div className="grid grid-cols-5 gap-0.5 px-1.5 py-1.5">
-          {mobileNav.map((item) => <NavItem key={item.to} item={item} compact />)}
+          {forRole(mobileNav, isOwner).map((item) => <NavItem key={item.to} item={item} compact />)}
           <button
             type="button"
             onClick={() => setMoreOpen(true)}
@@ -246,7 +259,7 @@ export function AppShell() {
           </button>
         </div>
       </nav>
-      <MoreSheet open={moreOpen} onOpenChange={setMoreOpen} />
+      <MoreSheet open={moreOpen} onOpenChange={setMoreOpen} isOwner={isOwner} />
     </div>
   );
 }
