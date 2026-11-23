@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   LibraryBig,
   ListChecks,
+  Mic,
   Music2,
   PlusCircle,
   Settings2,
@@ -39,6 +40,7 @@ const primaryNav: NavItemDef[] = [
   { to: "/library", label: copy.nav.library, icon: LibraryBig },
   { to: "/illustrations", label: copy.nav.illustrations, icon: ImageIcon },
   { to: "/music", label: copy.nav.music, icon: Music2 },
+  { to: "/voices", label: copy.nav.voices, icon: Mic },
   { to: "/statistics", label: copy.nav.statistics, icon: ChartNoAxesCombined },
 ];
 
@@ -65,6 +67,7 @@ const mobileNav: NavItemDef[] = [
  */
 const moreNav: NavItemDef[] = [
   { to: "/jobs", label: "Tất cả job", icon: ListChecks },
+  { to: "/voices", label: copy.nav.voices, icon: Mic },
   { to: "/illustrations", label: copy.nav.illustrations, icon: ImageIcon },
   { to: "/statistics", label: copy.nav.statistics, icon: ChartNoAxesCombined },
   { to: "/keys", label: copy.nav.keys, icon: KeyRound },
@@ -74,7 +77,7 @@ const moreNav: NavItemDef[] = [
 ];
 
 /** Destinations that belong to the owner: job queue, keys, config editors. */
-const OWNER_ONLY = new Set(["/jobs", "/jobs/new", "/jobs/:id", "/illustrations", "/keys", "/config", "/config/settings"]);
+const OWNER_ONLY = new Set(["/jobs", "/jobs/new", "/jobs/:id", "/illustrations", "/voices", "/keys", "/config", "/config/settings"]);
 
 /** A reader gets the content pages; the controls belong to the owner. */
 function forRole(items: NavItemDef[], isOwner: boolean): NavItemDef[] {

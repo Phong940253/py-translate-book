@@ -1,5 +1,6 @@
 """Read-aloud: text splitting, the disk cache, the warm engine and pre-render."""
 
+from . import voicestore
 from .cache import TTSChapterCache, _AUDIO_EXT, _CACHE_VER, _INDEX_EXT
 from .split import (
     _AUTO_CHARS_FOR_THREE,
@@ -28,4 +29,5 @@ __all__ = [
     "TTSEngine",
     "split_for_tts",
     "split_for_tts_seg",
+    "voicestore",
 ]

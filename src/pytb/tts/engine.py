@@ -10,6 +10,7 @@ import time
 from collections import OrderedDict
 
 from ..checkpoint import checkpoint_info
+from .voices import PREFERRED_VOICE, CustomVoiceMixin
 from .cache import (
     TTSChapterCache,
     _AUDIO_EXT,
@@ -39,7 +40,6 @@ from .split import (
 )
 
 
-_PREFERRED_VOICE = "Ngọc Huyền"
 
 class SynthSlot:
     """One engine instance plus the lock that serializes calls on it.
@@ -55,7 +55,7 @@ class SynthSlot:
         self.sr = float(sr)
         self.lock = lock or threading.Lock()
 
-class TTSEngine:
+class TTSEngine(CustomVoiceMixin):
     """Lazy VieNeu-TTS wrapper: warm-up in a thread, serialized synthesis."""
 
     def __init__(self, cache_dir=None):
@@ -116,33 +116,39 @@ class TTSEngine:
 
         return Vieneu()
 
+    def _preset_voice_entries(self, tts) -> list:
+        """The built-in voices, shaped for the API and the voice picker."""
+        voices = []
+        for desc, vid in tts.list_preset_voices():
+            info = tts._preset_voices.get(vid) or {}
+            voices.append(
+                {
+                    "id": vid,
+                    # preset key = short name ("Hải Đăng"); the first element
+                    # is the marketing line ("⭐ Hải Đăng — Nam · Bắc · …")
+                    "label": vid or desc,
+                    "desc": desc,
+                    "gender": info.get("gender"),
+                    "region": info.get("region"),
+                    "style": info.get("style"),
+                    "custom": False,
+                }
+            )
+        return voices
+
     def _load(self):
         started = time.time()
         try:
             tts = self._build_tts()
-            voices = []
-            for desc, vid in tts.list_preset_voices():
-                info = tts._preset_voices.get(vid) or {}
-                voices.append(
-                    {
-                        "id": vid,
-                        # preset key = short name ("Hải Đăng"); the first element
-                        # is the marketing line ("⭐ Hải Đăng — Nam · Bắc · …")
-                        "label": vid or desc,
-                        "desc": desc,
-                        "gender": info.get("gender"),
-                        "region": info.get("region"),
-                        "style": info.get("style"),
-                    }
-                )
+            voices = self._preset_voice_entries(tts) + self._custom_voice_entries(tts)
             with self._state_lock:
                 self._tts = tts
                 self._synth_factory = self._build_tts
                 self.voices = voices
                 available_ids = {item["id"] for item in voices}
                 self.default_voice = (
-                    _PREFERRED_VOICE
-                    if _PREFERRED_VOICE in available_ids
+                    PREFERRED_VOICE
+                    if PREFERRED_VOICE in available_ids
                     else tts._default_voice or (voices[0]["id"] if voices else None)
                 )
                 self.load_seconds = round(time.time() - started, 1)
@@ -248,6 +254,9 @@ class TTSEngine:
                 logging.warning("TTS pre-render: extra engine failed: %s", e)
                 return None
             slot = SynthSlot(tts, getattr(tts, "sample_rate", _SAMPLE_RATE))
+            # A fresh engine has the presets only: pre-render with a cloned voice
+            # would otherwise fail on a worker that never heard of it.
+            self._custom_voice_entries(tts)
             self._slots[index - 1] = slot
             return slot
 

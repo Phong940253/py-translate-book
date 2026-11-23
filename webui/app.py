@@ -67,6 +67,7 @@ from webui.books import (
     get_cover,
 )
 from webui.music import music_bp
+from webui.voices import voices_bp
 from webui.auth import bp as auth_bp
 import webui.reader as reader
 import webui.library_db as library_db
@@ -131,6 +132,7 @@ def create_app() -> Flask:
     guards.install(app)
     register_all(app)
     app.register_blueprint(music_bp)
+    app.register_blueprint(voices_bp)
     app.register_blueprint(auth_bp)
     app.extensions["pytb"] = {"registry": registry, "library": LIBRARY, "services": services}
     return app

@@ -24,6 +24,7 @@ const NewJobPage = lazy(() => import("./features/jobs/NewJobPage").then((mod) =>
 const LibraryPage = lazy(() => import("./features/library/LibraryPage").then((mod) => ({ default: mod.LibraryPage })));
 const IllustrationsPage = lazy(() => import("./features/illustrations/IllustrationsPage").then((mod) => ({ default: mod.IllustrationsPage })));
 const MusicPage = lazy(() => import("./features/music/MusicPage").then((mod) => ({ default: mod.MusicPage })));
+const VoicesPage = lazy(() => import("./features/voices/VoicesPage").then((mod) => ({ default: mod.VoicesPage })));
 const MusicPlayer = lazy(() => import("./features/music/MusicPlayer").then((mod) => ({ default: mod.MusicPlayer })));
 const KeysPage = lazy(() => import("./features/config/KeysPage").then((mod) => ({ default: mod.KeysPage })));
 const ConfigSettingsPage = lazy(() => import("./features/config/ConfigSettingsPage").then((mod) => ({ default: mod.ConfigSettingsPage })));
@@ -84,6 +85,7 @@ export default function App() {
                         <Route path="library" element={<LibraryPage />} />
                         <Route path="illustrations" element={<IllustrationsPage />} />
                         <Route path="music" element={<MusicPage />} />
+                        <Route path="voices" element={<VoicesPage />} />
                         <Route path="keys" element={<KeysPage />} />
                         <Route path="config/settings" element={<ConfigSettingsPage />} />
                         <Route path="config" element={<AdvancedConfigPage />} />

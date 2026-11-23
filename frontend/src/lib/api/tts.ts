@@ -7,7 +7,7 @@
 
 import { request } from "./http";
 
-export type TtsVoice = { id: string; label?: string; gender?: string; region?: string };
+export type TtsVoice = { id: string; label?: string; gender?: string; region?: string; custom?: boolean };
 
 export type TtsStatus = {
   state: string;
@@ -68,6 +68,34 @@ export type TtsChapterCacheStatus = {
 
 export function getTtsStatus() {
   return request<TtsStatus>("/api/tts/voices");
+}
+
+/** A voice cloned from a clip the user recorded (see pytb/tts/voicestore.py). */
+export type CustomVoice = {
+  id: string;
+  label: string;
+  seconds: number;
+  sample_rate: number;
+  bytes: number;
+  created: number;
+};
+
+export function getCustomVoices() {
+  return request<{ voices: CustomVoice[] }>("/api/tts/voices/custom");
+}
+
+/** Upload the reference clip; the server clones and enrols it in one call. */
+export function addCustomVoice(file: File, name: string) {
+  const body = new FormData();
+  body.append("file", file);
+  body.append("name", name);
+  return request<{ voice: CustomVoice }>("/api/tts/voices/custom", { method: "POST", headers: {}, body });
+}
+
+export function deleteCustomVoice(id: string) {
+  return request<{ removed: CustomVoice }>(`/api/tts/voices/custom/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
 /** One cached chapter as a single seekable MP3 (see webui/tts_audio.py). */

@@ -38,10 +38,12 @@ src/pytb/                DOMAIN — tuyệt đối không import flask
   rules/                 text (thuần chữ) · store (file+tên) · prompt · analysis
   global_rules.py        shim tái xuất `rules/`
   tts/                   split · cache (bundle + SQLite manifest) · engine (Vieneu ONNX)
+                         voicestore + voices = giọng clone từ file người dùng
   segmenter.py           đánh số segment + parse output
   calque.py              bắt Hán-Việt "đọc theo âm" (sai nghĩa)
   engines/               adapter model (openai-compatible, gemini, webai…)
 webui/                   LỚP WEB (Flask) — nơi duy nhất được import flask
+  voices.py               blueprint /api/tts/voices/custom (giọng tự tạo)
   app.py                 170 dòng: create_app() + guard + register_all()
   api/                   blueprint: jobs library reader books config misc (+music)
   guards.py safepaths.py outbound.py runtime.py services.py links.py
@@ -161,6 +163,7 @@ turn bằng mỗi kế hoạch.
 | Luật tên nhân vật / pinyin | `src/pytb/rules/*`, `src/pytb/calque.py` | `test_global_rules.py`, `test_hanviet_calque.py`, `test_rules_cleanup.py` |
 | Chia segment / parse output | `src/pytb/segmenter.py` | `test_segments.py`, `tools/qa/scan_segment_markers.py` |
 | TTS / cache audio | `src/pytb/tts/{split,cache,engine}.py` | `test_tts_cache_manifest.py`, `test_tts_prerender.py`, `test_webui_tts_*.py` |
+| Giọng đọc tự tạo (clone) | `src/pytb/tts/{voicestore,voices}.py`, `webui/voices.py`, `frontend/src/features/voices/` | `test_tts_voicestore.py`, `test_webui_tts_voices.py`, `voices-clip.test.mjs` |
 | Đọc EPUB, mục lục, chương | `webui/reader_{page,book}.py` | `test_webui_reader.py` |
 | Vị trí đọc / highlight | `webui/reader_{state,anns}.py` | `test_webui_reader.py` |
 | Thư viện (grid, lọc, index) | `webui/{books,library_db}.py` | `test_library_index.py`, `test_webui_library.py` |
@@ -384,6 +387,12 @@ walk store.
   được scale lại — một ngày không thể dài hơn toàn bộ sách. Chương bị cắt **giữ
   lại** (đã đọc thật, chỉ đồng hồ sai), không bị xoá.
   `frontend/tests/reading-stats-sanitize.test.mjs`.
+- **Mã giọng clone phải chứa digest của đoạn thu** (`custom-<slug>-<blake2b[:8]>`):
+  cache audio key theo mã giọng, nên ghi đè cùng mã bằng đoạn thu mới = phát lại
+  audio của giọng cũ. Tạo lại cùng tên với clip khác ⇒ mã mới, giọng cũ bị gỡ.
+  `cache/voices/` cố ý nằm **ngoài** `cache/tts/`. Engine phụ (worker pre-render)
+  là instance mới nên `_extra_slot` phải enrol lại giọng clone, không thì
+  pre-render bằng giọng clone lỗi. Chi tiết: `docs/tts-custom-voices.md`.
 - **Model KHÔNG nằm trong checkpoint signature**: đổi model giữa sách là quyết định
   về phần còn lại, không phải sách khác. Trước đây nó nằm trong signature nên job
   ở chương 345 resume bằng model khác bị coi là job mới: checkpoint bị bỏ (→ về
@@ -643,12 +652,12 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: sau animation Phase 1+2 (`docs/ui-animations.md` §12) là fix resume
-  (`pytb.runner._run_proc` import tương đối) + reader search bỏ trần 200 hit.
-- Entry bundle: `index-*.js` **384,48 kB / gzip 124,50** (sau khi tách `lib/api`);
-  `motion-features-*.js` 101,04 / **34,33 gzip** (deferred). Trước khi có motion:
-  365,97 / 115,40; trước P1 frontend: 411,33 / 130,40.
-- Test: **695 OK, 1 skip**. Frontend: **96 unit OK**, `tsc` + `vite build` sạch,
+- HEAD: tab **Giọng đọc** (`/voices`) — clone giọng từ file người dùng
+  (`docs/tts-custom-voices.md`), sau fix resume + reader search bỏ trần 200 hit.
+- Entry bundle: `index-*.js` **436,78 kB / gzip 140,35** (login + tab giọng đọc);
+  `VoicesPage-*.js` chỉ **10,06 / 3,88 gzip** vì route lazy;
+  `motion-features-*.js` 101,03 / **34,35 gzip** (deferred).
+- Test: **723 OK, 1 skip**. Frontend: **122 unit OK**, `tsc` + `vite build` sạch,
   e2e **77 test / 74 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

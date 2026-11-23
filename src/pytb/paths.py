@@ -93,6 +93,9 @@ LIBRARY_DB_PATH = os.path.join(CACHE_DIR, "library.sqlite3")
 READING_STATS_PATH = os.path.join(CACHE_DIR, "reading_stats.json")
 #: Accounts and sessions for the WebUI login (see pytb/users.py).
 USERS_PATH = os.path.join(CACHE_DIR, "users.json")
+#: Cloned read-aloud voices (reference clip + manifest). Deliberately outside
+#: ``cache/tts``: clearing the rendered-audio cache must not delete the voices.
+VOICES_DIR = _prefer("PYTB_VOICES_DIR", data_path("voices"), None)
 
 MUSIC_DIR = _prefer("PYTB_MUSIC_DIR", data_path("music"), os.path.join(PROJECT_ROOT, "music"))
 ILLUSTRATION_DIR = _prefer(

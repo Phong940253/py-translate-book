@@ -78,6 +78,8 @@ API_PATHS: dict[str, tuple[str, ...]] = {
         "/api/tts/cache/stop",
         "/api/tts/stream",
         "/api/tts/voices",
+        "/api/tts/voices/custom",
+        "/api/tts/voices/custom/<voice_id>",
     ),
     "config": (
         "/api/config",

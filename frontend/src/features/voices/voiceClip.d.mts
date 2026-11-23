@@ -1,0 +1,10 @@
+export const MAX_CLIP_BYTES: number;
+export const MIN_CLIP_SECONDS: number;
+export const MAX_CLIP_SECONDS: number;
+export const MAX_NAME_CHARS: number;
+export const PREVIEW_TEXT: string;
+export function clipError(file: { name: string; size: number } | null | undefined): string | null;
+export function nameError(name: string | null | undefined): string | null;
+export function formatSeconds(seconds: number): string;
+export function formatCreated(created: number): string;
+export function sortVoices<T extends { label?: string }>(voices: T[] | null | undefined): T[];

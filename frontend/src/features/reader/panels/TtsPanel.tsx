@@ -108,7 +108,7 @@ export function TtsPanel({
               {!tts.voices.length ? <option value="">{t("Đang tải giọng…")}</option> : null}
               {tts.voices.map((voice) => (
                 <option key={voice.id} value={voice.id}>
-                  {voice.label || voice.id}{voice.gender ? ` · ${voice.gender}` : ""}{voice.region ? ` · ${voice.region}` : ""}
+                  {voice.label || voice.id}{voice.custom ? ` · ${t("của bạn")}` : ""}{voice.gender ? ` · ${voice.gender}` : ""}{voice.region ? ` · ${voice.region}` : ""}
                 </option>
               ))}
             </select>
