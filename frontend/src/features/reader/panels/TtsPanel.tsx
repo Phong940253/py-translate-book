@@ -17,6 +17,11 @@ import { ReaderPanel } from "../ReaderPanel";
 import * as Dialog from "@radix-ui/react-dialog";
 import { t } from "../../../lib/i18n";
 
+/** Short label so the list says how much of the library it is showing. */
+function trackCount(count: number) {
+  return `${count} bài`;
+}
+
 export function TtsPanel({
   ttsOpen,
   setTtsOpen,
@@ -319,7 +324,7 @@ export function TtsPanel({
 
           <section>
             <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> {t("Nhạc nền")}</h3>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Music2 className="h-4 w-4 text-accent" /> {t("Nhạc nền")}{tracks.length ? <span className="text-xs font-normal text-faint">{trackCount(tracks.length)}</span> : null}</h3>
               <div className="flex items-center gap-3">
                 <button
                   className={cn(
@@ -343,8 +348,10 @@ export function TtsPanel({
               </div>
             ) : <p className="mt-2 text-xs text-muted">{t("Chưa chọn bài. Mở thư viện nhạc để phát dưới giọng đọc.")}</p>}
             {tracks.length ? (
-              <div className="mt-2 max-h-36 space-y-1 overflow-y-auto">
-                {tracks.slice(0, 8).map((item) => (
+              <div className="mt-2 max-h-44 space-y-1 overflow-y-auto pr-1">
+                {/* Every track: the list scrolls, so an eight-item cap only hid
+                    the rest of the library behind "Quản lý". */}
+                {tracks.map((item) => (
                   <button key={item.id} className={cn("flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs", item.id === track?.id ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-ink")} onClick={() => playTrack(item)}>
                     <Music2 className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{item.title}</span>
                   </button>
