@@ -286,6 +286,20 @@ walk store.
   last_seen`, để sách đang dịch dở vẫn cập nhật được.
 - **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
   thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
+- **Quét bundle bị cắt cụt bằng `tools/tts/scan_cut_pieces.py`** (không có text
+  trong manifest → phải mở `cache/tts/<xx>/<sha>.json` và dựng lại piece từ chương
+  trong EPUB; `audio` trong bảng `chapter` là đường dẫn **tương đối + dấu `\`**).
+  Ngưỡng tuyệt đối `RATE` s/âm tiết: trung vị của cả hai sách là **0,16**; mẩu
+  bị cắt nằm ở 0,06–0,11 (vd "Năm 2007," chỉ 0,80 s = đúng cap 10 frame). Mẩu cắt
+  cụt có thời lượng **không phụ thuộc độ dài chữ** mà bằng cap → đừng so với
+  "0,7 × độ dài câu" (bắt nhầm cả tiêu đề chương, 0,80 s là bình thường với
+  "Chương 359:").
+- **Xoá bundle là hành động phải render lại được**: `tools/tts/rerender_cut_chapters.py
+  --workers 3`. Máy này **hay hết pagefile** (commit limit) — ONNX ném
+  `MemoryError: Unable to allocate 48.0 MiB` dù RAM còn 12 GB; `OPENBLAS_NUM_THREADS`
+  không cứu được, phải đóng bớt process (server 5000 giữ ~4,5 GB) hoặc tăng
+  pagefile. `TTSEngine.ensure_warm()` trả về **ngay** (load ở thread nền) nên phải
+  chờ `state == "ready"` trước `start_cache`, nếu không: `tts not ready (state=loading)`.
 - **Có account không có nghĩa là mở cổng.** `guards._lan_only` chỉ cho request
   ngoài LAN khi `WEBUI_PUBLIC=1` hoặc `PYTB_ALLOW_REMOTE=1`; mặc định vẫn 403 cho
   mọi path (kể cả `/health`). Từng làm sai: cho phép ngoài LAN ngay khi
