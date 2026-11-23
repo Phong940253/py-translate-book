@@ -51,7 +51,7 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
 crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
 frontend/                React + Vite (UI duy nhất)
-tests/                   594 test unittest (KHÔNG phải pytest)
+tests/                   695 test unittest (KHÔNG phải pytest)
 var/                     runtime data (git-ignored): jobs/, cache/, books/
 data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.txt
 ```
@@ -99,7 +99,7 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
 PY=/c/Users/phong/.conda/envs/translate-book/python.exe   # Windows + git-bash
 cd /f/learning/py-translate-book
 
-# test toàn bộ (613 OK, 1 skip là mức bình thường)
+# test toàn bộ (695 OK, 1 skip là mức bình thường)
 $PY -m unittest
 
 # một module test
@@ -202,13 +202,50 @@ turn bằng mỗi kế hoạch.
    dịch trả tiền cho những chữ đó.
 4. **Dựng EPUB** — `crawler/to_epub.py`: mỗi chương 1 XHTML (`h2` + `p`),
    metadata `zh`, nav do ebooklib sinh.
-5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta}.py`,
+5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta,fill_from_deqixss}.py`,
    `tools/purge_decoy.py` (chạy **trước** khi fill), `tools/fanqie/{decode_fq,qa_fanqie}.py`,
    `tools/epub/*`.
 6. **Vào thư viện** → `webui/books.py` + `library_db` index → card trên UI → job dịch.
 
 Nguyên tắc: **`raw/*.txt` là sự thật**; `chapters.json`/`progress.json` chỉ là chỉ
 mục; EPUB luôn dựng lại được (`--rebuild-only`) nên mọi sửa chữa nhắm vào raw.
+
+### 7b. Mirror bỏ cả một khối chương (đã xảy ra: `data/511279`)
+
+ixdzs8.com có lần trả TOC **thiếu hẳn 12 chương** (`data/511279`: ordernum 343 =
+第343章, ordernum 344 = 第356章). Triệu chứng: `ordernum` liên tục nhưng **số trong
+tiêu đề nhảy**, và tiêu đề chương gốc không xuất hiện ở đâu cả. Cách kiểm:
+
+```bash
+$PY - <<'EOF'  # số chương có trong tiêu đề vs ordernum
+import json, re
+ch = json.load(open("data/<bid>/chapters.json", encoding="utf-8"))["chapters"]
+nums = [int(m.group(1)) for c in ch if (m := re.match(r"第\s*(\d+)\s*章", c["title"]))]
+print(len(ch), len(nums), max(nums), sorted(set(range(1, max(nums)+1)) - set(nums)))
+EOF
+```
+
+Với 511279 kết quả là `thiếu 344…355`; đối chiếu QQ阅读 / 8book / 愛尋書 thì
+`第356章 被消音的枪声` trùng khớp nội dung `raw/0344.txt` ⇒ thiếu chương thật, không
+phải lệch nhãn. Bù bằng hai bước:
+
+```bash
+# 1. tải 12 chương (deqixss: trang 346 chứa cả 346+347, script tự tách theo (本章完))
+$PY tools/mirrors/fill_from_deqixss.py fetch --aid 438 --plan .tmp/fill.json --stage .tmp/fill
+$PY tools/mirrors/fill_from_deqixss.py apply --workdir data/511279 --stage .tmp/fill --insert-at 344
+$PY -m crawler.crawl --bid 511279 --rebuild-only
+
+# 2. bản dịch đang neo theo số cũ ⇒ dựng lại trên EPUB nguồn mới
+$PY tools/epub/realign_translated.py --source data/511279/<book>.epub \
+    --translated <book>.epub.translated.epub --insert-at 344 --count 12
+```
+
+Hệ quả **phải xử lý cùng lượt**, không thì reader hiện bản dịch lệch 12 chương
+(im lặng, sai chữ): `*.checkpoint.json` (`last_completed_chapter` +12,
+`to_chapter` = số chương mới), `*.reader.json`/`*.ann.json` nếu số chương ≥ mốc
+chèn, và manifest TTS (`cache/tts/cache.sqlite3`, cột `ch`) — cache audio key theo
+**số chương**, không theo nội dung. `realign_translated.py` để 12 chương mới ở
+dạng tiếng Trung (chưa có bản dịch) thay vì im lặng hiện sai chương.
 
 ---
 
@@ -611,7 +648,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **384,48 kB / gzip 124,50** (sau khi tách `lib/api`);
   `motion-features-*.js` 101,04 / **34,33 gzip** (deferred). Trước khi có motion:
   365,97 / 115,40; trước P1 frontend: 411,33 / 130,40.
-- Test: **668 OK, 1 skip**. Frontend: **96 unit OK**, `tsc` + `vite build` sạch,
+- Test: **695 OK, 1 skip**. Frontend: **96 unit OK**, `tsc` + `vite build` sạch,
   e2e **77 test / 74 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
