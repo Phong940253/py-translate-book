@@ -28,6 +28,11 @@ class AuthTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         rate_limit.reset()
         self.addCleanup(rate_limit.reset)
+        # Remote access is opt-in (the config holds API keys); these tests are
+        # about what a remote visitor may do *once the owner has opened it*.
+        env = mock.patch.dict(os.environ, {"PYTB_ALLOW_REMOTE": "1"})
+        env.start()
+        self.addCleanup(env.stop)
         self.app = create_app()
         self.client = self.app.test_client()
 
@@ -60,9 +65,21 @@ class AuthTest(unittest.TestCase):
             response = self.request("PUT" if path.endswith("state") else "POST", path, addr=PUBLIC, json={})
             self.assertNotEqual(response.status_code, 403, f"{path} was refused to a reader")
 
-    def test_an_anonymous_outsider_is_refused_before_accounts_exist(self):
-        # No users.json: the app is still LAN-only, exactly as before this change.
-        self.assertEqual(self.request("GET", "/api/library/items", addr=PUBLIC).status_code, 403)
+    def test_having_accounts_does_not_open_the_port(self):
+        """Remote access is a decision, not a side effect of creating a user.
+
+        config.yaml holds provider API keys and scanners knock on this port, so
+        the old "outside clients never get an answer" stays the default even
+        once accounts exist. PYTB_ALLOW_REMOTE=1 (or WEBUI_PUBLIC=1) is how the
+        owner says "let people sign in from outside"."""
+        users.create_user("chủ", "bí mật 123", users.OWNER)
+        with mock.patch.dict(os.environ, {"PYTB_ALLOW_REMOTE": ""}):
+            for path in ("/health", "/api/library/items", "/api/auth/me"):
+                r = self.request("GET", path, addr=PUBLIC)
+                self.assertEqual(r.status_code, 403, f"{path} answered a stranger")
+
+        with mock.patch.dict(os.environ, {"WEBUI_PUBLIC": "1"}):
+            self.assertEqual(self.request("GET", "/health", addr=PUBLIC).status_code, 200)
 
     def test_login_grants_the_account_role_and_logout_ends_it(self):
         users.create_user("chủ", "bí mật 123", users.OWNER)

@@ -470,6 +470,59 @@ class TtsStreamTests(WebUITestCase):
         expected = reader._to_wav([[0.0] * int(48000 * 0.72)], 48000)
         self.assertEqual(wav, expected)
 
+    def test_a_number_does_not_look_like_a_repeated_phrase(self):
+        """Chapter 116 of 都重生了谁谈恋爱啊 lost "mãi mãi".
+
+        The piece reads "Mong 208 sẽ tồn tại mãi mãi," — ten syllables, of which
+        the three characters "208" are four ("hai trăm lẻ tám"). Counting them
+        as three characters made a normal 2,6 s render look like a model repeat,
+        and the retry cap (built from *words*, so "208" contributed none) cut the
+        tail off: the reader heard "sẽ tồn tại, mong…".
+        """
+        from webui import reader
+
+        piece = "“Mong 208 sẽ tồn tại mãi mãi,"
+        self.assertEqual(reader._spoken_units(piece), 10)
+        self.assertFalse(reader._suspects_extra_copy(piece, 2.60))
+        # a real doubled read is still caught
+        self.assertTrue(reader._suspects_extra_copy(piece, 3.90))
+        # ten syllables is too long for the short-clause cap, so no truncation
+        self.assertIsNone(reader._retry_frame_cap(piece))
+
+    def test_the_number_piece_is_not_retried_with_a_truncating_cap(self):
+        """The retry that ate "mãi mãi", reproduced with the measured seconds.
+
+        Under the old guard the piece was "suspect" at its true 2,6 s and the
+        retry went out with a 21-frame cap, which lands at ~1,4 s: the audio
+        stopped after "tồn tại". With the number counted as speech the piece is
+        not suspect at all — one honest render, nothing to cut.
+        """
+        from webui import reader
+
+        piece = "“Mong 208 sẽ tồn tại mãi mãi,"
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                secs = 2.60 if max_new_frames is None else 1.40
+                return [0.0] * int(48000 * secs)
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(stub.calls, [None])          # no capped retry at all
+        self.assertEqual(wav, reader._to_wav([[0.0] * int(48000 * 2.60)], 48000))
+
     def test_tts_guard_flags_only_overrun_audio(self):
         from webui import reader
 

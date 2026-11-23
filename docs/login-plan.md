@@ -169,5 +169,10 @@ lọc nav theo vai trò, khối "Tài khoản" trong `/settings` (tạo owner đ
 tạo/xoá reader, đổi mật khẩu, đăng xuất), test `tests/test_users.py` (8),
 `tests/test_auth.py` (10), e2e `frontend/tests/auth-roles.e2e.mjs` (3).
 
+**Remote là opt-in**: có account **không** tự mở cổng ra internet (config.yaml giữ
+API key của provider; scanner vẫn gõ cửa). Muốn truy cập từ ngoài LAN phải bật
+`PYTB_ALLOW_REMOTE=1` (hoặc `WEBUI_PUBLIC=1` như cũ). Không bật thì mọi request
+ngoài LAN trả 403 như trước, kể cả `/health`.
+
 Còn lại: `README` mục "Ai được làm gì" cho người dùng cuối; nếu muốn siết thêm thì
 `PYTB_LAN_RANGES` + VLAN cho WiFi khách (xem §9).

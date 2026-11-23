@@ -142,15 +142,18 @@ def _lan_only():
 
     Internet scanners knock on port 5000 already (their TLS handshakes log as 400
     "Bad request version"), so the public internet is refused until the owner
-    says otherwise: either WEBUI_PUBLIC=1 (a tunnel/VPN of their own) or at least
-    one account in users.json. In both cases the request still only gets a
-    *role* — an anonymous outsider is a reader, never an owner.
+    says otherwise. Having accounts is *not* permission: the config file holds
+    provider API keys, so a server that one day gains a user must not silently
+    become reachable from the internet. Two explicit opt-ins: WEBUI_PUBLIC=1
+    (the existing tunnel/VPN switch) or PYTB_ALLOW_REMOTE=1 ("let people sign in
+    from outside"). Once open, an anonymous outsider is only a reader — never an
+    owner.
     """
     if os.environ.get("WEBUI_PUBLIC") == "1":
         return
-    if _is_lan(request.remote_addr or ""):
+    if os.environ.get("PYTB_ALLOW_REMOTE") == "1":
         return
-    if user_store.configured():
+    if _is_lan(request.remote_addr or ""):
         return
     abort(403)
 

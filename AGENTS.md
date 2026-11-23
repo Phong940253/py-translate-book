@@ -286,6 +286,16 @@ walk store.
   last_seen`, để sách đang dịch dở vẫn cập nhật được.
 - **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
   thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
+- **Có account không có nghĩa là mở cổng.** `guards._lan_only` chỉ cho request
+  ngoài LAN khi `WEBUI_PUBLIC=1` hoặc `PYTB_ALLOW_REMOTE=1`; mặc định vẫn 403 cho
+  mọi path (kể cả `/health`). Từng làm sai: cho phép ngoài LAN ngay khi
+  `users.json` tồn tại → `test_webui_pages.test_public_clients_are_403` đỏ, tức
+  chỉ cần tạo một user là server tự lộ ra internet (config.yaml có API key).
+- **`_suspects_extra_copy`/`_retry_frame_cap` phải đếm chữ số theo âm tiết.** Số
+  "208" đọc là "hai trăm lẻ tám" (4 âm tiết, không phải 3 ký tự và không phải 0
+  từ). Đếm sai thì một câu có số bị coi là "model đọc lặp" → retry với cap quá nhỏ
+  → **mất chữ** (chương 116 của 都重生了谁谈恋爱啊: nghe "sẽ tồn tại" thay vì "sẽ tồn
+  tại mãi mãi"). Cap an toàn là ~0,2 s/âm tiết; quá 6 âm tiết thì không cap.
 - **Đăng nhập: LAN = chủ, ngoài LAN = reader** (`docs/login-plan.md`). `guards.py`
   quyết định vai trò (`g.role`) **trước** mọi thứ khác; nó nhận LAN bằng
   `remote_addr` + dải viết tường minh `10/8, 172.16/12, 192.168/16, fc00::/7`

@@ -86,13 +86,54 @@ _SILENCE_SEC_PER_CHAR = 0.05   # reading pace for unreadable text
 
 _SILENCE_MIN = 0.4             # even a single "？" holds the line briefly
 
+_DIGIT_RUN = re.compile(r"\d+")
+
+def _digits_spoken(run: str) -> int:
+    """Syllables a digit run takes when read out loud.
+
+    "208" is not three characters of speech: a chapter about the class 208 says
+    "hai trăm lẻ tám" (four syllables), and "2024" is read as a year."""
+    n = len(run)
+    if n == 1:
+        return 1
+    if n == 2:
+        return 2
+    if n == 3:
+        return 4
+    return n + 2
+
+def _spoken_units(part: str) -> int:
+    """Syllables the model has to pronounce (Vietnamese is ~1 per word)."""
+    units, pos = 0, 0
+    part = part or ""
+    for m in _DIGIT_RUN.finditer(part):
+        units += len(re.findall(r"[^\W\d_]+", part[pos:m.start()], re.UNICODE))
+        units += _digits_spoken(m.group())
+        pos = m.end()
+    units += len(re.findall(r"[^\W\d_]+", part[pos:], re.UNICODE))
+    return units
+
+def _spoken_chars(part: str) -> int:
+    """Character count with every digit run expanded to its spoken form.
+
+    The guard below uses seconds-per-character, so a run of digits that reads
+    as four syllables while occupying three characters makes a perfectly normal
+    render look like a repeat. Chapter 116 of 都重生了谁谈恋爱啊 ("Mong 208 sẽ tồn
+    tại mãi mãi") lost its last two words that way."""
+    part = part or ""
+    extra = 0
+    for m in _DIGIT_RUN.finditer(part):
+        spoken = {1: 3, 2: 8}.get(len(m.group()), 5 * len(m.group()))
+        extra += spoken - len(m.group())
+    return len(part) + extra
+
 def _suspects_extra_copy(part: str, seconds: float) -> bool:
     """True when *seconds* of audio for *part* is long enough that the model
     very likely repeated a phrase the text does not repeat (extra copy ≈
     +0.9–1.3 s). Used to re-synthesize a suspect piece once."""
     if seconds <= 0:
         return False
-    expected = max(len(part) * _GUARD_SEC_PER_CHAR + _GUARD_OVERHEAD,
+    expected = max(_spoken_chars(part) * _GUARD_SEC_PER_CHAR + _GUARD_OVERHEAD,
                    _GUARD_FLOOR)
     return seconds > expected
 
@@ -108,10 +149,10 @@ def _retry_frame_cap(part: str):
     pieces alone.  ``None`` means "not short enough to cap" — longer text
     keeps the normal retry path.
     """
-    words = len(re.findall(r"[^\W\d_]+", part or "", re.UNICODE))
-    if not words or words > 6:
+    units = _spoken_units(part)
+    if not units or units > 6:
         return None
-    return max(10, min(24, 3 * words + 3))
+    return max(10, min(24, 3 * units + 3))
 
 def _infer_with_cap(tts, part: str, voice, max_new_frames):
     """``tts.infer`` with an optional frame cap.

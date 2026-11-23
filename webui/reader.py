@@ -112,6 +112,7 @@ from pytb.tts import (  # noqa: E402,F401  (re-export)
     _SILENCE_MIN,
     _SILENCE_SEC_PER_CHAR,
     _retry_frame_cap,
+    _spoken_units,
     _suspects_extra_copy,
     _to_wav,
     _CACHE_VER,
