@@ -8,6 +8,9 @@
                           fall back to the downloaded book when offline
    - state writes      -> network; a failed save is stashed in the book cache so
                           the next GET resumes the reading position offline
+   - TTS chapter audio -> cache-first in pytb-tts-v1 (bounded), so a chapter
+                          that was listened to once can be heard offline; its
+                          meta request stays network-first
    - other APIs        -> network; polite JSON 503 while offline
    - navigation        -> network first, cached shell while offline
 
@@ -15,16 +18,34 @@
    never evicted by activate() nor by the KEEP budget — books leave only
    through the library's offline manager. */
 
-const CACHE = "pytb-app-v1";
+const CACHE = "pytb-app-v2";
 const OFFLINE = "pytb-v2-offline";
+const AUDIO = "pytb-tts-v1";
 const KEEP = 160;
+/* Every cached chapter bundle is an hour of speech: keep a handful, not all of
+   them, so a long book cannot fill the phone's quota. */
+const AUDIO_KEEP = 24;
 const ASSET_RX = /^\/(assets\/|icon-|favicon|cover-placeholder)/;
 const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/(books\/preview|books\/cover|reader\/chapter)\?|\/api\/library(\?|$)/;
+
+/* The shell is one HTML file plus content-hashed JS/CSS. The hashes are only
+   known at build time, so the worker reads them out of index.html while
+   installing: without this the very first offline reload shows an empty page,
+   because assets fetched before the worker took control were never cached (the
+   registration happens after `load`). */
+async function precacheShell(cache) {
+  const response = await fetch("/", { cache: "no-store" });
+  const html = await response.clone().text();
+  await cache.put("/", response);
+  const urls = new Set(["/manifest.webmanifest"]);
+  for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) urls.add(match[1]);
+  await Promise.allSettled([...urls].map((url) => cache.add(url)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll(["/", "/manifest.webmanifest"]))
+      .then(precacheShell)
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
@@ -34,7 +55,9 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(
-        keys.filter((key) => key !== CACHE && key !== OFFLINE).map((key) => caches.delete(key)),
+        keys
+          .filter((key) => key !== CACHE && key !== OFFLINE && key !== AUDIO)
+          .map((key) => caches.delete(key)),
       ))
       .then(() => self.clients.claim())
   );
@@ -128,6 +151,50 @@ async function stashStateWrite(request) {
   }
 }
 
+/* Chapter audio is one long MP3 per paragraph run: cache the whole file and answer
+   later range requests with it. A browser that asked for `Range: bytes=…` still
+   plays a 200 with the full body — it just cannot seek inside it, which is the
+   right trade for listening offline. */
+async function audioResponse(request) {
+  const cache = await caches.open(AUDIO);
+  const hit = await cache.match(request.url);
+  if (hit) return hit;
+  let response;
+  try {
+    response = await fetch(request);
+  } catch {
+    return offlineJson();
+  }
+  if (response.status === 206) return response; // partial: nothing worth keeping
+  if (response.status !== 200) return response;
+  const copy = response.clone();
+  cache.put(request.url, copy)
+    .then(() => cache.keys())
+    .then((keys) => {
+      if (keys.length > AUDIO_KEEP) cache.delete(keys[0]);
+    })
+    .catch(() => { /* quota: the response is still valid */ });
+  return response;
+}
+
+/* The meta request decides which paragraphs are in the file; while online it must
+   be current, offline the cached copy is better than nothing. */
+async function audioMeta(request) {
+  try {
+    const response = await fetch(request);
+    if (response.ok) {
+      const copy = response.clone();
+      caches.open(AUDIO)
+        .then((cache) => cache.put(request.url, copy))
+        .catch(() => { /* quota */ });
+    }
+    return response;
+  } catch {
+    const hit = await (await caches.open(AUDIO)).match(request.url);
+    return hit || offlineJson();
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
@@ -146,6 +213,11 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.method !== "GET") return;
+
+  if (url.pathname === "/api/tts/chapter-audio") {
+    event.respondWith(url.searchParams.get("meta") === "1" ? audioMeta(request) : audioResponse(request));
+    return;
+  }
   if (url.pathname.startsWith("/api/tts") || url.pathname.startsWith("/api/music")) return;
 
   if (ASSET_RX.test(url.pathname)) {
@@ -173,7 +245,16 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request).catch(async () => (await caches.match("/")) || offlineHtml())
+      fetch(request)
+        .then((response) => {
+          // Every route renders the same shell: keep the newest copy for offline.
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put("/", copy)).catch(() => { /* quota */ });
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match("/")) || offlineHtml())
     );
     return;
   }

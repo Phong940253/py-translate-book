@@ -277,6 +277,15 @@ walk store.
   last_seen`, để sách đang dịch dở vẫn cập nhật được.
 - **`_refresh_user_fields_from_disk` phải merge *từng cặp*, không thay cả map**:
   thay cả map đã xoá luôn relation vừa merge khi process khác chạm file.
+- **PWA: precache shell phải đọc hash từ `index.html`.** `webui/static/app/sw.js`
+  (`frontend/public/sw.js`) cài đặt khi `load`, tức là lượt tải đầu **không** do
+  worker kiểm soát — asset đã tải trước đó không bao giờ vào cache, và lần offline
+  đầu tiên ra trang trắng. `precacheShell` fetch `/`, lấy mọi `/assets/…` trong
+  HTML rồi `cache.add`, và mỗi lượt navigate thành công ghi đè bản `/` mới nhất.
+  Audio TTS: `/api/tts/chapter-audio` cache-first trong `pytb-tts-v1` (giới hạn 24
+  bundle), `?meta=1` network-first; request có `Range` vẫn nhận 200 nguyên file
+  (không seek được khi offline — đúng ý đổi lại). Sách vẫn phải được "tải về
+  offline" từ thư viện (`pytb-v2-offline`) trước khi đọc offline.
 - **Thời gian đọc phải chứng minh được là đang đọc.** Đếm mọi interval khi tab
   *visible* làm một chương hiện 20+ phút dù không ai đụng vào (tab mở trên bàn,
   cửa sổ không focus vẫn `visible`). Điều kiện đủ giờ là: tab visible **và** có
