@@ -30,6 +30,7 @@ from tests.web_support import (  # noqa: F401  (shared fixtures)
     _make_epub_with_cover,
     _PNG,
     _SubprocSlowEngine,
+    _fake_take,
 )
 
 
@@ -401,19 +402,21 @@ class TtsCacheTests(WebUITestCase):
 
         from webui import reader
 
-        eng, _stub, _tmp = self._disk_engine(stamp=0.5)
+        eng, _stub, _tmp = self._disk_engine()
         eng.note_chapter("book.epub", 1)
         text = "Một câu đủ dài để kiểm tra nén."
         eng.synthesize(text, voice="v1")
         path = eng.disk._base("v1", "book.epub", 1) + ".mp3"
         self.assertTrue(os.path.isfile(path))
-        # 0.5 s of float32 samples is ~96 KB in RAM; the on-disk copy is a
-        # small fraction of that (MP3, not PCM/WAV).
-        raw = 48000 * 0.5 * 4 * len(reader.split_for_tts(text))
+        # float32 samples cost 4 B each in RAM; the on-disk copy is a small
+        # fraction of that (MP3, not PCM/WAV).
+        takes = [_fake_take(p) for p in reader.split_for_tts(text)]
+        raw = 4 * sum(len(t) for t in takes)
         self.assertLess(os.path.getsize(path), raw * 0.5)
         samples, sr = sf.read(path, dtype="float32")
         self.assertEqual(sr, 48000)
-        self.assertAlmostEqual(len(samples) / 48000, 0.5, delta=0.1)
+        self.assertAlmostEqual(len(samples) / 48000,
+                               sum(len(t) for t in takes) / 48000, delta=0.1)
         got = eng.disk.get_item("v1", reader._collapse(text),
                                 len(reader.split_for_tts(text)))
         self.assertIsNotNone(got)                          # decodes for playback
@@ -491,7 +494,7 @@ class TtsCacheTests(WebUITestCase):
             sample_rate = 48000
 
             def infer(self, text, voice=None):
-                return [0.05] * 4800
+                return _fake_take(text)
 
         eng._tts = _Stub()
         eng.state = "ready"

@@ -80,6 +80,22 @@ _GUARD_OVERHEAD = 0.3
 
 _GUARD_FLOOR = 0.75
 
+# Lower bound for a complete reading (see _suspiciously_short): measured
+# truncated takes are 0.06-0.11 s/syllable, healthy ones 0.16 and up. 0.10
+# rather than 0.12 because a number-heavy short line reads fast by nature
+# ("Năm 2007," is 7 syllables in 0.80 s = 0.114) and must not be re-rendered.
+_GUARD_MIN_SEC_PER_UNIT = 0.10
+
+_GUARD_MIN_FLOOR = 0.35
+
+# A complete reading ends on a silence tail. Measured over one cached chapter
+# (91 pieces): 89 end with 0.23-0.50 s of silence, the two the model cut short
+# end with 0.042 s and 0.047 s. The rate floor above cannot see those, because
+# 1.68 s for ten syllables is fast rather than impossible.
+_CLIP_TAIL_SEC = 0.10
+
+_CLIP_PEAK = 0.02              # "still talking" amplitude, float32 -1..1
+
 _MIN_AUDIO_SEC = 0.05          # model output below this is effectively empty
 
 _SILENCE_SEC_PER_CHAR = 0.05   # reading pace for unreadable text
@@ -136,6 +152,52 @@ def _suspects_extra_copy(part: str, seconds: float) -> bool:
     expected = max(_spoken_chars(part) * _GUARD_SEC_PER_CHAR + _GUARD_OVERHEAD,
                    _GUARD_FLOOR)
     return seconds > expected
+
+def _suspiciously_short(part: str, seconds: float) -> bool:
+    """True when *seconds* cannot be a full reading of *part*.
+
+    The model sometimes stops after the first few syllables and returns a take
+    that ends mid-sentence: "Bóng đèn ở 208 sửa xong chưa?" came back as 0,56 s
+    of audio, so the reader heard "… hai trăm lẻ tám sửa xong" and lost the
+    question. Such a take is never "too long", so the repeat guard above never
+    looks at it and it is cached as if it were fine.
+
+    The floor is measured, not guessed: healthy pieces of these books read at
+    0,16 s/syllable median (0,23–0,34 for number-heavy lines) while truncated
+    takes sit at 0,06–0,11, so anything under 0,10 s/syllable lost words.
+    """
+    if seconds <= 0:
+        return False
+    units = _spoken_units(part)
+    if not units:
+        return False
+    return seconds < max(units * _GUARD_MIN_SEC_PER_UNIT, _GUARD_MIN_FLOOR)
+
+def _ends_abruptly(audio, sr) -> bool:
+    """True when a take stops without the silence tail a reading ends on.
+
+    Chapter 151 of 都重生了谁谈恋爱啊 lost "chưa?" to a take that ran 1.68 s for
+    ten syllables — fast enough to look plausible, but its last 100 ms are as
+    loud as the middle of the sentence: the talker was cut off mid syllable.
+    Silence-only pieces (unreadable text, test stubs) never count as clipped.
+    """
+    import numpy as np
+
+    tail = int(_CLIP_TAIL_SEC * float(sr or 0))
+    if tail <= 0:
+        return False
+    samples = np.asarray(audio, dtype=np.float32)
+    if samples.size <= tail:
+        return False
+    return float(np.max(np.abs(samples[-tail:]))) > _CLIP_PEAK
+
+def _take_is_whole(part: str, audio, sr) -> bool:
+    """True when *audio* is a usable reading of *part*: long enough, not a
+    repeat, and ending on a silence tail instead of mid syllable."""
+    secs = float(len(audio)) / float(sr or 1)
+    return (secs >= _MIN_AUDIO_SEC
+            and not _suspiciously_short(part, secs)
+            and not _ends_abruptly(audio, sr))
 
 def _retry_frame_cap(part: str):
     """Frame cap for a short piece the model is repeating.

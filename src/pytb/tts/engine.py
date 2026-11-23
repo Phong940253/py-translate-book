@@ -21,6 +21,7 @@ from .cache import (
     _DB_TIMEOUT,
     _INDEX_EXT,
 )
+from .render import render_piece
 from .split import (
     _collapse,
     MAX_TEXT,
@@ -29,15 +30,9 @@ from .split import (
     _CACHE_MAX_BYTES,
     _CACHE_MAX_ENTRIES,
     _CHUNK_CHARS,
-    _infer_with_cap,
     _GAP_SECS,
-    _MIN_AUDIO_SEC,
     _PARALLEL_MIN_CHARS,
-    _retry_frame_cap,
     _SAMPLE_RATE,
-    _SILENCE_MIN,
-    _SILENCE_SEC_PER_CHAR,
-    _suspects_extra_copy,
     _to_wav,
     split_for_tts,
     split_for_tts_seg,
@@ -257,56 +252,13 @@ class TTSEngine:
             return slot
 
     def _render_piece(self, part: str, voice, tts, sr: float, lock=None):
-        """Synthesize one split piece → audio samples (list/ndarray).
-
-        Memoized in the piece LRU (so repeated playback re-uses renders);
-        silence fallback for text the model cannot read (a 0-frame WAV would
-        stop the browser session, a punctuation-only piece would turn into
-        junk speech); one extra-copy retry.
+        """Synthesize one split piece → audio samples (see ``render_piece``).
 
         ``lock`` serializes calls on one engine instance: playback passes the
         shared ``self._lock``, a pre-render worker its own slot lock.
         """
-        key = (voice, "p", part)
-        hit = self._cache_get(key)
-        if hit is not None:
-            return hit[0]
-
-        wav = None
-        with (lock or self._lock):
-            if any(c.isalnum() for c in part):
-                wav = tts.infer(part, voice=voice)
-                if float(len(wav)) / sr < _MIN_AUDIO_SEC:
-                    # Unreadable text → no phonemes → a 0-frame WAV the
-                    # browser cannot decode (it would stop the session).
-                    wav = None
-                elif _suspects_extra_copy(part, float(len(wav)) / sr):
-                    # Model occasionally speaks a phrase one time more than
-                    # the text (free-running copy). A fresh sample almost
-                    # never repeats the mistake — take it when it's clean,
-                    # else keep the shorter of the two. Very short clauses
-                    # need a tight frame budget: the model will happily use
-                    # a generous cap to speak the same words twice.
-                    alt = _infer_with_cap(tts, part, voice,
-                                          _retry_frame_cap(part))
-                    alt_sec = float(len(alt)) / sr
-                    if (alt_sec >= _MIN_AUDIO_SEC
-                            and (not _suspects_extra_copy(part, alt_sec)
-                                 or len(alt) < len(wav))):
-                        wav = alt
-        if wav is None:
-            # Nothing to pronounce ("……", Chinese, lone "?") → a proportional
-            # pause instead of letting the model invent speech. Never cached:
-            # zeros rebuild in ~0 ms and an unreadable 6000-char span would
-            # otherwise park a hundreds-of-MB silence file on disk.
-            import numpy as np
-
-            secs = max(len(part) * _SILENCE_SEC_PER_CHAR, _SILENCE_MIN)
-            return np.zeros(int(secs * sr), dtype=np.float32)
-        # Cache stores samples (not WAV bytes): size = bytes, ≈4B/sample.
-        size = int(getattr(wav, "nbytes", None) or len(wav) * 4)
-        self._cache_put(key, wav, None, size=size)
-        return wav
+        return render_piece(part, voice, tts, sr, lock or self._lock,
+                            self._cache_get, self._cache_put)
 
     def note_chapter(self, path: str, ch) -> None:
         """Remember the chapter the reader just opened: paragraphs rendered

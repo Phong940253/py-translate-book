@@ -20,7 +20,8 @@ from ebooklib import epub
 from pytb.engines.base import TranslationEngine
 from webui import app as webui_app
 
-from tests.web_support import (  # noqa: F401  (shared fixtures)
+from tests.web_support import (
+    _fake_take,  # noqa: F401  (shared fixtures)
     PROJECT_ROOT,
     BadStructureEngine,
     StubEngine,
@@ -84,7 +85,7 @@ class TtsPrerenderTests(WebUITestCase):
             def infer(self, text, voice=None):
                 self.calls.append(text)
                 gate.wait(5)          # hold the first piece
-                return [0.05] * 4800
+                return _fake_take(text)
 
         eng = reader.TTSEngine(cache_dir=tmp)
         stub = _GatedStub()
@@ -247,7 +248,7 @@ class TtsPrerenderTests(WebUITestCase):
                 time.sleep(0.02)
                 with gate:
                     state["now"] -= 1
-                return [0.05] * 4800
+                return _fake_take(text)
 
         def factory():
             state["extra"] += 1
@@ -465,7 +466,7 @@ class TtsPrerenderTests(WebUITestCase):
                     with job._plock:
                         seen.append([dict(item) for item in job._active.values()])
                 time.sleep(0.02)
-                return [0.05] * 4800
+                return _fake_take(text)
 
         build = {"n": 0}
 

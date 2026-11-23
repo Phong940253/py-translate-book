@@ -35,6 +35,17 @@ from tests.web_support import (  # noqa: F401  (shared fixtures)
 
 
 
+def _tone_take(secs, tail=0.40, sr=48000):
+    """Fake model output: ``secs`` of speech followed by ``tail`` of silence.
+
+    Real takes end on a silence tail; a clipped one stops while the talker is
+    still mid syllable, which is exactly what ``_ends_abruptly`` looks for.
+    """
+    total = int(sr * secs)
+    quiet = min(total, int(sr * tail))
+    return [0.4] * (total - quiet) + [0.0] * quiet
+
+
 class TtsStreamTests(WebUITestCase):
     def test_tts_returns_wav_when_engine_ready(self):
         from webui import reader
@@ -522,6 +533,151 @@ class TtsStreamTests(WebUITestCase):
         wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
         self.assertEqual(stub.calls, [None])          # no capped retry at all
         self.assertEqual(wav, reader._to_wav([[0.0] * int(48000 * 2.60)], 48000))
+
+    def test_a_take_that_stops_mid_sentence_is_rendered_again(self):
+        """Chapter 151 of 都重生了谁谈恋爱啊 lost "chưa?".
+
+        The piece reads "“Bóng đèn ở 208 sửa xong chưa?”" (ten syllables). The
+        model stopped after the number and returned 0,56 s — far too short for
+        the text, but never *too long*, so the repeat guard ignored it and the
+        clipped take was cached: the reader heard "… hai trăm lẻ tám sửa xong".
+        """
+        from webui import reader
+
+        piece = "“Bóng đèn ở 208 sửa xong chưa?”"
+        self.assertEqual(reader._spoken_units(piece), 10)
+        self.assertTrue(reader._suspiciously_short(piece, 0.56))
+        self.assertFalse(reader._suspiciously_short(piece, 2.70))
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                secs = 0.56 if len(self.calls) == 1 else 2.70
+                return [0.0] * int(48000 * secs)
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(stub.calls, [None, None])   # one plain re-render
+        self.assertEqual(wav, reader._to_wav([[0.0] * int(48000 * 2.70)], 48000))
+
+    def test_a_take_clipped_without_being_short_is_rendered_again(self):
+        """The ch151 take that was actually cached: 1,68 s for ten syllables.
+
+        Ten syllables in 1,68 s is *fast*, not impossible, so the rate floor
+        stays quiet — this take went into the disk bundle and the reader heard
+        "… hai trăm lẻ tám sửa xong" without the question. What gives it away is
+        the ending: whole readings fade into 0,23–0,50 s of silence (measured
+        over the chapter's 91 pieces), while this one ends as loud as its
+        middle, i.e. the talker was cut off mid syllable.
+        """
+        from webui import reader
+
+        piece = "“Bóng đèn ở 208 sửa xong chưa?”"
+        clipped = _tone_take(1.68, tail=0.002)
+        whole = _tone_take(2.48, tail=0.40)
+        # the rate floor cannot see this one, the tail can
+        self.assertFalse(reader._suspiciously_short(piece, 1.68))
+        self.assertTrue(reader._ends_abruptly(clipped, 48000))
+        self.assertFalse(reader._ends_abruptly(whole, 48000))
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                return clipped if len(self.calls) == 1 else whole
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(stub.calls, [None, None])   # one plain re-render
+        self.assertEqual(wav, reader._to_wav([whole], 48000))
+
+    def test_ends_abruptly_needs_a_finished_silence_tail(self):
+        from webui import reader
+
+        self.assertFalse(reader._ends_abruptly(_tone_take(1.3, tail=0.40), 48000))
+        self.assertTrue(reader._ends_abruptly(_tone_take(1.3, tail=0.002), 48000))
+        # silence-only pieces (unreadable text, stubs) are never "clipped"
+        self.assertFalse(reader._ends_abruptly([0.0] * 48000, 48000))
+        self.assertFalse(reader._ends_abruptly([], 48000))
+        self.assertFalse(reader._ends_abruptly(_tone_take(1.3, tail=0.40), 0))
+
+    def test_a_repeat_retry_that_comes_back_clipped_is_refused(self):
+        """A repeated take beats a missing one: never swap in clipped audio."""
+        from webui import reader
+
+        piece = "“Bóng đèn ở 208 sửa xong chưa?”"
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                # first take repeats the phrase (too long), retry stops early
+                secs = 3.90 if len(self.calls) == 1 else 0.70
+                return [0.0] * int(48000 * secs)
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(len(stub.calls), 2)
+        self.assertEqual(wav, reader._to_wav([[0.0] * int(48000 * 3.90)], 48000))
+
+    def test_a_number_heavy_line_is_not_mistaken_for_a_clipped_take(self):
+        """"Năm 2007," really is 0,80 s — a re-render would be wasted work."""
+        from webui import reader
+
+        self.assertFalse(reader._suspiciously_short("Năm 2007,", 0.80))
+        self.assertFalse(reader._suspiciously_short("Đi thôi.", 0.85))
+        self.assertFalse(reader._suspiciously_short("Chương 116:", 0.80))
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                return [0.0] * int(48000 * 0.80)
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        eng.synthesize("Năm 2007,", voice="Hải Đăng")
+        self.assertEqual(stub.calls, [None])
 
     def test_tts_guard_flags_only_overrun_audio(self):
         from webui import reader

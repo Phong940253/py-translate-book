@@ -5,10 +5,11 @@ the text. If the estimate is wrong (numbers: "208" is three characters but four
 syllables) the cap lands *inside* the sentence and the reader loses the tail.
 
 The manifest stores no text, so this walks each bundle's JSON index, rebuilds the
-pieces for the chapter's paragraphs and compares every piece that a cap could
-have applied to (a digit run and at most six words under the old rule) against
-the book's own median seconds-per-syllable. Everything below `RATE` (default
-0.12 s/syllable, ~8 syllables/s) cannot be a full reading.
+pieces for the chapter's paragraphs and asks the runtime's own question of every
+piece: `_suspiciously_short(piece, seconds)` — the model can also stop by itself,
+mid-sentence, and a take that is too short is never flagged by the "too long"
+repeat guard. Everything under 0,10 s/syllable lost words; the per-book medians
+printed below are the reason that floor is not higher.
 
   python tools/tts/scan_cut_pieces.py            # report
   python tools/tts/scan_cut_pieces.py --out x.json
@@ -16,7 +17,7 @@ the book's own median seconds-per-syllable. Everything below `RATE` (default
 import sys, os, json, hashlib, sqlite3, re
 sys.path.insert(0, "src")
 from pytb.paths import TTS_CACHE_DIR
-from pytb.tts.split import split_for_tts_seg, _spoken_chars, _spoken_units
+from pytb.tts.split import split_for_tts_seg, _spoken_units, _suspiciously_short
 
 sys.path.insert(0, ".")
 from webui.reader_book import parse_book
@@ -70,29 +71,25 @@ for book, voice, ch, audio, sr in rows:
         parts = entry.get("parts") or []
         STATS["pieces"] += len(parts)
         for (piece, _s, _e), part in zip(split_for_tts_seg(text), parts):
-            if not DIGITS.search(piece):
-                continue
-            STATS["digits"] += 1
-            if old_cap_word_count(piece) > 6:      # old code returned None → no cap
-                continue
-            STATS["capped"] += 1
             secs = part[2] / float(sr or 48000)
             units = _spoken_units(piece)
             if units >= 2:
                 RATES.setdefault((book, voice), []).append(secs / units)
+            if DIGITS.search(piece):
+                STATS["digits"] += 1
             candidates.append((book, ch, voice, secs, units, piece))
 
 import statistics
 for (b,v), rs in RATES.items():
     RATES[(b,v)] = statistics.median(rs)
 for book, ch, voice, secs, units, piece in candidates:
-    rate = secs / units
-    if rate < THRESH:
-        report.append((book, ch, voice, round(secs, 2), round(units * RATES[(book, voice)], 2), round(rate, 3), piece[:50]))
+    rate = secs / units if units else 0.0
+    if _suspiciously_short(piece, secs):
+        report.append((book, ch, voice, round(secs, 2), round(units * RATES[(book, voice)], 2), round(rate, 3), piece[:60]))
 import os as _os
 THRESH = float(_os.environ.get("RATE", "0.14"))
 print("median s/syllable:", {k: round(v, 3) for k, v in RATES.items()})
-print(f"cached chapters: {len(rows)}  items={STATS['items']} matched={STATS['matched']} pieces={STATS['pieces']} with_digits={STATS['digits']} capped={STATS['capped']} suspicious={len(report)}")
+print(f"cached chapters: {len(rows)}  items={STATS['items']} matched={STATS['matched']} pieces={STATS['pieces']} with_digits={STATS['digits']} suspicious={len(report)}")
 seen = {}
 for book, ch, voice, secs, need, units, piece in report:
     seen.setdefault((book, voice), set()).add(ch)

@@ -112,6 +112,20 @@ class _FakeBookDoc:
         return {"items": [{"type": "p", "text": t} for t in self._texts[n]]}
 
 
+def _fake_take(text, secs_per_word=0.16, tail=0.30, sr=48000):
+    """Fake model output shaped like a real take: speech, then the silence
+    tail a finished reading ends on.
+
+    Both halves matter. Duration has to grow with the text, or a long piece
+    looks truncated; and the tail has to be there, or a constant tone is
+    indistinguishable from a take that was cut off mid syllable (see
+    ``pytb.tts.split._ends_abruptly``) and the engine re-renders every piece.
+    """
+    words = max(1, len(str(text).split()))
+    body = int(sr * secs_per_word * words)
+    quiet = int(sr * tail)
+    return [0.05] * body + [0.0] * quiet
+
 def _make_epub(path):
     book = epub.EpubBook()
     book.set_identifier("webui-test")
@@ -410,7 +424,7 @@ class WebUITestCase(unittest.TestCase):
 
             def infer(self, text, voice=None):
                 self.calls.append((text, voice))
-                return [0.05] * int(48000 * stamp)
+                return _fake_take(text)
 
         eng = reader.TTSEngine(cache_dir=tmp)
         stub = _Stub()

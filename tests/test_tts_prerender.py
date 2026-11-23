@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from tests.test_webui import _FakeBookDoc
+from tests.web_support import _fake_take
 from webui import core_runner
 from pytb import tts
 from pytb.runner import TtsPreRender
@@ -33,7 +34,7 @@ class _ReadyDoc(_FakeBookDoc):
 
 
 class _FollowCase(unittest.TestCase):
-    def _engine(self, stamp=0.1):
+    def _engine(self):
         from pytb import tts
 
         tmp = tempfile.mkdtemp(prefix="tts_follow_")
@@ -47,7 +48,7 @@ class _FollowCase(unittest.TestCase):
 
             def infer(self, text, voice=None):
                 self.calls.append((text, voice))
-                return [0.05] * int(48000 * stamp)
+                return _fake_take(text)
 
         eng = tts.TTSEngine(cache_dir=tmp)
         stub = _Stub()
@@ -240,7 +241,7 @@ class TestFollowPreRender(_FollowCase):
         self.assertEqual(st["skipped_chapters"], [])
 
     def test_a_stopped_follow_job_stops_rendering(self):
-        eng, stub, _tmp = self._engine(stamp=0.3)
+        eng, stub, _tmp = self._engine()
         texts = {1: [TEXT % n for n in range(1, 6)]}
         doc = self._doc(texts, ready={1})
         self._job(eng, doc)
