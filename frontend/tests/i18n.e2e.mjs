@@ -41,6 +41,7 @@ test("english nav comes from t(), not from a DOM walker", async (t) => {
     "Library",
     "Illustrations",
     "Background music",
+    "Read-aloud voices",
     "Reading stats",
     "API keys",
     "Translation settings",

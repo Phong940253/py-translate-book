@@ -82,6 +82,29 @@ test("t opens the table of contents and Escape closes it", async (t) => {
   assert.match(text, /Chương (một|hai)/i);
 });
 
+test("the chapter title in the header is the way into the table of contents", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await openReader(browser, t);
+
+  // One trigger, and it has to *be* the title line -- an icon button sitting
+  // next to it would pass a bare "can I open the toc" check.
+  const trigger = page.locator("header").getByRole("button", { name: "Mục lục" });
+  assert.equal(await trigger.count(), 1);
+  assert.match(await trigger.innerText(), /Chương một/);
+  assert.match(await trigger.innerText(), /Truyện thử/);
+
+  await trigger.click();
+  const panel = page.getByRole("dialog").first();
+  await panel.waitFor({ timeout: 5000 });
+  assert.match(await panel.innerText(), /Chương hai/);
+
+  await page.keyboard.press("Escape");
+  // Poll instead of sleeping once: the panel leaves with an exit animation and
+  // a fixed wait is the usual source of red on a loaded machine.
+  await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), null, { timeout: 5000 });
+});
+
 test("the phone gets one tools sheet instead of seven tiny icons", async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());

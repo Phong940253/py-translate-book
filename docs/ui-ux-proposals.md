@@ -173,6 +173,16 @@ Kiểm chứng: `docs/ui-ux-proposals.md` giữ nguyên số đo gốc để so 
 `tests/test_webui.py::test_reading_stats_sync_merges_devices_and_is_idempotent`
 và `frontend/tests/readingStats.test.mjs` chặn việc cộng trùng phút đọc.
 
+Một thay đổi sau đó, không nằm trong 19 mục: **tên chương trên header là nút mở
+mục lục**. Bỏ icon `ListTree` (một icon nữa trong hàng đã có 8 icon) và cho chính
+khối tiêu đề mở panel: dòng chương + `x/tổng` là thứ người dùng đang đọc, nên nó
+cũng là thứ họ bấm. Trên điện thoại, dải dưới header đã hiện tên chương nên dải đó
+là nút (40 px), còn header giữ tên sách dạng chữ thường để không có hai nút cùng
+mở một panel. Đo: vùng bấm 858 × 44 px ở 1280, 242 × 40 px ở 390 (trước đây icon
+40 × 40); tiêu đề dài vẫn cắt bằng `ellipsis`. Canh bởi
+`frontend/tests/reader-keys.e2e.mjs` ("the chapter title in the header is the way
+into the table of contents").
+
 Còn lại (không nằm trong 19 mục, để sau): rà toàn bộ chuỗi chưa qua `t()`
 (mục 9 mới sửa nhãn trang, chưa quét hết dictionary), và gộp bản đồ chương
 giữa các thiết bị trong thống kê (hiện chỉ gộp ngày và sách, vì số lần đọc

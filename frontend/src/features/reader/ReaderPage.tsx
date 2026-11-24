@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ReaderPanel } from "./ReaderPanel";
-import { ArrowLeft, Bot, ChevronLeft, ChevronRight, Ellipsis, Headphones, Highlighter, Keyboard, ListTree, Loader2, Maximize2, Minimize2, Pause, Play, Search, Settings2, Square, StickyNote, X } from "lucide-react";
+import { ArrowLeft, Bot, ChevronDown, ChevronLeft, ChevronRight, Ellipsis, Headphones, Highlighter, Keyboard, Loader2, Maximize2, Minimize2, Pause, Play, Search, Settings2, Square, StickyNote, X } from "lucide-react";
 import { createAnnotation, deleteAnnotation, getAnnotations, getReaderChapter, getReaderMeta, getReaderState, lookupReaderText, saveReaderState, updateAnnotation, type Annotation, type ReaderState } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { clamp } from "../../lib/num";
@@ -707,12 +707,26 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-ink">{meta.title}</div>
-          <div className="hidden truncate text-xs text-muted sm:block">
-            {chapterTitle(meta, chapter)} · {chapter}/{total}
-          </div>
-        </div>
+        {/* The title block *is* the table of contents button: the line you read
+            is the thing you click, so the header carries one icon less. */}
+        <button
+          type="button"
+          className="focus-ring group hidden min-w-0 flex-1 items-center gap-1.5 rounded-xl px-1.5 py-1 text-left hover:bg-surface-2 sm:flex"
+          onClick={() => openPanel("toc")}
+          aria-label={t("Mục lục")}
+          title={t("Mục lục")}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-ink">{meta.title}</span>
+            <span className="block truncate text-xs text-muted">
+              {chapterTitle(meta, chapter)} · {chapter}/{total}
+            </span>
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-faint transition-colors group-hover:text-muted" />
+        </button>
+        {/* The phone strip below carries the chapter title and opens the toc, so
+            this bar keeps the book title as plain text. */}
+        <div className="min-w-0 flex-1 truncate text-sm font-semibold text-ink sm:hidden">{meta.title}</div>
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35 sm:flex"
@@ -758,14 +772,6 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
             <StickyNote className="h-5 w-5" />
           </button>
           <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => openPanel("toc")}
-            aria-label={t("Mục lục")}
-            title={t("Mục lục")}
-          >
-            <ListTree className="h-5 w-5" />
-          </button>
-          <button
             className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
             onClick={() => openPanel("settings")}
             aria-label={t("Cài đặt đọc")}
@@ -801,9 +807,15 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
-        <div className="min-w-0 flex-1 truncate text-center text-xs text-muted">
+        <button
+          type="button"
+          className="focus-ring flex h-10 min-w-0 flex-1 items-center justify-center truncate rounded-lg px-1 text-center text-xs text-muted hover:bg-surface-2 hover:text-ink"
+          onClick={() => openPanel("toc")}
+          aria-label={t("Mục lục")}
+          title={t("Mục lục")}
+        >
           {chapterTitle(meta, chapter)} · {chapter}/{total}
-        </div>
+        </button>
         <button
           className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
           onClick={() => goChapter(chapter + 1)}
