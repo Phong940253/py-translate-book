@@ -109,6 +109,9 @@ $PY -m unittest tests.test_translator -v
 
 # ratchet chất lượng: fail nếu một chỉ số TĂNG; giảm thì chạy --write để khoá lại
 $PY tools/qa/hygiene.py
+
+# "máy hết RAM dù không mở gì": commit vs private của process vs kernel
+$PY tools/qa/mem_report.py --top 10
 $PY tools/qa/hygiene.py --write
 
 # QA bản dịch: marker rò + đoạn bị cắt (exit 1 = có lỗi)

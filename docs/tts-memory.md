@@ -103,3 +103,43 @@ curl -s localhost:5000/api/tts/cache/status | python -c "import json,sys; print(
 # 3. và private memory của process server phải tụt ~2,2 GB mỗi worker
 tasklist //FI "IMAGENAME eq python.exe" //FO CSV
 ```
+
+## 7. Vì sao `commit` lớn hơn tổng private của mọi process
+
+"Commit" của Windows là **mọi trang đã `MEM_COMMIT` trên toàn hệ thống**, không
+phải tổng RAM các app đang dùng. Nó gồm: private bytes của process + paged/nonpaged
+pool + kernel stack & page table + session space + **section có backing pagefile**
+(mmap/`shared_memory` còn handle) + các cấp phát của driver (kể cả aperture GPU).
+
+Số đo hai thời điểm trên máy này:
+
+| | trước restart | sau restart |
+|---|---|---|
+| commit đã dùng / trần | **61 389 / 65 277 MB (94 %)** | **33 364 / 65 277 MB (51 %)** |
+| tổng private các process | 21 443 MB | 22 956 MB |
+| kernel pool (nonpaged + paged) | 2 863 MB | 1 718 MB |
+| **không thuộc process nào** | **≈ 37 000 MB** | **≈ 10 400 MB** |
+| pagefile đang dùng | 540 MB (đỉnh 1 467) | — |
+
+Tổng private **tăng** sau restart (có job TTS mới) mà commit **giảm 28 GB**, nên
+28 GB đó không nằm trong process nào đang sống: đó là charge còn treo ở kernel/
+driver/section và chỉ khởi động lại mới trả lại. Ứng viên khớp với lịch sử máy này:
+
+- các lần chạy TTS **bị kill giữa lúc nạp model** (`bad allocation` vì hết commit,
+  job bị dừng, script thử nghiệm bị ngắt) — section backing pagefile chỉ được giải
+  phóng khi handle cuối cùng đóng, nên một process chết không trả lại ngay;
+- driver GPU (card 12 GB) giữ aperture/shared segment;
+- pagefile chỉ dùng 0,54 GB trong khi commit 61 GB ⇒ phần lớn charge **chưa bao giờ
+  ghi ra đĩa** — đúng kiểu "đặt chỗ nhưng không dùng", nên máy vẫn chạy nhưng
+  không cấp thêm được 1,5 GB liền mạch cho ONNX.
+
+Đo lại bất cứ lúc nào:
+
+```bash
+$PY tools/qa/mem_report.py          # commit, pool, tổng private, phần không thuộc process, top 10
+$PY tools/qa/mem_report.py --top 20
+```
+
+Lưu ý khi đọc: process được bảo vệ (System, một phần service/AV) không cho
+`PROCESS_VM_READ` nên không nằm trong danh sách và trong tổng — dòng
+"unattributed" vì thế luôn cao hơn phần kernel thật một chút.
