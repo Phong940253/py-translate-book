@@ -128,7 +128,7 @@ test("↑ and ↓ scroll the chapter instead of jumping to the next one", async 
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const requests = [];
-  // Tall enough that a third of the viewport is a real scroll.
+  // Tall enough to scroll several steps.
   const body = `<html><body class="rd"><div class="rd-content">${"<p>Đoạn văn dài trong chương.</p>".repeat(120)}</div></body></html>`;
   const page = await openReader(browser, t, { width: 900, height: 640 }, { body, requests });
 
@@ -139,12 +139,14 @@ test("↑ and ↓ scroll the chapter instead of jumping to the next one", async 
   await page.keyboard.press("ArrowDown");
   await page.waitForTimeout(700);          // smooth scrolling needs a moment
   const down = await frame().evaluate(() => window.scrollY);
-  assert.ok(down > 100, `↓ scrolls the page (got ${down})`);
+  // A fixed 120 px, not a share of the viewport: one press must be the same
+  // distance on a short window and on a tall one.
+  assert.ok(Math.abs(down - 120) <= 2, `↓ moves exactly one step, got ${down}`);
 
   await page.keyboard.press("ArrowUp");
   await page.waitForTimeout(700);
   const up = await frame().evaluate(() => window.scrollY);
-  assert.ok(up < down, `↑ scrolls back (${down} → ${up})`);
+  assert.ok(Math.abs(up) <= 2, `↑ comes back to the top (${down} → ${up})`);
 
   // Reading means clicking the text, which moves the focus into the iframe:
   // the same keys have to keep working from there (and scroll a whole step,
@@ -154,8 +156,27 @@ test("↑ and ↓ scroll the chapter instead of jumping to the next one", async 
   await page.keyboard.press("ArrowDown");
   await page.waitForTimeout(700);
   const fromInside = await frame().evaluate(() => window.scrollY);
-  assert.ok(fromInside - before > 100, `↓ works with the focus in the text (${before} → ${fromInside})`);
+  assert.ok(
+    Math.abs(fromInside - before - 120) <= 2,
+    `↓ works with the focus in the text and moves one step (${before} → ${fromInside})`,
+  );
 
   // The point of the change: an arrow must not cost you the chapter.
   assert.deepEqual(requests, [1], `arrows scroll, they do not navigate: ${JSON.stringify(requests)}`);
+});
+
+test("the arrow step does not grow with the window", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const body = `<html><body class="rd"><div class="rd-content">${"<p>Đoạn văn dài trong chương.</p>".repeat(200)}</div></body></html>`;
+  const steps = [];
+  for (const height of [520, 1000]) {
+    const page = await openReader(browser, t, { width: 900, height }, { body });
+    const frame = () => page.frames()[1];
+    await page.locator("body").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("ArrowDown");
+    await page.waitForTimeout(700);
+    steps.push(Math.round(await frame().evaluate(() => window.scrollY)));
+  }
+  assert.deepEqual(steps, [120, 120], `both windows move one 120 px step, got ${JSON.stringify(steps)}`);
 });

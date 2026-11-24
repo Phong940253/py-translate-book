@@ -44,7 +44,12 @@ import { TtsPanel } from "./panels/TtsPanel";
 import type { PanelName } from "./panels/PanelName";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { t } from "../../lib/i18n";
-import { useToast } from "../../lib/toast";export function ReaderPage() {
+import { useToast } from "../../lib/toast";
+
+/** How far one press of ↑/↓ moves the chapter, in CSS pixels. */
+export const READER_SCROLL_STEP = 120;
+
+export function ReaderPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -726,9 +731,10 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     const doc = frameRef.current?.contentDocument;
     const view = (doc?.scrollingElement as HTMLElement | null) ?? doc?.documentElement ?? null;
     if (!win || !view) return;
-    // A third of the page: one press reads as a scroll, not as a jump.
-    const step = Math.max(120, Math.round(view.clientHeight * 0.34));
-    win.scrollBy({ top: direction * step, behavior: "smooth" });
+    // A fixed step, not a share of the viewport: a third of a tall window is a
+    // jump big enough to lose your place, and the same key should move the same
+    // distance on a phone and on a desktop.
+    win.scrollBy({ top: direction * READER_SCROLL_STEP, behavior: "smooth" });
   }, [chapter, goChapter, settings.mode]);
 
   useReaderShortcuts({

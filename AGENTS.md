@@ -542,7 +542,10 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`↑ ↓`, Space, T, /, N, ?) câm, và `↑ ↓` rơi về mặc định của trình duyệt (40 px
   mỗi lần thay vì 1/3 trang). Vì vậy effect bắt `keydown` gắn thêm vào
   `frameRef.current.contentWindow` (deps có `frameReady` để bắt lại sau mỗi lần
-  nạp chương). `↑ ↓` = **cuộn** (0,34 × viewport, min 120 px, smooth); ở chế độ
+  nạp chương). `↑ ↓` = **cuộn đúng 120 px** (`READER_SCROLL_STEP`, smooth — con
+  số cố định, không phải tỉ lệ màn hình: 1/3 cửa sổ cao là một cú nhảy làm mất
+  chỗ đọc, và cùng một phím phải đi cùng một quãng trên điện thoại lẫn desktop);
+  test `reader-keys.e2e.mjs` so 520 px với 1000 px và đòi cả hai là 120. Ở chế độ
   lật trang (`.rd-content` cuộn ngang) chúng vẫn là chương trước/sau vì không có
   gì để cuộn dọc.
 - **Ảnh audit cũ nằm ở `shots/audit.json`, không phải `.tmp/audit.json`** —
