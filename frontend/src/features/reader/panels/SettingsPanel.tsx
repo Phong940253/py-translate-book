@@ -181,6 +181,39 @@ export function SettingsPanel({
             ) : null}
           </section>
 
+          <section>
+            <span className="label">{t("Đêm & ánh sáng")}</span>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {[
+                { value: "off", label: t("Tắt") },
+                { value: "22-6", label: "22h – 6h" },
+                { value: "19-7", label: "19h – 7h" },
+              ].map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={cn("btn min-h-8 text-xs", settings.autoNight === item.value ? "btn-primary" : "btn-secondary")}
+                  aria-pressed={settings.autoNight === item.value}
+                  onClick={() => setSettings((prev) => ({ ...prev, autoNight: item.value as ReaderSettings["autoNight"] }))}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-faint">{t("Trong khung giờ này, nền sáng tự chuyển sang nền tối. Nền đã tối hoặc màu tự chọn thì giữ nguyên.")}</p>
+            <div className="mt-4 flex items-center justify-between"><label className="label" htmlFor="reader-warm">{t("Đèn nền ấm")}</label><span className="text-xs tabular-nums text-muted">{Math.round((settings.warm || 0) * 100)}%</span></div>
+            <input
+              id="reader-warm"
+              className="mt-3 h-1.5 w-full accent-[var(--color-accent)]"
+              type="range"
+              min="0"
+              max="100"
+              step="10"
+              value={Math.round((settings.warm || 0) * 100)}
+              onChange={(event) => setSettings((prev) => ({ ...prev, warm: Number(event.target.value) / 100 }))}
+            />
+          </section>
+
           <div className="flex items-center gap-2">
             <button className="btn btn-secondary flex-1" onClick={() => setSettings((prev) => ({ ...prev, size: clamp(prev.size - 1, 15, 32) }))}><Minus className="h-4 w-4" /> Nhỏ</button>
             <button className="btn btn-secondary flex-1" onClick={() => setSettings((prev) => ({ ...prev, size: clamp(prev.size + 1, 15, 32) }))}><Plus className="h-4 w-4" /> Lớn</button>

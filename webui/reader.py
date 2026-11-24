@@ -79,6 +79,7 @@ from webui.reader_state import (  # noqa: F401  (compatibility re-export)
     _STATE_LOCK,
     state_rev,
     update_state,
+    merge_bookmarks,
     load_state,
     save_state,
     _atomic_write,

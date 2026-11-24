@@ -1,5 +1,5 @@
 /** The phone sheet: everything the 40px toolbar cannot hold. */
-import { Headphones, Keyboard, ListTree, Maximize2, Minimize2, Search, Settings2, StickyNote, X } from "lucide-react";
+import { Bookmark, Headphones, Keyboard, ListTree, Maximize2, Minimize2, Search, Settings2, StickyNote, X } from "lucide-react";
 import type { ReaderSettings } from "../settings";
 import type { useReaderSearch } from "../hooks/useReaderSearch";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -15,6 +15,7 @@ export function MobileMenu({
   toggleFullscreen,
   settings,
   search,
+  onBookmark,
 }: {
   mobileMenuOpen: boolean;
   setMobileMenuOpen: (open: boolean) => void;
@@ -24,6 +25,7 @@ export function MobileMenu({
   toggleFullscreen: () => void;
   settings: ReaderSettings;
   search: ReturnType<typeof useReaderSearch>;
+  onBookmark: () => void;
 }) {
   return (
     <>
@@ -47,6 +49,7 @@ export function MobileMenu({
                 { label: t("Đọc aloud / TTS"), icon: Headphones, onClick: () => openPanel("tts") },
                 { label: t("Tìm trong sách"), icon: Search, onClick: () => openPanel("search") },
                 { label: t("Mục lục"), icon: ListTree, onClick: () => openPanel("toc") },
+                { label: t("Ghim trang này"), icon: Bookmark, onClick: onBookmark },
                 { label: t("Ghi chú & đánh dấu"), icon: StickyNote, onClick: () => openPanel("annotations") },
                 { label: t("Cài đặt đọc"), icon: Settings2, onClick: () => openPanel("settings") },
                 {

@@ -15,9 +15,15 @@ system prompt already caps the answer at a few lines.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import tempfile
+import time
 import urllib.error
 import urllib.request
+
+from pytb import paths
 
 SYSTEM_PROMPT = (
     "Bạn là từ điển ngắn kiêm trợ lý giải thích khi người dùng đang đọc một "
@@ -41,6 +47,14 @@ _ORDER = ("gemini", "openai", "groq", "deepseek", "openrouter", "webai", "ollama
 MAX_TEXT = 300      # selection is a word/phrase, not a paragraph
 MAX_CTX = 400       # surrounding sentence(s) for context
 DEFAULT_TIMEOUT = 25
+
+# Re-reading a passage makes the reader select the same sentence again. Asking
+# the model twice for the same question costs money and a second of waiting, so
+# answers are cached on disk, keyed by the exact question. Bump the version when
+# the system prompt changes: old answers were written under the old rules.
+CACHE_VERSION = "v1"
+CACHE_TTL = 30 * 24 * 3600
+CACHE_MAX_FILES = 2000
 
 
 class LookupError(RuntimeError):
@@ -153,10 +167,80 @@ def _call(resolved: dict, text: str, ctx: str) -> str:
     return reply
 
 
-def explain(config: dict, text: str, ctx: str = "") -> dict:
+def cache_dir() -> str:
+    directory = os.path.join(paths.CACHE_DIR, "lookup")
+    os.makedirs(directory, exist_ok=True)
+    return directory
+
+
+def cache_key(text: str, ctx: str) -> str:
+    return hashlib.sha1(f"{CACHE_VERSION}|{text}|{ctx}".encode("utf-8")).hexdigest()
+
+
+def _read_cache(key: str) -> dict | None:
+    try:
+        path = os.path.join(cache_dir(), key + ".json")
+        if time.time() - os.path.getmtime(path) > CACHE_TTL:
+            return None
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) and data.get("result") else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_cache(key: str, payload: dict) -> None:
+    try:
+        directory = cache_dir()
+        fd, part = tempfile.mkstemp(dir=directory, prefix=".lookup-", suffix=".part")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False)
+            os.replace(part, os.path.join(directory, key + ".json"))
+        finally:
+            if os.path.exists(part):
+                os.remove(part)
+        _prune_cache(directory)
+    except OSError:
+        # A read-only or full cache directory must never fail a lookup.
+        pass
+
+
+def _prune_cache(directory: str) -> None:
+    """Drop the oldest answers once the folder grows past its cap."""
+    try:
+        names = [name for name in os.listdir(directory) if name.endswith(".json")]
+    except OSError:
+        return
+    if len(names) <= CACHE_MAX_FILES:
+        return
+    stamped = []
+    for name in names:
+        try:
+            stamped.append((os.path.getmtime(os.path.join(directory, name)), name))
+        except OSError:
+            continue
+    stamped.sort()
+    for _, name in stamped[: len(names) - CACHE_MAX_FILES]:
+        try:
+            os.remove(os.path.join(directory, name))
+        except OSError:
+            continue
+
+
+def explain(config: dict, text: str, ctx: str = "", refresh: bool = False) -> dict:
     """Vietnamese explanation of `text` — walks the provider fallback chain
     so one provider being overloaded (Gemini 503 spikes) doesn't fail the
-    lookup while other configured keys are idle."""
+    lookup while other configured keys are idle.
+
+    Same question, same answer: a cache hit answers without touching a provider
+    (`refresh=True` is the escape hatch in the UI).
+    """
+    key = cache_key(text, ctx)
+    if not refresh:
+        cached = _read_cache(key)
+        if cached:
+            return {"engine": cached.get("engine", ""), "result": cached["result"], "cached": True}
     chain = _resolve_all(config)
     if not chain:
         raise LookupError(
@@ -166,7 +250,10 @@ def explain(config: dict, text: str, ctx: str = "") -> dict:
     errors: list[str] = []
     for resolved in chain:
         try:
-            return {"engine": resolved["engine"], "result": _call(resolved, text, ctx)}
+            result = _call(resolved, text, ctx)
         except LookupError as e:
             errors.append(str(e))
+            continue
+        _write_cache(key, {"engine": resolved["engine"], "result": result, "at": int(time.time())})
+        return {"engine": resolved["engine"], "result": result}
     raise LookupError(" | ".join(errors[:4]))

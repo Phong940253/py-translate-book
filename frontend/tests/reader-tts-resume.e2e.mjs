@@ -52,15 +52,21 @@ const META = {
   total: 9,
   sr: 8000,
   bytes: 144000,
+  // Three sentences per paragraph, so "resume mid-paragraph" has somewhere to
+  // seek to: each piece is one second of the paragraph's three.
   items: PARAGRAPHS.map((text, index) => ({
     i: index + 1,
     start: index * 3,
     dur: 3,
-    parts: [[0, text.length, 3 * 8000]],
+    parts: [0, 1, 2].map((piece) => [
+      Math.floor((piece * text.length) / 3),
+      Math.floor(((piece + 1) * text.length) / 3),
+      8000,
+    ]),
   })),
 };
 
-async function openReader(browser, t) {
+async function openReader(browser, t, savedState = {}) {
   const context = await browser.newContext({
     viewport: { width: 1100, height: 800 },
     serviceWorkers: "block",
@@ -153,8 +159,21 @@ async function openReader(browser, t) {
       }),
     }),
   );
+  const puts = [];
+  await page.route("**/api/reader/state**", async (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON();
+      if (body?.state) puts.push(body.state);
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ settings: {}, ...savedState }),
+    });
+  });
   for (const pattern of [
-    "**/api/reader/state**", "**/api/reader/annotations**", "**/api/reader/toc**",
+    "**/api/reader/annotations**", "**/api/reader/toc**",
     "**/api/tts/cache/inspect**", "**/api/tts/cache/status**", "**/api/reader/search**",
     "**/api/music**",
   ]) {
@@ -216,7 +235,7 @@ async function openReader(browser, t) {
   await page.goto(`${baseUrl}read?path=test.epub&n=1`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("iframe");
   await page.frameLocator("iframe").locator("p").first().waitFor({ state: "visible" });
-  return { page, requests };
+  return { page, requests, puts };
 }
 
 async function startReading(page) {
@@ -375,4 +394,43 @@ test("a pause long enough to release the resource resumes at the paused paragrap
   );
   assert.ok(!asked.includes(0) && !asked.includes(1), `resume restarted earlier (from=${asked.join(", ")})`);
   await waitForCard(page, PARAGRAPHS[1].slice(0, 20));
+});
+
+test("the voice resumes on the sentence, not at the paragraph's first word", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  // The reader stopped two sentences into the first paragraph.
+  const { page, requests } = await openReader(browser, t, {
+    pos: { v: 2, ch: 1, item: 1, part: 2 },
+  });
+
+  await page.waitForFunction(() => window.__playFrom.length > 0, null, { timeout: 20000 });
+  const resumeAt = await page.evaluate(() => window.__playFrom[0]);
+  assert.ok(
+    resumeAt > 1.6 && resumeAt < 2.4,
+    `resumed at ${resumeAt}s into the paragraph, wanted the third sentence (~2s)`,
+  );
+  // The paragraph is still the one being read — the seek is inside it.
+  assert.ok(
+    requests.some((url) => /[?&]from=1(&|$)/.test(url)),
+    `no bundle was requested from the saved paragraph: ${JSON.stringify(requests)}`,
+  );
+});
+
+test("the sentence being read is part of the saved position", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, puts } = await openReader(browser, t);
+  await startReading(page);
+  // Play long enough to leave the first sentence behind (3 s per paragraph).
+  await waitForCard(page, PARAGRAPHS[1].slice(0, 20));
+  const deadline = Date.now() + 15000;
+  let saved = null;
+  while (Date.now() < deadline) {
+    saved = puts.map((state) => state?.pos).find((pos) => pos && Number.isFinite(pos.part));
+    if (saved) break;
+    await page.waitForTimeout(250);
+  }
+  assert.ok(saved, `no position carried a sentence index: ${JSON.stringify(puts)}`);
+  assert.ok(saved.part >= 1, `saved part ${saved.part} should be past the paragraph's first sentence`);
 });

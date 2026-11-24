@@ -158,6 +158,20 @@ export function partAt(item, progress) {
   return Math.max(0, parts.length - 1);
 }
 
+/** Seconds into a paragraph at which sentence `part` begins.
+ *
+ *  Reading a chapter back to the reader who stopped mid-sentence is a seek, not
+ *  a jump to the paragraph: `parts` carries each sentence's share of the item's
+ *  audio, so the share before `part` is exactly how far in to start. */
+export function partSeconds(item, part) {
+  const parts = item?.parts || [];
+  const total = parts.reduce((sum, piece) => sum + (piece[2] || 0), 0);
+  if (!parts.length || total <= 0) return 0;
+  const before = parts.slice(0, Math.max(0, Math.min(part, parts.length)))
+    .reduce((sum, piece) => sum + (piece[2] || 0), 0);
+  return (before / total) * (Number(item?.dur) || 0);
+}
+
 /** The paragraph a play request should start at: the first cached item at or
  *  after `from`, never the chapter's first one. */
 export function firstItemAt(items, from) {

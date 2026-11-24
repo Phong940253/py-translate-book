@@ -13,7 +13,7 @@
  */
 import { useCallback, useRef } from "react";
 import { chapterAudioUrl, getChapterAudioMeta, type ChapterAudioMeta } from "../../../lib/api";
-import { cardIndex, firstItemAt, hasByteTable, itemProgress, partAt, secondPosition, timelineTotal, bytePosition } from "../../../lib/ttsTimeline.mjs";
+import { cardIndex, firstItemAt, hasByteTable, itemProgress, partAt, partSeconds, secondPosition, timelineTotal, bytePosition } from "../../../lib/ttsTimeline.mjs";
 import { highlightParagraph, highlightSentence, type BlockMap } from "../readerDom";
 import type { TtsState } from "./ttsTypes";
 
@@ -44,6 +44,7 @@ export function useChapterBundle({
   debugRef,
   playResolveRef,
   setCurrentItem,
+  setCurrentPart,
   setState,
   setDebugText,
 }: {
@@ -60,6 +61,7 @@ export function useChapterBundle({
   debugRef: React.RefObject<DebugRef>;
   playResolveRef: React.RefObject<(() => void) | null>;
   setCurrentItem: (index: number | null) => void;
+  setCurrentPart: (part: number | null) => void;
   setState: (state: TtsState) => void;
   setDebugText: (text: string) => void;
 }) {
@@ -159,7 +161,7 @@ export function useChapterBundle({
    * start (no bundle, decode error) — the caller then streams as before.
    */
   const playBundle = useCallback(
-    (chapterNow: number, meta: ChapterAudioMeta, fromIndex: number, token: number) =>
+    (chapterNow: number, meta: ChapterAudioMeta, fromIndex: number, token: number, startPart = 0) =>
       new Promise<"ended" | "failed">((resolve) => {
         const audio = audioRef.current;
         if (!audio || !meta.items.length) {
@@ -246,6 +248,7 @@ export function useChapterBundle({
           const part = partAt(item, word);
           if (part !== lastPart) {
             lastPart = part;
+            setCurrentPart(part);
             const span = item.parts[part];
             if (span) highlightSentence(frameRef.current?.contentDocument, element, span[0], span[1]);
           }
@@ -322,6 +325,20 @@ export function useChapterBundle({
             blocksRef.current.byItem.get(first.i) || null,
             autoScrollRef.current && document.visibilityState === "visible",
           );
+          // Resuming mid-paragraph: the reader stopped in the middle of a
+          // sentence. `start`/`dur` are frame-counted when the server says
+          // `exact`, so the seek lands on the sentence the voice stopped at
+          // instead of replaying the paragraph from its first word.
+          if (startPart > 0) {
+            const into = partSeconds(first, startPart);
+            if (into > 0.05) {
+              try {
+                audio.currentTime = first.start + into;
+              } catch {
+                // metadata refused the seek; the paragraph still plays whole
+              }
+            }
+          }
           void audio.play().catch(() => {
             cleanup();
             resolve("failed");
@@ -333,7 +350,7 @@ export function useChapterBundle({
         // inside the whole chapter.
         audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
       }),
-    [blocksRef, frameRef, path, setCurrentItem],
+    [blocksRef, frameRef, path, setCurrentItem, setCurrentPart],
   );
 
   return { bundleRef, loadBundle, playBundle, playBlob, forgetBundle };

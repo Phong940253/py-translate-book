@@ -264,6 +264,9 @@ def api_reader_lookup():
             runtime.get("load_config")(),
             text.strip()[: lookup.MAX_TEXT],
             ctx.strip()[: lookup.MAX_CTX] if isinstance(ctx, str) else "",
+            # Answers are cached, so asking again is free — unless the reader
+            # wants a fresh one ("Tra lại").
+            refresh=bool(payload.get("refresh")),
         ))
     except lookup.LookupError as e:
         return jsonify({"error": str(e)}), 502

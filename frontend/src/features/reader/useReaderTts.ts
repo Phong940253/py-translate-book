@@ -93,6 +93,10 @@ export function useReaderTts({
   stateRef.current = state;
   const [error, setError] = useState("");
   const [currentItem, setCurrentItemState] = useState<number | null>(null);
+  /** Sentence inside the current paragraph (see `partSeconds`): the reading
+   *  position is saved at this granularity, so "tiếp tục" starts on the line
+   *  the voice stopped at, not on the paragraph's first word. */
+  const [currentPart, setCurrentPartState] = useState(0);
   // Where a fresh "play" picks up after the session was torn down: the chapter
   // and paragraph the reader last heard. Reset on a chapter change.
   const [resumeItem, setResumeItem] = useState<number | null>(null);
@@ -111,6 +115,7 @@ export function useReaderTts({
   const autoScrollRef = useRef(autoScroll);
   const chapterRef = useRef(chapter);
   const currentItemRef = useRef<number | null>(null);
+  const currentPartRef = useRef(0);
   const resumeItemRef = useRef<number | null>(null);
   // Playhead at the moment of a pause. A pause long enough for the browser to
   // drop the media resource comes back with `currentTime === 0`, and `play()`
@@ -127,6 +132,11 @@ export function useReaderTts({
   const playFromRef = useRef<((index: number) => void) | null>(null);
   const playResolveRef = useRef<(() => void) | null>(null);
   const onEndRef = useRef<(() => void) | undefined>(onEnd);
+
+  const setCurrentPart = useCallback((part: number | null) => {
+    currentPartRef.current = part ?? 0;
+    setCurrentPartState(part ?? 0);
+  }, []);
 
   const setCurrentItem = useCallback((index: number | null) => {
     currentItemRef.current = index;
@@ -157,6 +167,8 @@ export function useReaderTts({
     resumeItemRef.current = null;
     setResumeItem(null);
     pausedAtRef.current = null;
+    currentPartRef.current = 0;
+    setCurrentPartState(0);
   }, [chapter]);
   useEffect(() => { onEndRef.current = onEnd; }, [onEnd]);
   useEffect(() => { nextChapterRef.current = onNextChapter; }, [onNextChapter]);
@@ -333,11 +345,12 @@ export function useReaderTts({
     debugRef,
     playResolveRef,
     setCurrentItem,
+    setCurrentPart,
     setState,
     setDebugText,
   });
 
-  const playFrom = useCallback(async (start: number) => {
+  const playFrom = useCallback(async (start: number, startPart = 0) => {
     const chapterNow = chapter ?? 1;
     const itemsNow = itemsRef.current;
     const first = Math.max(0, start);
@@ -391,7 +404,9 @@ export function useReaderTts({
       }
       if (meta && covered) {
         setCurrentItem(index);
-        const result = await playBundle(chapterNow, meta, index, token);
+        // Only the paragraph the request starts in can be entered mid-sentence:
+        // the rest of the chapter plays from its beginning.
+        const result = await playBundle(chapterNow, meta, index, token, startPart);
         if (token !== tokenRef.current) return;
         if (result === "ended") {
           setState("idle");
@@ -402,18 +417,30 @@ export function useReaderTts({
         }
       }
 
+      const firstIndex = index;
+      let skipParts = startPart;
       while (index != null) {
         if (token !== tokenRef.current) return;
         const element = blocksRef.current.byItem.get(index) || null;
         setCurrentItem(index);
+        setCurrentPart(0);
         highlightParagraph(frameRef.current?.contentDocument, element, autoScrollRef.current);
         setState("playing");
         // Buffer the paragraphs after this one while this one plays, so the
         // next paragraph starts instantly instead of "read → then load".
         primeCache(index + 1);
 
+        let partIndex = 0;
         for await (const chunk of paragraphAudio(index)) {
           if (token !== tokenRef.current) return;
+          // Resuming mid-paragraph on the streaming path: this stream is one
+          // blob per sentence, so "skip the first N" is the seek.
+          if (index === firstIndex && partIndex < skipParts) {
+            partIndex += 1;
+            continue;
+          }
+          setCurrentPart(partIndex);
+          partIndex += 1;
           const url = URL.createObjectURL(chunk.wav);
           try {
             await playBlob(url, [[chunk.header.s, chunk.header.e, 0]], element, index);
@@ -564,6 +591,7 @@ export function useReaderTts({
     seek,
     test,
     testing,
-    speakFrom: (index: number) => void playFrom(index),
+    currentPart,
+    speakFrom: (index: number, part = 0) => void playFrom(index, part),
   };
 }

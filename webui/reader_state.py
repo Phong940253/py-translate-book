@@ -48,6 +48,66 @@ def state_rev(path: str) -> int:
         return 0
 
 
+# A list, unlike `pos` and `settings`, cannot be merged by "last writer wins":
+# a phone adding a bookmark while the desktop is open would have it deleted by
+# the desktop's next position save. Bookmarks carry an id, so they union.
+_BOOKMARK_MAX = 300
+_BOOKMARK_TEXT = 200
+
+
+def _clean_bookmark(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    try:
+        ch = int(raw.get("ch"))
+    except (TypeError, ValueError):
+        return None
+    if ch <= 0:
+        return None
+    item = raw.get("item")
+    try:
+        item = int(item) if item is not None else None
+    except (TypeError, ValueError):
+        item = None
+    bookmark = {
+        "id": str(raw.get("id") or f"{ch}:{item}")[:64],
+        "ch": ch,
+        "at": int(raw.get("at") or 0),
+    }
+    if item is not None:
+        bookmark["item"] = item
+    for key, limit in (("note", _BOOKMARK_TEXT), ("quote", _BOOKMARK_TEXT)):
+        text = raw.get(key)
+        if isinstance(text, str) and text.strip():
+            bookmark[key] = text.strip()[:limit]
+    try:
+        scroll = float(raw.get("sc"))
+        if 0 <= scroll <= 1:
+            bookmark["sc"] = round(scroll, 4)
+    except (TypeError, ValueError):
+        pass
+    return bookmark
+
+
+def merge_bookmarks(existing: object, incoming: object) -> list[dict]:
+    """Union two bookmark lists by id, newest first.
+
+    A bookmark the request does not mention is kept: the two devices each know
+    only their own list, and either one saving its position must not erase the
+    other's marks.
+    """
+    merged: "OrderedDict[str, dict]" = OrderedDict()
+    for source in (existing, incoming):
+        if not isinstance(source, list):
+            continue
+        for raw in source[:_BOOKMARK_MAX]:
+            bookmark = _clean_bookmark(raw)
+            if bookmark and bookmark["id"] not in merged:
+                merged[bookmark["id"]] = bookmark
+    rows = sorted(merged.values(), key=lambda row: row.get("at") or 0, reverse=True)
+    return rows[:_BOOKMARK_MAX]
+
+
 def update_state(path: str, patch: dict) -> int:
     """Merge ``patch`` into the sidecar and return the new revision.
 
@@ -62,6 +122,19 @@ def update_state(path: str, patch: dict) -> int:
         current = load_state(path)
         for key, value in patch.items():
             if key == "rev":
+                continue
+            if key == "bookmarks":
+                current[key] = merge_bookmarks(current.get(key), value)
+                continue
+            if key == "unbookmark":
+                # A union merge cannot delete: a bookmark absent from the patch
+                # is kept on purpose (the other device may own it), so removal
+                # has to be asked for explicitly.
+                gone = {str(item)[:64] for item in value} if isinstance(value, list) else set()
+                current["bookmarks"] = [
+                    row for row in current.get("bookmarks") or []
+                    if row.get("id") not in gone
+                ]
                 continue
             current[key] = value
         save_state(path, current)

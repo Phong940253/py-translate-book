@@ -27,6 +27,11 @@ export type ReaderSettings = {
   customFg: string;
   mode: "scroll" | "page";
   columns: 1 | 2;
+  /** Darken a light page between these hours ("22-6", "19-7"); "off" keeps the
+   *  chosen page colour. Never overrides a page that is already dark. */
+  autoNight: "off" | "22-6" | "19-7";
+  /** Warm overlay strength, 0…1: the honest version of a blue-light filter. */
+  warm: number;
 };
 
 export const SETTINGS_KEY = "v2.reader.settings";
@@ -47,6 +52,8 @@ export const defaultSettings: ReaderSettings = {
   customFg: "#312b22",
   mode: "scroll",
   columns: 1,
+  autoNight: "off",
+  warm: 0,
 };
 
 export function loadSettings(): ReaderSettings {

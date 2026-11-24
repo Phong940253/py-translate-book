@@ -17,9 +17,11 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getReaderState, saveReaderState, type ReaderMeta, type ReaderState } from "../../../lib/api";
 import { clamp } from "../../../lib/num";
+import { itemAtScroll } from "./useReaderScroll";
 import { t } from "../../../lib/i18n";
 import { useToast } from "../../../lib/toast";
 import type { ReaderSettings } from "../settings";
+import type { BlockMap } from "../readerDom";
 
 export function useReaderSync({
   path,
@@ -30,6 +32,11 @@ export function useReaderSync({
   currentItem,
   total,
   autoPlayRef,
+  scAnchorRef,
+  scDirtyRef,
+  blocksRef,
+  frameRef,
+  currentPart,
 }: {
   path: string;
   chapter: number | null;
@@ -39,6 +46,14 @@ export function useReaderSync({
   currentItem: number | null;
   total: number;
   autoPlayRef: React.RefObject<boolean>;
+  /** Share of the chapter's scrollable span, written by `useReaderScroll`. */
+  scAnchorRef: React.RefObject<{ sc: number }>;
+  /** Set while the scroll position has moved since the last save. */
+  scDirtyRef: React.RefObject<boolean>;
+  blocksRef: React.RefObject<BlockMap>;
+  frameRef: React.RefObject<HTMLIFrameElement | null>;
+  /** Sentence inside `currentItem`, from the read-aloud playhead. */
+  currentPart: number;
 }) {
   const toast = useToast();
 
@@ -129,25 +144,53 @@ export function useReaderSync({
     if (stateQuery.data?.pos) knownPosRef.current = stateQuery.data.pos;
   }, [stateQuery.data?.pos]);
 
+  const saveNow = useCallback(() => {
+    if (!chapter || !path) return;
+    const pos: NonNullable<ReaderState["pos"]> = {
+      ...(knownPosRef.current ?? {}),
+      v: 2,
+      ch: chapter,
+      pct: total ? Math.max(1, Math.min(100, Math.round((chapter * 100) / total))) : undefined,
+      // The place inside the chapter. Reopening the book used to put the
+      // reader back at the top of it, which on an 11 000-character chapter is
+      // about 26 phone screens away from where they stopped.
+      sc: Math.round((scAnchorRef.current?.sc ?? 0) * 1000) / 1000,
+    };
+    // The paragraph: the one being read aloud, or the one at the top of the
+    // viewport when the reader is scrolling in silence.
+    const item = currentItem ?? itemAtScroll(frameRef.current?.contentDocument, blocksRef.current);
+    if (item != null && item >= 0) pos.item = item;
+    else delete pos.item;
+    if (currentItem != null && currentPart > 0) pos.part = currentPart;
+    else delete pos.part;
+    knownPosRef.current = pos;
+    // The server merges, so sending only `pos` + `settings` cannot revert
+    // anything the other device saved.
+    void saveReaderState(path, { pos, settings }).catch(() => undefined);
+  }, [blocksRef, chapter, currentItem, currentPart, frameRef, path, scAnchorRef, settings, total]);
+
   useEffect(() => {
     if (!chapter || !path) return;
-    const timer = window.setTimeout(() => {
-      const pos: NonNullable<ReaderState["pos"]> = {
-        ...(knownPosRef.current ?? {}),
-        v: 2,
-        ch: chapter,
-        pct: total ? Math.max(1, Math.min(100, Math.round((chapter * 100) / total))) : undefined,
-      };
-      if (currentItem != null) pos.item = currentItem;
-      knownPosRef.current = pos;
-      // The server merges, so sending only `pos` + `settings` cannot revert
-      // anything the other device saved.
-      void saveReaderState(path, { pos, settings }).catch(() => undefined);
-    }, 300);
+    const timer = window.setTimeout(saveNow, 300);
     return () => window.clearTimeout(timer);
     // `total` only decides the percentage; re-saving on every chapter is enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chapter, path, settings, currentItem]);
+  }, [chapter, path, settings, currentItem, currentPart]);
+
+  // Scrolling does not re-render anything, so nothing would save the new place
+  // inside the chapter. A slow tick does: four seconds of scrolling costs one
+  // write, and a reader who leaves right after scrolling still has the position
+  // saved (the interval also runs during read-aloud by design — scrolling ahead
+  // of the voice is a position worth keeping).
+  useEffect(() => {
+    if (!chapter || !path) return;
+    const timer = window.setInterval(() => {
+      if (!scDirtyRef.current) return;
+      scDirtyRef.current = false;
+      saveNow();
+    }, 4_000);
+    return () => window.clearInterval(timer);
+  }, [chapter, path, saveNow, scDirtyRef]);
 
   return { stateQuery, applyRemotePosition };
 }

@@ -20,6 +20,8 @@ export function useReaderShortcuts({
   goChapter,
   turnPage,
   scrollReading,
+  onZoom,
+  onBookmark,
   anyPanelOpen,
 }: {
   chapter: number | null;
@@ -32,6 +34,9 @@ export function useReaderShortcuts({
   goChapter: (n: number) => void;
   turnPage: (delta: number) => void;
   scrollReading: (direction: -1 | 1) => void;
+  /** Bigger / smaller / back to the default type size. */
+  onZoom: (direction: -1 | 0 | 1) => void;
+  onBookmark: () => void;
   anyPanelOpen: boolean;
 }) {
   useEffect(() => {
@@ -69,6 +74,26 @@ export function useReaderShortcuts({
         case " ":
           event.preventDefault();
           tts.toggle();
+          break;
+        case "+":
+        case "=":
+          // "+" needs Shift on most layouts and arrives as "=" without it.
+          event.preventDefault();
+          onZoom(1);
+          break;
+        case "-":
+        case "_":
+          event.preventDefault();
+          onZoom(-1);
+          break;
+        case "0":
+          event.preventDefault();
+          onZoom(0);
+          break;
+        case "b":
+        case "B":
+          event.preventDefault();
+          onBookmark();
           break;
         case "t":
         case "T":
@@ -109,6 +134,6 @@ export function useReaderShortcuts({
       window.removeEventListener("keydown", onKey);
       win?.removeEventListener("keydown", onKey);
     };
-  }, [anyPanelOpen, chapter, frameReady, frameRef, goChapter, mode, openPanel, scrollReading,
-      setShortcutsOpen, tts, turnPage]);
+  }, [anyPanelOpen, chapter, frameReady, frameRef, goChapter, mode, onBookmark, onZoom, openPanel,
+      scrollReading, setShortcutsOpen, tts, turnPage]);
 }

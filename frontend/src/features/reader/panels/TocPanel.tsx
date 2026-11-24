@@ -1,5 +1,5 @@
 /** Table of contents: search within titles, and the chapter list. */
-import { Search, X } from "lucide-react";
+import { BookOpen, Search, X } from "lucide-react";
 import { cn } from "../../../lib/cn";
 import type { ReaderMeta, ReaderTocNode } from "../../../lib/api";
 import type { useReaderSearch } from "../hooks/useReaderSearch";
@@ -21,6 +21,9 @@ export function TocPanel({
   meta,
   openPanel,
   search,
+  marks,
+  continueChapter,
+  eta,
 }: {
   tocOpen: boolean;
   setTocOpen: (open: boolean) => void;
@@ -34,6 +37,12 @@ export function TocPanel({
   meta?: ReaderMeta;
   openPanel: (panel: PanelName | null) => void;
   search: ReturnType<typeof useReaderSearch>;
+  /** Per-chapter read marks from the reader's own statistics. */
+  marks: Record<number, "done" | "started">;
+  /** First chapter not finished yet, offered as "continue". */
+  continueChapter: number | null;
+  /** Time left in the book, already formatted ("2g 40p"). */
+  eta: string | null;
 }) {
   return (
     <>
@@ -50,7 +59,10 @@ export function TocPanel({
         <div className="flex items-center justify-between border-b border-line px-5 py-4">
           <div>
             <Dialog.Title className="text-base font-semibold text-ink">Mục lục</Dialog.Title>
-            <Dialog.Description className="mt-0.5 text-xs text-muted">{total} chương · {meta?.title}</Dialog.Description>
+            <Dialog.Description className="mt-0.5 text-xs text-muted">
+              {total} chương · {meta?.title}
+              {eta ? <span className="text-faint"> · còn ~{eta}</span> : null}
+            </Dialog.Description>
           </div>
           <Dialog.Close asChild>
             <button className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface-2 hover:text-ink" aria-label={t("Đóng mục lục")}><X className="h-5 w-5" /></button>
@@ -64,6 +76,15 @@ export function TocPanel({
           <button className="btn btn-ghost mt-2 w-full justify-start text-xs" onClick={() => openPanel("search")}>
             <Search className="h-3.5 w-3.5" /> Tìm trong toàn bộ sách
           </button>
+          {continueChapter != null && continueChapter !== chapter ? (
+            <button
+              className="btn btn-ghost mt-1 w-full justify-start text-xs text-accent"
+              data-testid="toc-continue"
+              onClick={() => { goChapter(continueChapter); setTocOpen(false); }}
+            >
+              <BookOpen className="h-3.5 w-3.5" /> Tiếp tục chương chưa đọc: {continueChapter}
+            </button>
+          ) : null}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-2" ref={tocListRef}>
           {filteredChapters.length ? (
@@ -72,6 +93,7 @@ export function TocPanel({
                 <li key={item.n}>
                   <button
                     data-ch={item.n}
+                    data-read={marks[item.n as number] || "new"}
                     className={cn(
                       "flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors duration-150",
                       item.n === chapter
@@ -81,7 +103,12 @@ export function TocPanel({
                     onClick={() => { if (item.n != null) goChapter(item.n); setTocOpen(false); }}
                   >
                     <span className="mt-0.5 w-8 shrink-0 text-right text-xs tabular-nums text-faint">{item.n}</span>
-                    <span className="min-w-0">{item.title || `Chương ${item.n}`}</span>
+                    <span className="min-w-0 flex-1">{item.title || `Chương ${item.n}`}</span>
+                    {marks[item.n as number] === "done" ? (
+                      <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-accent/60" title={t("Đã đọc")} aria-label={t("Đã đọc")} />
+                    ) : marks[item.n as number] === "started" ? (
+                      <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full border border-accent/60" title={t("Đang đọc")} aria-label={t("Đang đọc")} />
+                    ) : null}
                   </button>
                 </li>
               ))}

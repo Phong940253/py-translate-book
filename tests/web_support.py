@@ -205,6 +205,14 @@ class WebUITestCase(unittest.TestCase):
         cr_mod._USE_PROCESS = False
         self.addCleanup(setattr, cr_mod, "_USE_PROCESS", self._orig_use_process)
 
+        # The lookup answers are cached in `var/cache/lookup`; a test that asked
+        # a question would otherwise write into the user's cache (and read a
+        # cached answer written by an earlier run, in another order).
+        import pytb.paths as paths_mod
+        self._orig_cache_dir = paths_mod.CACHE_DIR
+        paths_mod.CACHE_DIR = os.path.join(self.tmp, "cache")
+        self.addCleanup(setattr, paths_mod, "CACHE_DIR", self._orig_cache_dir)
+
 
     def tearDown(self):
         import pytb.job as job_mod

@@ -82,8 +82,13 @@ export function useReaderAnnotations({
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] }),
   });
   const lookup = useMutation({
-    mutationFn: (selected: Selection) =>
-      lookupReaderText(selected.quote, `${selected.pre} ${selected.quote} ${selected.post}`.trim()),
+    // `refresh` asks the server to skip its answer cache (the "Tra lại" button).
+    mutationFn: (selected: Selection & { refresh?: boolean }) =>
+      lookupReaderText(
+        selected.quote,
+        `${selected.pre} ${selected.quote} ${selected.post}`.trim(),
+        Boolean(selected.refresh),
+      ),
     onSuccess: () => setLookupOpen(true),
     onError: () => setLookupOpen(true),
   });

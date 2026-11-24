@@ -6,7 +6,7 @@ import { ReaderPanel } from "../ReaderPanel";
 import * as Dialog from "@radix-ui/react-dialog";
 import { t } from "../../../lib/i18n";
 
-type LookupPayload = { engine?: string; result?: string; error?: string };
+type LookupPayload = { engine?: string; result?: string; error?: string; cached?: boolean };
 
 export function LookupDialog({
   lookupOpen,
@@ -17,7 +17,7 @@ export function LookupDialog({
   lookupOpen: boolean;
   setLookupOpen: (open: boolean) => void;
   selection: Selection | null;
-  lookup: UseMutationResult<LookupPayload, Error, Selection>;
+  lookup: UseMutationResult<LookupPayload, Error, Selection & { refresh?: boolean }>;
 }) {
   return (
     <>
@@ -35,7 +35,22 @@ export function LookupDialog({
         </div>
         <div className="mt-4">
           {lookup.isPending ? <p className="flex items-center gap-2 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang hỏi AI…")}</p> : lookup.isError ? <p className="text-sm text-danger">{lookup.error instanceof Error ? lookup.error.message : "Không tra được."}</p> : <p className="whitespace-pre-wrap text-sm leading-6 text-ink">{lookup.data?.result || "Không có kết quả."}</p>}
-          {lookup.data?.engine ? <p className="mt-3 text-xs text-faint">Provider: {lookup.data.engine}</p> : null}
+          {lookup.data?.engine ? (
+            <p className="mt-3 flex items-center gap-2 text-xs text-faint">
+              Provider: {lookup.data.engine}
+              {lookup.data.cached ? <span>{t("· đã trả lời trước đó")}</span> : null}
+              {selection ? (
+                <button
+                  type="button"
+                  className="focus-ring ml-auto rounded-lg px-2 py-1 text-muted hover:bg-surface-2 hover:text-ink"
+                  onClick={() => lookup.mutate({ ...selection, refresh: true })}
+                  disabled={lookup.isPending}
+                >
+                  {t("Tra lại")}
+                </button>
+              ) : null}
+            </p>
+          ) : null}
         </div>
       </ReaderPanel>
     </>

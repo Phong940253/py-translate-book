@@ -10,6 +10,8 @@ import { clamp } from "../../lib/num";
 import { chapterTitle } from "./chapterTitle";
 import { useReadingStats } from "./hooks/useReadingStats";
 import { useReaderSync } from "./hooks/useReaderSync";
+import { applyScrollRatio, useReaderScroll } from "./hooks/useReaderScroll";
+import { useReaderBookmarks, type Bookmark } from "./hooks/useReaderBookmarks";
 import { rememberBook } from "../../lib/lastBook";
 import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
@@ -18,12 +20,21 @@ import { SETTINGS_KEY, defaultSettings, loadSettings, pageThemes, type ReaderSet
 import { useReaderTts } from "./useReaderTts";
 import { useReaderAnnotations } from "./hooks/useReaderAnnotations";
 import { fontStack } from "./fonts.mjs";
+import {
+  bookEtaSeconds,
+  bookPercent,
+  chapterMarks,
+  effectivePageTheme,
+  nextUnreadChapter,
+} from "../../lib/readerProgress.mjs";
+import { formatReadingDuration, getReadingStats } from "../../lib/readingStats";
 import { useReaderShortcuts } from "./hooks/useReaderShortcuts";
 import { useReaderSearch } from "./hooks/useReaderSearch";
 import { annotationColors } from "./panels/annotationColors";
 import { FootnoteSheet } from "./panels/FootnoteSheet";
 import { LookupDialog } from "./panels/LookupDialog";
 import { MobileMenu } from "./panels/MobileMenu";
+import { ReaderHeader } from "./panels/ReaderHeader";
 import { NotesPanel } from "./panels/NotesPanel";
 import { SearchPanel } from "./panels/SearchPanel";
 import { SettingsPanel } from "./panels/SettingsPanel";
@@ -62,6 +73,13 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
   const [autoScroll, setAutoScroll] = useState(() => {
     try { return localStorage.getItem("v2.reader.autoscroll") !== "0"; } catch { return true; }
   });
+  // Re-evaluated every few minutes so an open page crosses the night window
+  // without a reload (the tick is cheap; the theme effect is what changes).
+  const [nightClock, setNightClock] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNightClock(new Date()), 5 * 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [selectionNote, setSelectionNote] = useState("");
   const [footnote, setFootnote] = useState<{ text: string; id: string } | null>(null);
@@ -125,6 +143,15 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
   const savedParagraphRef = useRef<number | null>(null);
   // pendingRestoreRef: the chapter we're waiting to load before restoring TTS
   const pendingRestoreRef = useRef<number | null>(null);
+  // The saved sentence inside the paragraph, so "tiếp tục" starts on the line
+  // the voice stopped at rather than at the paragraph's first word.
+  const savedPartRef = useRef(0);
+  // The saved place inside the chapter (share of the scrollable span), applied
+  // once the chapter document has laid out. Without it a reload put the reader
+  // back at the top of an 11 000-character chapter.
+  const pendingScRef = useRef<{ ch: number; sc: number } | null>(null);
+  // Bumped when a saved place arrives after the chapter has already loaded.
+  const [restoreTick, setRestoreTick] = useState(0);
 
   const total = meta?.total ?? 0;
   const items = chapterQuery.data?.items ?? [];
@@ -171,6 +198,48 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
 
   useReadingStats({ path, meta, chapter, playing: tts.state === "playing" });
 
+  // Reading speed and read marks come from the per-chapter stats the reader
+  // already keeps; recomputed per chapter, not per render.
+  const statsNow = useMemo(() => getReadingStats(), [path, chapter]);
+  const marks = useMemo(() => chapterMarks(statsNow, path), [statsNow, path]);
+  const continueChapter = useMemo(
+    () => nextUnreadChapter(marks, chapter, total),
+    [chapter, marks, total],
+  );
+  const etaBook = useMemo(() => bookEtaSeconds({
+    ch: chapter ?? 1,
+    total,
+    chars: meta?.chars ?? 0,
+    stats: statsNow,
+    path,
+    chapter,
+  }), [chapter, meta?.chars, path, statsNow, total]);
+
+  // The progress bar is written straight into the DOM: the scroll position
+  // updates several times a second, and re-rendering a 1000-line page for a
+  // 2 px bar would make scrolling stutter.
+  const progressRef = useRef<HTMLDivElement>(null);
+  const progressMobileRef = useRef<HTMLDivElement>(null);
+  const percentRef = useRef<HTMLSpanElement>(null);
+  const percentMobileRef = useRef<HTMLSpanElement>(null);
+  const progressOf = useCallback((sc: number) => {
+    const pct = bookPercent({ ch: chapterRef.current ?? 1, total: totalRef.current, scroll: sc });
+    const label = `${pct.toFixed(1)}%`;
+    for (const bar of [progressRef.current, progressMobileRef.current]) {
+      if (bar) bar.style.transform = `scaleX(${pct / 100})`;
+    }
+    for (const text of [percentRef.current, percentMobileRef.current]) {
+      if (text) text.textContent = label;
+    }
+  }, []);
+  const scroll = useReaderScroll({
+    frameRef,
+    frameReady,
+    chapter,
+    mode: settings.mode,
+    onScroll: progressOf,
+  });
+
   const { stateQuery } = useReaderSync({
     path,
     chapter,
@@ -180,7 +249,43 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     currentItem: tts.currentItem,
     total,
     autoPlayRef,
+    scAnchorRef: scroll.anchorRef,
+    scDirtyRef: scroll.dirtyRef,
+    blocksRef,
+    frameRef,
+    currentPart: tts.currentPart,
   });
+
+  useEffect(() => {
+    progressOf(scroll.anchorRef.current?.sc ?? 0);
+  }, [chapter, progressOf, scroll.anchorRef, total]);
+
+  // Pinned lines ("come back here"), kept apart from highlights: a highlight
+  // finds itself again by its text, a bookmark by its position.
+  const pins = useReaderBookmarks({
+    path,
+    chapter,
+    items,
+    currentItem: tts.currentItem,
+    scAnchorRef: scroll.anchorRef,
+    frameRef,
+    blocksRef,
+  });
+  const bookmarks = useMemo(() => (stateQuery.data?.bookmarks as Bookmark[] | undefined) ?? [], [stateQuery.data]);
+  const openBookmark = useCallback((mark: Bookmark) => {
+    if (!mark) return;
+    goChapterRef.current?.(mark.ch);
+    // Restore the place inside the chapter the bookmark was made from, after the
+    // jump has been queued (a manual jump clears a pending restore).
+    pendingScRef.current = { ch: mark.ch, sc: mark.sc ?? 0 };
+  }, []);
+
+  const zoom = useCallback((direction: -1 | 0 | 1) => {
+    setSettings((prev) => ({
+      ...prev,
+      size: direction === 0 ? defaultSettings.size : clamp(prev.size + direction, 15, 32),
+    }));
+  }, []);
 
   const cache = useTtsCacheControls({ path, chapter, voice: tts.voice, open: ttsOpen });
   // Height of the read-aloud bar, published for the same reason MusicPlayer
@@ -220,20 +325,32 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         lastRequestedRef.current = requestedChapter;
         setChapter(clamp(fromUrl, 1, meta.total));
       }
-      return;
+    } else {
+      if (stateQuery.isLoading || bootedRef.current) return;
+      bootedRef.current = true;
+      setChapter(clamp(Number(stateQuery.data?.pos?.ch) || 1, 1, meta.total));
     }
 
-    if (stateQuery.isLoading || bootedRef.current) return;
-    bootedRef.current = true;
-    const savedCh = Number(stateQuery.data?.pos?.ch) || null;
-    const savedItem = stateQuery.data?.pos?.item ?? null;
+    // The place *inside* the chapter is restored either way: a "Đọc tiếp" link
+    // carries `n=`, so returning to it must not drop the reader at the top of a
+    // chapter they had read halfway through.
+    if (stateQuery.isLoading || stateQuery.data?.pos == null) return;
+    const savedCh = Number(stateQuery.data.pos.ch) || null;
+    const savedItem = stateQuery.data.pos.item ?? null;
     // Queue TTS restore only if there's a saved paragraph index
     if (savedItem != null && savedCh != null) {
       savedParagraphRef.current = savedItem;
       pendingRestoreRef.current = savedCh;
     }
-    setChapter(clamp(savedCh ?? 1, 1, meta.total));
-  }, [meta, requestedChapter, stateQuery.data?.pos?.ch, stateQuery.data?.pos?.item, stateQuery.isLoading]);
+    savedPartRef.current = Number(stateQuery.data.pos.part) || 0;
+    const savedSc = Number(stateQuery.data.pos.sc);
+    if (savedCh != null && Number.isFinite(savedSc) && savedSc > 0.004) {
+      pendingScRef.current = { ch: savedCh, sc: savedSc };
+      // The document may already be laid out (the URL branch above did not wait
+      // for the sidecar), so the restore effect needs a nudge to run again.
+      setRestoreTick((tick) => tick + 1);
+    }
+  }, [meta, requestedChapter, stateQuery.data?.pos, stateQuery.isLoading]);
 
   useEffect(() => {
     if (!meta || !Number.isFinite(requestedChapter) || requestedChapter <= 0) return;
@@ -289,9 +406,32 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     if (loadedChapterRef.current !== chapter) return;
     pendingRestoreRef.current = null;
     savedParagraphRef.current = null;
-    tts.speakFrom(item);
+    tts.speakFrom(item, savedPartRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frameReady, chapter, items, loadedChapter]);
+
+  // Put the reader back where they stopped, once the chapter document exists.
+  // The saved place is a share of the scrollable span, so it still lands on the
+  // same line after a change of type size or window width.
+  useEffect(() => {
+    if (!frameReady || !chapter) return;
+    const pending = pendingScRef.current;
+    if (!pending || pending.ch !== chapter) return;
+    // Read-aloud restores its own place (the paragraph being read), and two
+    // scrolls fighting each other land nowhere.
+    if (pendingRestoreRef.current === chapter) return;
+    pendingScRef.current = null;
+    const frame = frameRef.current;
+    applyScrollRatio(frame, settings.mode, pending.sc);
+    // The chapter's faces and images arrive after `load` and change the height
+    // of everything below them; re-apply while the reader has not moved yet.
+    const timer = window.setTimeout(() => {
+      if ((scroll.anchorRef.current?.sc ?? 0) > 0.02) return;
+      applyScrollRatio(frame, settings.mode, pending.sc);
+    }, 400);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frameReady, chapter, settings.mode, restoreTick]);
 
   useEffect(() => {
     // Keep the read-aloud session alive across an automatic chapter change:
@@ -360,9 +500,12 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     const appBg = computed.getPropertyValue("--color-bg").trim();
     const appFg = computed.getPropertyValue("--color-ink").trim();
     const accent = computed.getPropertyValue("--color-accent").trim();
-    const preset = pageThemes.find((item) => item.id === settings.pageTheme);
-    const bg = settings.pageTheme === "custom" ? settings.customBg : preset?.bg || appBg;
-    const fg = settings.pageTheme === "custom" ? settings.customFg : preset?.fg || appFg;
+    // A "night" window darkens a light page on its own, but never overrides a
+    // page the reader already chose to be dark.
+    const themeNow = effectivePageTheme(settings, nightClock);
+    const preset = pageThemes.find((item) => item.id === themeNow);
+    const bg = themeNow === "custom" ? settings.customBg : preset?.bg || appBg;
+    const fg = themeNow === "custom" ? settings.customFg : preset?.fg || appFg;
     const family = fontStack(settings.family);
     root.style.setProperty("--rd-bg", bg);
     root.style.setProperty("--rd-fg", fg);
@@ -377,6 +520,7 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     root.style.setProperty("--rd-gap", String(settings.gap));
     root.style.setProperty("--rd-indent", `${settings.indent}em`);
     root.style.setProperty("--rd-ow", settings.breakWords ? "break-word" : "normal");
+    root.style.setProperty("--rd-warm", String(Math.min(1, Math.max(0, Number(settings.warm) || 0))));
     root.style.colorScheme = fg && bg && bg.toLowerCase() !== "#f5f6fa" && bg.toLowerCase() !== "#f3ead9" ? "dark" : "light";
     root.classList.toggle("rd-force", settings.overrideFont);
     body.classList.toggle("rd-has-player", Boolean(track));
@@ -388,7 +532,10 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
       style.id = "rd-v2-accent";
       doc.head.append(style);
     }
-    style.textContent = `:root{--rd-bg:${bg};--rd-fg:${fg}} a{color:${accent}} ::selection{background:${accent}55} body.rd-has-player .rd-content{padding-bottom:168px}`;
+    style.textContent = `:root{--rd-bg:${bg};--rd-fg:${fg}} a{color:${accent}} ::selection{background:${accent}55} body.rd-has-player .rd-content{padding-bottom:168px}`
+      // Warm light is a multiply layer over the page, not a colour change: the
+      // paper tints and the ink does too, which is what a filter does.
+      + ` body::after{content:"";position:fixed;inset:0;z-index:2147483000;pointer-events:none;background:rgb(255 176 96);opacity:var(--rd-warm,0);mix-blend-mode:multiply}`;
     let marks = doc.getElementById("rd-v2-marks") as HTMLStyleElement | null;
     if (!marks) {
       marks = doc.createElement("style");
@@ -476,7 +623,7 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         }, 10);
       });
     }
-  }, [settings, theme, track?.id]);
+  }, [settings, theme, track?.id, nightClock]);
 
   const rebuildBlocks = useCallback(() => {
     blocksRef.current = buildBlockMap(frameRef.current, items);
@@ -522,6 +669,7 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     // Clear any pending restore so a manual chapter jump starts fresh
     pendingRestoreRef.current = null;
     savedParagraphRef.current = null;
+    pendingScRef.current = null;
   }, [chapter, total, tts]);
 
 
@@ -594,6 +742,8 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     goChapter,
     turnPage,
     scrollReading,
+    onZoom: zoom,
+    onBookmark: pins.add,
     anyPanelOpen: tocOpen || searchOpen || ttsOpen || annOpen || settingsOpen,
   });
 
@@ -698,141 +848,29 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
 
   return (
     <div ref={readerRef} className="flex h-dvh flex-col overflow-hidden bg-bg">
-      <header className="relative z-[100] flex h-14 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 backdrop-blur sm:gap-2 sm:px-4">
-        <button
-          className="focus-ring flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
-          onClick={() => navigate("/library")}
-          aria-label={t("Về thư viện")}
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-        {/* The title block *is* the table of contents button: the line you read
-            is the thing you click, so the header carries one icon less. */}
-        <button
-          type="button"
-          className="focus-ring group hidden min-w-0 flex-1 items-center gap-1.5 rounded-xl px-1.5 py-1 text-left hover:bg-surface-2 sm:flex"
-          onClick={() => openPanel("toc")}
-          aria-label={t("Mục lục")}
-          title={t("Mục lục")}
-        >
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold text-ink">{meta.title}</span>
-            <span className="block truncate text-xs text-muted">
-              {chapterTitle(meta, chapter)} · {chapter}/{total}
-            </span>
-          </span>
-          <ChevronDown className="h-4 w-4 shrink-0 text-faint transition-colors group-hover:text-muted" />
-        </button>
-        {/* The phone strip below carries the chapter title and opens the toc, so
-            this bar keeps the book title as plain text. */}
-        <div className="min-w-0 flex-1 truncate text-sm font-semibold text-ink sm:hidden">{meta.title}</div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35 sm:flex"
-            onClick={() => goChapter(chapter - 1)}
-            disabled={chapter <= 1}
-            aria-label={t("Chương trước")}
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-          <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35 sm:flex"
-            onClick={() => goChapter(chapter + 1)}
-            disabled={chapter >= total}
-            aria-label={t("Chương sau")}
-          >
-            <ChevronRight className="h-5 w-5" />
-          </button>
-          <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => openPanel("search")}
-            aria-label={t("Tìm trong sách")}
-            title={t("Tìm trong sách")}
-          >
-            <Search className="h-5 w-5" />
-          </button>
-          <button
-            className={cn(
-              "focus-ring flex h-10 w-10 items-center justify-center rounded-xl hover:bg-surface-2 hover:text-ink",
-              tts.state === "idle" ? "text-muted" : "bg-accent-soft text-accent",
-            )}
-            onClick={() => openPanel("tts")}
-            aria-label={t("Đọc aloud / TTS")}
-            title={t("Đọc aloud / TTS")}
-          >
-            <Headphones className="h-5 w-5" />
-          </button>
-          <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => openPanel("annotations")}
-            aria-label={t("Ghi chú & đánh dấu")}
-            title={t("Ghi chú & đánh dấu")}
-          >
-            <StickyNote className="h-5 w-5" />
-          </button>
-          <button
-            className="focus-ring flex h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"
-            onClick={() => openPanel("settings")}
-            aria-label={t("Cài đặt đọc")}
-            title={t("Cài đặt đọc")}
-          >
-            <Settings2 className="h-5 w-5" />
-          </button>
-          <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => void toggleFullscreen()}
-            aria-label={fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình")}
-            title={fullscreen ? t("Thoát toàn màn hình") : t("Toàn màn hình")}
-          >
-            {fullscreen ? <Minimize2 className="h-5 w-5" /> : <Maximize2 className="h-5 w-5" />}
-          </button>
-          <button
-            className="focus-ring hidden h-10 w-10 items-center justify-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink sm:flex"
-            onClick={() => setShortcutsOpen(true)}
-            aria-label={t("Phím tắt")}
-            title={t("Phím tắt (?)")}
-          >
-            <Keyboard className="h-5 w-5" />
-          </button>
-        </div>
-      </header>
-
-      <div className="relative z-[100] flex h-12 shrink-0 items-center gap-1 border-b border-line bg-surface/95 px-2 sm:hidden">
-        <button
-          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
-          onClick={() => goChapter(chapter - 1)}
-          disabled={chapter <= 1}
-          aria-label={t("Chương trước")}
-        >
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <button
-          type="button"
-          className="focus-ring flex h-10 min-w-0 flex-1 items-center justify-center truncate rounded-lg px-1 text-center text-xs text-muted hover:bg-surface-2 hover:text-ink"
-          onClick={() => openPanel("toc")}
-          aria-label={t("Mục lục")}
-          title={t("Mục lục")}
-        >
-          {chapterTitle(meta, chapter)} · {chapter}/{total}
-        </button>
-        <button
-          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink disabled:opacity-35"
-          onClick={() => goChapter(chapter + 1)}
-          disabled={chapter >= total}
-          aria-label={t("Chương sau")}
-        >
-          <ChevronRight className="h-5 w-5" />
-        </button>
-        <button
-          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
-          onClick={() => setMobileMenuOpen(true)}
-          aria-label={t("Công cụ")}
-          data-testid="reader-more"
-        >
-          <Ellipsis className="h-5 w-5" />
-        </button>
-      </div>
-
+      <ReaderHeader
+        bookTitle={meta.title}
+        chapterLabel={chapterTitle(meta, chapter)}
+        chapter={chapter}
+        total={total}
+        ttsActive={tts.state !== "idle"}
+        fullscreen={fullscreen}
+        progressRef={progressRef}
+        percentRef={percentRef}
+        progressMobileRef={progressMobileRef}
+        percentMobileRef={percentMobileRef}
+        onBack={() => navigate("/library")}
+        onPrev={() => goChapter(chapter - 1)}
+        onNext={() => goChapter(chapter + 1)}
+        onToc={() => openPanel("toc")}
+        onSearch={() => openPanel("search")}
+        onTts={() => openPanel("tts")}
+        onAnnotations={() => openPanel("annotations")}
+        onSettings={() => openPanel("settings")}
+        onFullscreen={() => void toggleFullscreen()}
+        onShortcuts={() => setShortcutsOpen(true)}
+        onMenu={() => setMobileMenuOpen(true)}
+      />
       <div className="relative z-0 min-h-0 flex-1">
         <iframe
           ref={frameRef}
@@ -963,6 +1001,9 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         meta={meta}
         openPanel={openPanel}
         search={search}
+        marks={marks}
+        continueChapter={continueChapter}
+        eta={etaBook == null ? null : formatReadingDuration(etaBook)}
       />
 
       {/* Footnote popup (same affordance as the v1 reader) */}
@@ -1009,9 +1050,13 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         annOpen={annOpen}
         setAnnOpen={setAnnOpen}
         anns={anns}
+        bookmarks={bookmarks}
         deleteAnn={deleteAnn}
         editAnn={editAnn}
         jumpToAnnotation={jumpToAnnotation}
+        removeBookmark={pins.remove}
+        jumpToBookmark={openBookmark}
+        chapterTitle={(n) => chapterTitle(meta, n)}
       />
 
       {/* Lookup */}
@@ -1047,6 +1092,7 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
         toggleFullscreen={toggleFullscreen}
         settings={settings}
         search={search}
+        onBookmark={pins.add}
       />
 
             <ShortcutsDialog

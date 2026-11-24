@@ -173,6 +173,10 @@ turn bằng mỗi kế hoạch.
 | Thêm/bớt font đọc | manifest trong `tools/fonts/build_fonts.py` → chạy lại script (sinh `frontend/src/fonts.css` + `frontend/public/fonts/reader.css`), rồi thêm tile trong `frontend/src/features/reader/fonts.mjs` | `reader-fonts.test.mjs`, `reader-font.e2e.mjs`, `test_the_chapter_document_links_its_own_font_stylesheet` |
 | Đọc EPUB, mục lục, chương | `webui/reader_{page,book}.py` | `test_webui_reader.py` |
 | Vị trí đọc / highlight | `webui/reader_{state,anns}.py` | `test_webui_reader.py` |
+| Nhớ chỗ trong chương, tiến độ, ETA | `frontend/src/features/reader/hooks/useReaderScroll.ts`, `lib/readerProgress.mjs` | `reader-scroll-memory.e2e.mjs`, `reader-progress.test.mjs` |
+| Ghim đoạn (bookmark) | `hooks/useReaderBookmarks.ts`, `webui/reader_state.merge_bookmarks` | `reader-bookmarks.e2e.mjs`, `test_webui_reader.py` |
+| Đọc lại đúng câu (TTS resume) | `lib/ttsTimeline.partSeconds`, `audio/useChapterBundle.ts`, `useReaderTts.ts` | `tts-timeline.test.mjs`, `reader-tts-resume.e2e.mjs` |
+| Cache tra cứu | `webui/lookup.py` (`CACHE_*`, `refresh`) | `test_webui_reader.py` (2 test cache) |
 | Thư viện (grid, lọc, index) | `webui/{books,library_db}.py` | `test_library_index.py`, `test_webui_library.py` |
 | Route/API | `webui/api/*.py` | `test_webui_*.py`, **`test_links.py`** |
 | Log theo chương | `src/pytb/chaplog.py` + handler trong `runner.py` | `test_chaplog.py`, `job-chapter-log.e2e.mjs` |
@@ -705,9 +709,45 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   là hành vi sẵn có, chưa sửa; e2e phải mở lại panel trước khi đọc danh sách
   (`reader-cache-range-delete.e2e.mjs`).
 
+- **Vị trí đọc lưu *tỉ lệ cuộn*, không phải pixel.** Chương nằm trong iframe: đọc
+  `contentWindow`'s `scrollingElement.scrollTop` (chế độ lật: `scrollLeft`) và ghi
+  `scrollTop / (scrollHeight - clientHeight)`. Đổi cỡ chữ, bề rộng cửa sổ hay font
+  là pixel trỏ sang dòng khác; tỉ lệ vẫn đúng. Đo mỗi `requestAnimationFrame`, và
+  **vẫn ghi khi đang đọc aloud** (người đọc hay cuộn trước giọng).
+- **Khôi phục vị trí phải chạy cả khi URL có `?n=`.** Nhánh "có `n` trong URL" từng
+  `return` sớm nên link "Đọc tiếp" (`/read?path=…&n=…`) mở đúng chương nhưng về
+  **đầu chương** — im lặng, vì chương đúng. Nay vị trí trong chương đọc từ sidecar
+  ở cả hai nhánh, và `restoreTick` đánh thức effect khi sidecar về *sau* khi chương
+  đã render (`frameReady` không đổi thì effect không chạy lại). Test
+  `reader-scroll-memory.e2e.mjs`.
+- **Đọc lại đúng câu = seek trong paragraph.** `partSeconds(item, part)` =
+  (sample các câu trước / tổng sample) × `dur`; bundle thì seek, đường stream thì
+  bỏ `part` chunk đầu. Chỉ khôi phục `item` là quay về đầu đoạn — với đoạn 4 câu
+  người đọc mất đúng 3 câu. `pos.part` lưu cùng vị trí.
+- **Ghim không phải highlight.** Ghim lưu `{id, ch, item, sc, quote, at}`, hợp
+  danh sách theo `id` ở server và xoá bằng khoá `unbookmark`; highlight tìm lại
+  chỗ bằng `quote` + `parts[]` nên **không** được rỗng `quote`. Xoá ghim bằng cách
+  *bỏ id khỏi danh sách* là mất ghim của thiết bị kia (server merge, không replace).
+- **Thanh tiến độ và số `%` phải vẽ qua ref, không `setState`.** Re-render
+  `ReaderPage` mỗi vòng cuộn là remount iframe chương (`key={docUrl}`) — mất chỗ
+  đọc, mất audio. `progressOf(sc)` ghi `style.transform`/`textContent`.
+- **E2e reader giả lập phải chờ tài liệu "yên"** trước khi cuộn: `ReaderPage` đổi
+  `docUrl`/`frameReady` sau lần paint đầu, tài liệu bị thay và `scrollTop` về 0 —
+  cuộn quá sớm là mất công mà không báo lỗi. `reader-bookmarks.e2e.mjs` chờ 1,5 s
+  sau khi `p` hiện rồi mới cuộn (và kiểm lại tỉ lệ sau 400 ms).
+- **Cache tra cứu không được làm hỏng tra cứu.** Thư mục cache đọc/ghi không được
+  (read-only, đầy đĩa) → coi như trượt cache. Test
+  `test_the_lookup_cache_never_breaks_a_lookup` đặt một *file* đúng chỗ thư mục.
+  `tests/web_support.WebUITestCase` trỏ `paths.CACHE_DIR` vào tmp: nếu không, test
+  sẽ ghi vào cache thật của người dùng **và** đọc phải câu trả lời do lần chạy
+  trước để lại (thứ tự test thành kết quả).
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: reader có **33 kiểu chữ** — 29 font nhúng sẵn (64 file `.woff2`,
+- HEAD: reader **nhớ chỗ trong chương** (P0/P1 của `docs/reader-experience-plan.md`:
+  `pos.sc` + `pos.part`, thanh tiến độ, ETA, đọc đêm, phím `+ - 0 b`, dấu đã đọc
+  trong mục lục, ghim tách khỏi highlight, cache tra cứu 30 ngày, đọc lại đúng
+  **câu**). Trước đó: reader có **33 kiểu chữ** — 29 font nhúng sẵn (64 file `.woff2`,
   **885 kB**, chỉ subset latin+vietnamese) + 4 stack hệ thống; hai stylesheet do
   `tools/fonts/build_fonts.py` sinh ra.
 - Entry bundle: `index-*.js` **436,78 kB / gzip 140,34**, `index-*.css`
@@ -715,14 +755,15 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `VoicesPage-*.js`
   chỉ **10,06 / 3,88 gzip** vì route lazy; `motion-features-*.js` 101,03 /
   **34,35 gzip** (deferred).
-- Test: **728 OK, 1 skip**. Frontend: **129 unit OK**, `tsc` + `vite build` sạch,
-  e2e **84 test / 81 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
+- Test: **731 OK, 1 skip**. Frontend: **137 unit OK**, `tsc` + `vite build` sạch,
+  e2e **90 test / 87 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`,
   `frontend_big_modules 4` (>600 dòng), `frontend_god_files 0` (>1200 dòng) — hai chỉ
   số cuối quét `frontend/src`, vì `tsc` không quan tâm độ dài file. Trước khi dọn:
-  6 và 1 (`ReaderPage.tsx` 2179 dòng, nay 1142).
+  6 và 1 (`ReaderPage.tsx` 2179 dòng, nay **1 105** — đã tách `panels/ReaderHeader.tsx`
+  và `hooks/useReaderScroll.ts`; vẫn trên trần 600 nên `frontend_big_modules` = 4).
 - Nợ đã biết: file quá lớn — kế hoạch chia tách từng bước ở
   `docs/cleanup-large-files.md` (Python: `pytb/tts/engine.py` 1180 dòng, cách trần
   ratchet 1200 đúng 20 dòng; `job.run_translation` 461 dòng) và

@@ -88,6 +88,49 @@ class ReaderTests(WebUITestCase):
         self.assertIn("localhost:11434", seen["url"])
         self.assertIsNone(seen["auth"])                 # local box: no Bearer
 
+    def test_a_repeated_question_is_answered_from_the_cache(self):
+        """Re-selecting the same sentence must not cost a second model call."""
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+        calls = []
+        inner = lk.urllib.request.urlopen
+
+        def counting(*a, **k):
+            calls.append(1)
+            return inner(*a, **k)
+
+        lk.urllib.request.urlopen = counting
+        self.addCleanup(setattr, lk.urllib.request, "urlopen", inner)
+        cfg = {"gemini": {"api_key": "AIza", "model": "g"}}
+
+        first = lk.explain(cfg, "hạ hạ", "ngữ cảnh")
+        again = lk.explain(cfg, "hạ hạ", "ngữ cảnh")
+        self.assertEqual(first["result"], again["result"])
+        self.assertTrue(again["cached"])
+        self.assertFalse(first.get("cached"))
+        self.assertEqual(len(calls), 1)          # one upstream call for two asks
+
+        # Context is part of the question: a different sentence is a new ask.
+        lk.explain(cfg, "hạ hạ", "ngữ cảnh khác")
+        self.assertEqual(len(calls), 2)
+
+        # "Tra lại" must reach the model even though the answer is on disk.
+        refreshed = lk.explain(cfg, "hạ hạ", "ngữ cảnh", refresh=True)
+        self.assertEqual(len(calls), 3)
+        self.assertFalse(refreshed.get("cached"))
+
+    def test_the_lookup_cache_never_breaks_a_lookup(self):
+        """A cache directory that cannot be written is not a lookup failure."""
+        seen = {}
+        lk = self._patch_lookup_urlopen(seen)
+        cfg = {"gemini": {"api_key": "AIza", "model": "g"}}
+        blocked = os.path.join(self.tmp, "cache", "lookup")
+        with open(os.path.join(self.tmp, "cache"), "w", encoding="utf-8"):
+            pass                                 # a *file* where the folder goes
+        out = lk.explain(cfg, "chữ", "")
+        self.assertEqual(out["result"], "nghĩa là …")
+        self.assertFalse(os.path.exists(blocked))
+
     def test_lookup_explain_picks_first_usable_provider(self):
         seen = {}
         lk = self._patch_lookup_urlopen(seen)
@@ -575,6 +618,51 @@ class ReaderTests(WebUITestCase):
         os.remove(side)
         r = self.client.get("/api/reader/state?path=" + path)
         self.assertEqual(r.get_json(), {"rev": 0})
+
+    def test_bookmarks_of_two_devices_are_a_union_not_a_replacement(self):
+        """`bookmarks` is a list, so "last writer wins" would delete the other
+        device's marks on the next position save. They union by id."""
+        from webui import reader as _reader
+
+        path = self._reader_epub("_test_reader_bookmarks.epub")
+        side = _reader.state_path_for(path)
+        self.addCleanup(lambda: os.path.exists(side) and os.remove(side))
+
+        desktop = [{"id": "a", "ch": 3, "item": 12, "sc": 0.42, "at": 100},
+                   {"ch": 5, "at": 90}]          # no id: derived from ch/item
+        r = self.client.put("/api/reader/state",
+                            json={"path": path, "state": {"bookmarks": desktop}})
+        self.assertEqual(r.status_code, 200)
+        rows = self.client.get("/api/reader/state?path=" + path).get_json()["bookmarks"]
+        self.assertEqual([row["id"] for row in rows], ["a", "5:None"])
+        self.assertEqual(rows[0]["item"], 12)
+        self.assertAlmostEqual(rows[0]["sc"], 0.42)
+
+        # The phone adds one and saves its own list; the desktop's stay.
+        phone = [{"id": "b", "ch": 9, "at": 200}]
+        self.client.put("/api/reader/state",
+                        json={"path": path, "state": {"bookmarks": phone}})
+        rows = self.client.get("/api/reader/state?path=" + path).get_json()["bookmarks"]
+        self.assertEqual([row["id"] for row in rows], ["b", "a", "5:None"])
+
+        # Removing one is asked for by id: a plain union would keep it, because
+        # "not mentioned" has to mean "owned by the other device".
+        self.client.put("/api/reader/state",
+                        json={"path": path, "state": {"unbookmark": ["b"]}})
+        rows = self.client.get("/api/reader/state?path=" + path).get_json()["bookmarks"]
+        self.assertEqual([row["id"] for row in rows], ["a", "5:None"])
+        self.assertNotIn("unbookmark", self.client.get("/api/reader/state?path=" + path).get_json())
+
+        # Nonsense is dropped, not stored: a bookmark without a chapter cannot
+        # be jumped to, and an overflowing note is trimmed instead of rejected.
+        self.client.put("/api/reader/state", json={"path": path, "state": {"bookmarks": [
+            {"id": "c", "ch": "x"}, {"id": "d", "ch": 2, "note": "n" * 500},
+        ]}})
+        rows = self.client.get("/api/reader/state?path=" + path).get_json()["bookmarks"]
+        ids = [row["id"] for row in rows]
+        self.assertNotIn("c", ids)
+        note = next(row for row in rows if row["id"] == "d")["note"]
+        self.assertEqual(len(note), 200)
 
     def test_reader_toc_endpoint_maps_nav_to_chapters(self):
         path = self._reader_rich_epub("_test_reader_toc.epub")

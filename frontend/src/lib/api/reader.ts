@@ -28,13 +28,21 @@ export type ReaderState = {
     ch?: number;
     path?: string | null;
     off?: number;
+    /** Item (paragraph) index inside the chapter. */
     item?: number;
+    /** Share of the chapter's scrollable span the reader is at, 0…1. */
     sc?: number;
+    /** Sentence inside `item`, from the read-aloud playhead. */
+    part?: number;
     pg?: number;
     /** Percentage through the book, written by the reader (chapter based). */
     pct?: number;
   };
   settings?: Record<string, unknown>;
+  /** Pinned lines, unioned by id on the server. */
+  bookmarks?: Array<{ id: string; ch: number; item?: number; sc?: number; quote?: string; note?: string; at: number }>;
+  /** Ids to drop; a list cannot be merged away by omission. */
+  unbookmark?: string[];
   [key: string]: unknown;
 };
 
@@ -173,9 +181,9 @@ export function deleteAnnotation(path: string, id: string) {
   });
 }
 
-export function lookupReaderText(text: string, ctx = "") {
-  return request<{ engine?: string; result?: string; error?: string }>(
+export function lookupReaderText(text: string, ctx = "", refresh = false) {
+  return request<{ engine?: string; result?: string; error?: string; cached?: boolean }>(
     "/api/reader/lookup",
-    { method: "POST", body: JSON.stringify({ text, ctx }) },
+    { method: "POST", body: JSON.stringify({ text, ctx, refresh }) },
   );
 }

@@ -1,6 +1,7 @@
 # Kế hoạch nâng trải nghiệm đọc
 
-> Trạng thái: **đề xuất**, chưa làm mục nào. Số đo lấy trên máy này, tháng 11.
+> Trạng thái: **P0 và P1 đã làm** (mục 1–9), P2 còn nguyên. Số đo lấy trên máy này,
+> tháng 11. Kết quả từng mục ở §Kết quả cuối file.
 > Mỗi mục ghi *vấn đề đo được* → *cách làm (file cụ thể)* → *test canh* → *cỡ*.
 > Cỡ: S ≤ ½ ngày, M ≈ 1 ngày, L ≥ 2 ngày.
 
@@ -26,6 +27,9 @@
 bộ nhớ) → mở lại đúng chương nhưng **về đầu chương**: với chương 11k ký tự là mất
 ~26 màn hình. `pos.item` đã lưu nhưng chỉ đường TTS dùng — không có ai khôi phục
 cuộn. Đây là mục P0 số 1 vì nó *đang sai*, không phải thiếu tính năng.
+
+> **Đã sửa** (mục 1): `pos.sc` (tỉ lệ cuộn) + `pos.part`, khôi phục sau khi chương
+> render, kể cả khi URL mang `?n=` (link "Đọc tiếp").
 
 ---
 
@@ -231,3 +235,117 @@ cd frontend && npx tsc --noEmit && npm run build
 Thêm riêng cho kế hoạch này: `layout-shift.e2e.mjs` phải giữ **≤ 0,02** (thanh
 tiến độ và header tự ẩn là hai thứ dễ làm nhảy layout nhất), và mọi panel mới
 phải mở được bằng bàn phím (`focus-ring` + `Escape`).
+
+
+---
+
+## Kết quả (đã làm)
+
+Chín mục P0/P1 ở trên đã xong trong một lượt. Ghi lại cái đã đổi và cái đo được,
+để lần sau không phải đọc lại code.
+
+### P0-1 · Nhớ chỗ trong chương
+
+- `hooks/useReaderScroll.ts` (mới): đo tỉ lệ cuộn của **iframe** (`scrollingElement`,
+  `scrollLeft` ở chế độ lật), gom về một phép đo mỗi `requestAnimationFrame`, và
+  giữ `anchorRef` (tỉ lệ) + `dirtyRef` (cần ghi). Kèm `applyScrollRatio()` và
+  `itemAtScroll()` (đoạn ở đỉnh khung nhìn, đọc từ `BlockMap` chứ không quét DOM).
+- `useReaderSync.ts` ghi `pos.sc`, `pos.item`, `pos.part`; **vòng 4 s** ghi vị trí
+  đang "bẩn" — chạy cả khi đang đọc aloud, vì người đọc hay cuộn trước giọng đọc.
+- `ReaderPage.tsx` khôi phục sau `frameReady`, áp lại một lần ở 400 ms cho ảnh/font
+  về muộn; **bỏ qua khi TTS đang khôi phục** (hai lệnh cuộn giành nhau thì không
+  lệnh nào thắng).
+- Lỗi thật đã lộ ra khi viết test: nhánh "URL có `?n=`" thoát sớm nên **link "Đọc
+  tiếp" không bao giờ khôi phục chỗ trong chương**. Nay vị trí trong chương được
+  khôi phục ở cả hai nhánh; `restoreTick` đánh thức effect khi sidecar về sau khi
+  chương đã load.
+- Test: `reader-scroll-memory.e2e.mjs` (2) — cuộn 50 % rồi chờ PUT có `sc` ∈
+  (0,3; 0,7) và `item`; mở lại với `sc: 0.5` thì dừng ở 40–60 %. Bỏ dòng ghi `sc`
+  hoặc bỏ `restoreTick` → cả hai đỏ.
+
+### P0-2 · % cả sách + thanh 2 px
+
+`lib/readerProgress.mjs` (mới, hàm thuần): `scrollRatio`, `bookPercent`,
+`charsPerMinute`, `medianChapterSeconds`, `chapterEtaSeconds`, `bookEtaSeconds`,
+`chapterMarks`, `nextUnreadChapter`, `parseNightWindow`, `inNightWindow`,
+`effectivePageTheme`. 7 unit test (`reader-progress.test.mjs`), có biên: chương 1
+đầu sách = 0 %, chương cuối cuộn hết = 100 %, `total = 0` không NaN.
+
+Thanh tiến độ và số `%` được **vẽ trực tiếp vào DOM qua ref** (`progressOf(sc)`),
+không `setState`: mỗi vòng cuộn mà re-render `ReaderPage` là remount iframe chương.
+
+### P0-3 · ETA
+
+`bookEtaSeconds` từ `stats.chapters` (tốc độ đọc thật, **≥ 3 chương** mới tin,
+dưới thì 1 000 ký tự/phút); `TocPanel` nhận `eta` + `continueChapter` + `marks`.
+
+### P0-4 · Đọc đêm
+
+`settings.autoNight: "off" | "22-6" | "19-7"` (mặc định `off`) + `settings.warm`
+(0…1). `ReaderPage` áp `effectivePageTheme` (đồng hồ 5 phút) và lớp ấm nhân
+`--rd-warm`; `SettingsPanel` có hàng chọn khung giờ + slider.
+
+### P0-5 · Phím cỡ chữ và ghim
+
+`panels/shortcutList.ts` (mới) — **một** mảng `READER_SHORTCUTS` vừa render
+`ShortcutsDialog` vừa là nguồn cho listener, nên bảng phím không thể lệch với
+phím thật. Thêm `+ = - _ 0` (cỡ chữ) và `b B` (ghim).
+
+### P1-6 · Dấu đã đọc trong mục lục
+
+`chapterMarks()` (localStorage stats) → `TocPanel` vẽ chấm "đã xong / đang đọc",
+và nút "Tiếp tục chương chưa đọc" (`data-testid="toc-continue"`).
+
+### P1-7 · Ghim tách khỏi highlight
+
+- `hooks/useReaderBookmarks.ts` (mới) + `panels/NotesPanel.tsx` tab "Ghim".
+- `webui/reader_state.py`: `_clean_bookmark` (cắt 200 ký tự, id bắt buộc),
+  `merge_bookmarks` **hợp theo `id`** (hai thiết bị mỗi bên biết một nửa danh
+  sách), trần 300 ghim, và khoá `unbookmark` cho xoá tường minh. Không bao giờ là
+  annotation rỗng `quote` — `parts[]` và `findQuote()` sẽ vỡ.
+- Ghim lưu `{id, ch, item, sc, quote, at}`; bấm vào ghim = `goChapter(ch)` +
+  `pendingScRef = {ch, sc}` nên về đúng dòng.
+- Test: `test_bookmarks_of_two_devices_are_a_union_not_a_replacement` (python) +
+  `reader-bookmarks.e2e.mjs` (2: `b` gửi PUT có `sc`/`quote`/`id`; panel liệt kê
+  và xoá bằng `unbookmark`).
+
+### P1-8 · Ghi chú dùng được
+
+`NotesPanel` có ô tìm (quote + note), hàng chip lọc màu, hai tab kèm số đếm, và
+`notesMarkdown()` xuất Markdown (Blob + `a.download`, không cần server).
+
+### P1-9 · Cache tra cứu
+
+`webui/lookup.py`: `CACHE_VERSION`, `CACHE_TTL` 30 ngày, trần 2 000 file, ghi
+atomic `.part` + `os.replace`, `_prune_cache` theo mtime. `explain(..., refresh)`
+trả `{"cached": true}` khi trúng; route nhận `refresh`; UI có nút "Tra lại".
+Hỏng thư mục cache **không** làm hỏng tra cứu (test riêng).
+`tests/web_support.py` trỏ `paths.CACHE_DIR` vào tmp để test không đọc/ghi cache
+thật của người dùng.
+
+### P1 (phát sinh) · Đọc lại đúng **câu** đang đọc
+
+Yêu cầu P1 thứ hai: nhảy tới chương đang đọc aloud thì phải vào đúng câu, không
+phải đầu đoạn. `ttsTimeline.partSeconds(item, part)` (tỉ lệ sample của các câu
+trước × `dur`), `useChapterBundle.startPart` seek vào giữa paragraph trên đường
+bundle, `useReaderTts.speakFrom(index, part)` bỏ qua `part` chunk đầu trên đường
+stream. `pos.part` được lưu cùng vị trí.
+Test: `tts-timeline.test.mjs` (`partSeconds`) + 2 test mới trong
+`reader-tts-resume.e2e.mjs` — mở sách với `pos.part = 2` thì `__playFrom[0] ≈ 2 s`
+(đỏ nếu bỏ seek), và vị trí đã lưu có `part ≥ 1`.
+
+### Kích thước file sau lượt này
+
+`ReaderPage.tsx` **1 105 dòng** (đỉnh tạm 1 226 khi thêm tính năng, nên đã tách
+`panels/ReaderHeader.tsx` 210 dòng — move-only, không đổi hành vi). Vẫn trên trần
+600 của `frontend_big_modules` (baseline 4, đúng 4); mục "tách ReaderPage" của
+`docs/cleanup-frontend.md` vẫn còn nguyên, giờ nhẹ hơn ~160 dòng.
+
+### Đo lại
+
+```bash
+$PY -m unittest                                  # 731 OK (1 skip)
+$PY tools/qa/hygiene.py                          # 9/9 baseline (frontend_god_files 0)
+node --test --test-force-exit frontend/tests/*.test.mjs        # 137 pass
+E2E_BASE_URL=… node --test --test-force-exit --test-concurrency=4     frontend/tests/*.e2e.mjs                     # 90 test / 87 pass / 2 AudioLines / 1 skip
+```

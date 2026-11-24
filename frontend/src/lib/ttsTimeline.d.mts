@@ -36,4 +36,6 @@ export function itemProgress(options: {
 
 export function partAt(item: MetaItem, progress: number): number;
 
+export function partSeconds(item: MetaItem, part: number): number;
+
 export function firstItemAt(items: MetaItem[], from: number): MetaItem | null;

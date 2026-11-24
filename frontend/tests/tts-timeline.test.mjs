@@ -111,3 +111,17 @@ test("indexAt finds the last boundary at or before the position", () => {
   assert.equal(tl.indexAt(items, 7.5, (item) => item.start), 2);
   assert.equal(tl.indexAt(items, 1e9, (item) => item.start), items.length - 1);
 });
+
+test("resuming mid-paragraph seeks by the sentence's share of the audio", () => {
+  // Three sentences in one paragraph, 2 s + 1 s + 5 s of audio.
+  const item = { i: 4, start: 30, dur: 8, bstart: 0, blen: 8000, parts: [[0, 5, 16000], [5, 8, 8000], [8, 20, 40000]] };
+  assert.equal(tl.partSeconds(item, 0), 0);
+  assert.equal(tl.partSeconds(item, 1), 2);
+  assert.equal(tl.partSeconds(item, 2), 3);
+  // A part past the end is the end, not a crash, and an item without parts has
+  // nothing to skip.
+  assert.equal(tl.partSeconds(item, 9), 8);
+  assert.equal(tl.partSeconds({ i: 1, start: 0, dur: 4, parts: [] }, 2), 0);
+  assert.equal(tl.partSeconds(null, 1), 0);
+  assert.equal(tl.partSeconds({ dur: 4, parts: [[0, 1, 0]] }, 1), 0);
+});
