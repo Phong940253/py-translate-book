@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """Scan translation.log AI_RESPONSE blocks for the bare `p>` corruption."""
+import os
 import re
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-LOG = r"F:\learning\py-translate-book\translation.log"
+# The CLI appends to ``translation.log`` in the current directory; old runs were
+# archived under var/logs so the checkout stays readable. Override with PGT_LOG.
+LOG = os.environ.get("PGT_LOG", os.path.join("var", "logs", "translation-2026-04-27.log"))
 
 data = open(LOG, encoding="utf-8", errors="replace").read()
 

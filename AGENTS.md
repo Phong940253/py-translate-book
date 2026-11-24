@@ -266,6 +266,10 @@ var/jobs/<job_id>.log       log của job (cắt còn 4000 dòng mới nhất)
 var/jobs/<job_id>.ch/<nnnn>.log  log riêng từng chương (chaplog, xem docs/chapter-logs.md)
 var/cache/library.sqlite3   index thư viện (XOÁ ĐƯỢC, tự index lại)
 var/cache/reading_stats.json
+var/logs/translation-<ngày>.log      log CLI cũ đã lưu trữ (apps/translate.py ghi
+                            `translation.log` vào **thư mục hiện tại**, nên chạy nó
+                            ở root thì file log lại rơi ra root)
+var/logs/manual_translation_queue-<tháng>.jsonl   hàng đợi model trả lời sai
 var/cache/tts/<xx>/<sha1>.mp3 + .json + cache.sqlite3 (manifest)   ← 19 GB, không đụng
 <book>.reader.json          vị trí đọc (sidecar cạnh sách)
 <book>.ann.json             highlight/note
