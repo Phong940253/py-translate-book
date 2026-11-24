@@ -25,7 +25,9 @@ const KEEP = 160;
 /* Every cached chapter bundle is an hour of speech: keep a handful, not all of
    them, so a long book cannot fill the phone's quota. */
 const AUDIO_KEEP = 24;
-const ASSET_RX = /^\/(assets\/|icon-|favicon|cover-placeholder)/;
+/* /fonts/ belongs here: the reading faces are content-addressed by name and only
+   change with a new build, and offline reading must not need the network. */
+const ASSET_RX = /^\/(assets\/|fonts\/|icon-|favicon|cover-placeholder)/;
 const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/(books\/preview|books\/cover|reader\/chapter)\?|\/api\/library(\?|$)/;
 
 /* The shell is one HTML file plus content-hashed JS/CSS. The hashes are only
@@ -33,11 +35,27 @@ const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/(bo
    installing: without this the very first offline reload shows an empty page,
    because assets fetched before the worker took control were never cached (the
    registration happens after `load`). */
+/* The reader embeds chapters in an iframe, which needs its own @font-face rules
+   (webui/reader_page.py) — precaching the files means a downloaded book still
+   reads in Literata with no network. */
+const FONT_FILES = [
+  "/fonts/literata-latin-400.woff2",
+  "/fonts/literata-vietnamese-400.woff2",
+  "/fonts/literata-latin-400i.woff2",
+  "/fonts/literata-vietnamese-400i.woff2",
+  "/fonts/literata-latin-700.woff2",
+  "/fonts/literata-vietnamese-700.woff2",
+  "/fonts/be-vietnam-pro-latin-400.woff2",
+  "/fonts/be-vietnam-pro-vietnamese-400.woff2",
+  "/fonts/be-vietnam-pro-latin-600.woff2",
+  "/fonts/be-vietnam-pro-vietnamese-600.woff2",
+];
+
 async function precacheShell(cache) {
   const response = await fetch("/", { cache: "no-store" });
   const html = await response.clone().text();
   await cache.put("/", response);
-  const urls = new Set(["/manifest.webmanifest"]);
+  const urls = new Set(["/manifest.webmanifest", ...FONT_FILES]);
   for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)) urls.add(match[1]);
   await Promise.allSettled([...urls].map((url) => cache.add(url)));
 }

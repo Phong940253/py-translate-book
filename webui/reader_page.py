@@ -319,11 +319,41 @@ def _sanitize(text: str, book_path: str, cur_n: int, base_dir: str, n_by_zip):
     )
 
 
+# Font faces for the chapter document. @font-face does not cross documents, so
+# the iframe needs its own copy of the two faces the app ships (the parent has
+# them in frontend/src/fonts.css); the browser still downloads each file once.
+_LATIN_RANGE = (
+    "U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, "
+    "U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, "
+    "U+FEFF, U+FFFD"
+)
+_VIET_RANGE = (
+    "U+0102-0103, U+0110-0111, U+0128-0129, U+0168-0169, U+01A0-01A1, U+01AF-01B0, "
+    "U+0300-0301, U+0303-0304, U+0308-0309, U+0323, U+0329, U+1EA0-1EF9, U+20AB"
+)
+_FONT_FACES = "".join(
+    '@font-face{font-family:"%s";font-style:%s;font-weight:%s;font-display:swap;'
+    'src:url(/fonts/%s.woff2) format("woff2");unicode-range:%s}'
+    % (family, style, weight, name, subset)
+    for family, style, weight, name, subset in (
+        ("Literata", "normal", 400, "literata-latin-400", _LATIN_RANGE),
+        ("Literata", "normal", 400, "literata-vietnamese-400", _VIET_RANGE),
+        ("Literata", "italic", 400, "literata-latin-400i", _LATIN_RANGE),
+        ("Literata", "italic", 400, "literata-vietnamese-400i", _VIET_RANGE),
+        ("Literata", "normal", 700, "literata-latin-700", _LATIN_RANGE),
+        ("Literata", "normal", 700, "literata-vietnamese-700", _VIET_RANGE),
+        ("Be Vietnam Pro", "normal", 400, "be-vietnam-pro-latin-400", _LATIN_RANGE),
+        ("Be Vietnam Pro", "normal", 400, "be-vietnam-pro-vietnamese-400", _VIET_RANGE),
+        ("Be Vietnam Pro", "normal", 600, "be-vietnam-pro-latin-600", _LATIN_RANGE),
+        ("Be Vietnam Pro", "normal", 600, "be-vietnam-pro-vietnamese-600", _VIET_RANGE),
+    )
+)
+
 # In-page stylesheet: themes/appearance are driven by CSS variables the parent
 # sets on <html> of the iframe document; pagination toggles html.pg.
-_INJECT_CSS = """
+_INJECT_CSS = _FONT_FACES + """
 :root{--rd-fg:#1b1e22;--rd-bg:#fff;--rd-size:18px;--rd-lh:1.75;
---rd-fam:Cambria,'Times New Roman',serif;--rd-w:760px;--rd-ls:0px;
+--rd-fam:"Literata","Cambria","Palatino Linotype","Noto Serif",Georgia,serif;--rd-w:760px;--rd-ls:0px;
 --rd-padx:16px;--rd-pad-y:24px;--rd-align:left;--rd-ow:normal;
 --rd-gap:0.75;--rd-indent:0px;
 --rd-pgw:640px;--rd-pggap:32px}

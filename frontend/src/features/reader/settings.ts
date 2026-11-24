@@ -6,6 +6,7 @@
  */
 
 import { t } from "../../lib/i18n";
+import { normalizeFamily } from "./fonts.mjs";
 
 export type ReaderSettings = {
   size: number;
@@ -17,7 +18,8 @@ export type ReaderSettings = {
   indent: number;
   ls: number;
   align: "left" | "justify";
-  family: "serif" | "sans";
+  /** One of FONT_STACKS keys (serif, sans, georgia, palatino, times, system). */
+  family: string;
   breakWords: boolean;
   overrideFont: boolean;
   pageTheme: "app" | "light" | "sepia" | "dark" | "black" | "custom" | "deep-yellow";
@@ -52,7 +54,9 @@ export function loadSettings(): ReaderSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaultSettings;
     const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
-    return { ...defaultSettings, ...parsed };
+    // A stored family from an older build (or a hand-edited value) must not
+    // reach the iframe as an empty font-family list.
+    return { ...defaultSettings, ...parsed, family: normalizeFamily(parsed.family) };
   } catch {
     return defaultSettings;
   }

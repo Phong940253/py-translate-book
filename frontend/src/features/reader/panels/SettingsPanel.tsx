@@ -7,6 +7,7 @@ import { ReaderPanel } from "../ReaderPanel";
 import * as Dialog from "@radix-ui/react-dialog";
 import { t } from "../../../lib/i18n";
 import { clamp } from "../../../lib/num";
+import { FONT_CHOICES, fontStack } from "../fonts.mjs";
 
 export function SettingsPanel({
   settingsOpen,
@@ -108,14 +109,27 @@ export function SettingsPanel({
           </section>
 
           <section>
-            <span className="label">Kiểu chữ</span>
+            <span className="label">{t("Kiểu chữ")}</span>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              {[{ id: "serif" as const, label: "Serif", sample: "Aa" }, { id: "sans" as const, label: "Sans", sample: "Aa" }].map((item) => (
-                <button key={item.id} className={cn("focus-ring rounded-xl border px-3 py-3 text-left", settings.family === item.id ? "border-accent bg-accent-soft" : "border-line bg-surface-2")} onClick={() => setSettings((prev) => ({ ...prev, family: item.id }))} aria-pressed={settings.family === item.id}>
-                  <span className={cn("text-lg", item.id === "sans" && "font-sans")} style={item.id === "serif" ? { fontFamily: "var(--font-reading)" } : undefined}>{item.sample}</span><span className="ml-2 text-xs text-muted">{item.label}</span>
+              {FONT_CHOICES.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-font={item.id}
+                  className={cn(
+                    "focus-ring rounded-xl border px-3 py-2 text-left transition-colors",
+                    settings.family === item.id ? "border-accent bg-accent-soft" : "border-line bg-surface-2 hover:border-accent/40",
+                  )}
+                  onClick={() => setSettings((prev) => ({ ...prev, family: item.id }))}
+                  aria-pressed={settings.family === item.id}
+                  title={item.bundled ? t("Có sẵn offline") : t("Font của máy")}
+                >
+                  <span className="block text-lg leading-tight" style={{ fontFamily: fontStack(item.id) }}>{item.sample}</span>
+                  <span className="mt-0.5 block truncate text-[11px] text-muted">{item.id === "system" ? t("Hệ thống") : item.label}</span>
                 </button>
               ))}
             </div>
+            <p className="mt-2 text-[11px] text-faint">{t("“Literata” và “Be Vietnam Pro” đi kèm app nên đọc offline được; các font còn lại lấy từ máy bạn.")}</p>
             <label className="mt-3 flex items-center gap-2 text-sm text-muted"><input type="checkbox" className="h-4 w-4 accent-[var(--color-accent)]" checked={settings.overrideFont} onChange={(event) => setSettings((prev) => ({ ...prev, overrideFont: event.target.checked }))} /> {t("Luôn dùng font đã chọn")}</label>
           </section>
 

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 
 const sw = await readFile(new URL("../public/sw.js", import.meta.url), "utf8");
 
@@ -52,4 +53,22 @@ test("reading position falls back to the book cache and stashes failed saves", (
 test("uncached APIs answer a polite 503 instead of a dead fetch", () => {
   assert.match(sw, /status: 503/);
   assert.match(sw, /Mất kết nối máy chủ/);
+});
+
+test("the reading faces survive offline, and every precached name exists", async () => {
+  // The chapter iframe asks for its own @font-face files; a downloaded book read
+  // in an offline session must not fall back to Cambria because the worker never
+  // cached them.
+  assert.ok(sw.includes(String.raw`/^\/(assets\/|fonts\/|icon-`), "fonts are not cache-first");
+  const listed = [...sw.matchAll(/"\/fonts\/([\w-]+\.woff2)"/g)].map((m) => m[1]);
+  assert.ok(listed.length >= 10, `only ${listed.length} faces precached`);
+  const missing = [];
+  for (const name of listed) {
+    try {
+      await access(new URL(`../public/fonts/${name}`, import.meta.url));
+    } catch {
+      missing.push(name);
+    }
+  }
+  assert.deepEqual(missing, [], "the worker precaches a face the build does not ship");
 });

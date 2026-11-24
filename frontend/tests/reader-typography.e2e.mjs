@@ -32,7 +32,19 @@ async function openChapter(page) {
   return true;
 }
 
-function paragraphs(page) {
+/* The chapter document appears before the reader writes the settings onto its
+   <html>, and until then the paragraph is drawn with the stylesheet defaults —
+   measuring there reads 0.75 no matter what the reader chose. Waiting for the
+   variable (not for a sleep) keeps the assertions below honest. */
+function waitForSettings(page) {
+  return page.waitForFunction(() => {
+    const doc = document.querySelector("iframe")?.contentDocument;
+    return Boolean(doc?.documentElement.style.getPropertyValue("--rd-gap"));
+  }, { timeout: 20000 });
+}
+
+async function paragraphs(page) {
+  await waitForSettings(page);
   return page.evaluate(() => {
     const doc = document.querySelector("iframe").contentDocument;
     const style = doc.defaultView.getComputedStyle(doc.querySelector(".rd-content p"));

@@ -614,6 +614,37 @@ class ReaderTests(WebUITestCase):
         self.assertEqual(merged["devices"], 2)
         self.assertEqual(self.client.post("/api/reading/sync", json={"days": {}}).status_code, 400)
 
+    def test_the_chapter_document_ships_its_own_font_faces(self):
+        """The bundled reading faces must exist inside the iframe document too.
+
+        @font-face does not cross documents: the reader sets `--rd-fam` on the
+        iframe's <html>, but the faces themselves have to be declared in that
+        document's own stylesheet, or a bundled family silently falls back to
+        Cambria and the picker looks broken. And a face that points at a file the
+        build does not ship is the same bug with no error in sight.
+        """
+        from webui.reader_page import _FONT_FACES, _INJECT_CSS
+
+        self.assertTrue(_INJECT_CSS.startswith(_FONT_FACES), "faces come first in the in-page stylesheet")
+        self.assertIn('font-family:"Literata"', _FONT_FACES)
+        self.assertIn('font-family:"Be Vietnam Pro"', _FONT_FACES)
+        self.assertIn('--rd-fam:"Literata"', _INJECT_CSS)
+
+        faces = set(re.findall(r"url\(/fonts/([\w-]+)\.woff2\)", _FONT_FACES))
+        self.assertGreaterEqual(len(faces), 10)
+
+        # The parent document has its own copy (frontend/src/fonts.css). Both
+        # must name the same files, or the picker preview and the chapter text
+        # render in different faces.
+        css = os.path.join(PROJECT_ROOT, "frontend", "src", "fonts.css")
+        with open(css, encoding="utf-8") as handle:
+            app_faces = set(re.findall(r"url\(\"/fonts/([\w-]+)\.woff2\"\)", handle.read()))
+        self.assertEqual(faces, app_faces)
+
+        fonts_dir = os.path.join(PROJECT_ROOT, "frontend", "public", "fonts")
+        missing = sorted(name for name in faces if not os.path.exists(os.path.join(fonts_dir, name + ".woff2")))
+        self.assertEqual(missing, [], "a face points at a file the build does not ship")
+
     def test_reader_paragraph_gap_is_relative_to_the_line_height(self):
         """A fixed 0.8em gap is 0.45 lines on a 1.78 body — paragraphs merged.
 

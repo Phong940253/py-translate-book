@@ -256,6 +256,12 @@ const VI_TO_EN = new Map<string, string>();
 leafPairs(copyVi, copyEn, VI_TO_EN);
 
 const EXTRA: [string, string][] = [
+  ["Kiểu chữ", "Typeface"],
+  ["Có sẵn offline", "Ships offline"],
+  ["Font của máy", "Font from your device"],
+  ["Hệ thống", "System"],
+  ["“Literata” và “Be Vietnam Pro” đi kèm app nên đọc offline được; các font còn lại lấy từ máy bạn.",
+   "“Literata” and “Be Vietnam Pro” ship with the app, so they work offline; the others come from your device."],
   ["Dịch sách mới", "New translation job"],
   ["Mở thư viện", "Open library"],
   ["Mở nhạc nền", "Open background music"],

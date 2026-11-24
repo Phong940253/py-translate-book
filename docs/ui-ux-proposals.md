@@ -380,3 +380,42 @@ thanh đọc `+ var(--bar-gap)` và thanh bôi đen (vốn xếp trên cả hai)
 (12 + 64 + **3**), khe = **3 px**; không có nhạc thì 15 px (12 + 3).
 Test: `reader-tts-highlight.e2e.mjs` — "the read-aloud bar sits on the music strip
 with a seam, never sharing an edge".
+
+### 10. Sáu kiểu chữ, hai font nhúng sẵn (M, đã làm)
+
+Panel Cài đặt trước đây chỉ có **Serif / Sans**, mà cả hai đều là font hệ thống:
+"Serif" là Cambria (Android không có), "Sans" là `system-ui`. Trên điện thoại
+đọc sách cả buổi thì đó là kiểu chữ *của máy*, không phải của app.
+
+Nay panel có 6 lựa chọn, mỗi ô một mẫu `Ếộữ` (đủ dấu để lộ ngay font nào thiếu
+ký tự Việt):
+
+| id | Font | Nguồn |
+|---|---|---|
+| `serif` (mặc định) | Literata | nhúng, 400/400i/700, latin + vietnamese |
+| `sans` | Be Vietnam Pro | nhúng, 400/600 |
+| `georgia` `palatino` `times` `system` | font máy | không tải gì |
+
+Tổng **186 kB** cho 10 file `.woff2` (OFL 1.1, giấy phép nằm cạnh file). Panel
+thêm một dòng chú thích phân biệt font đi kèm app (đọc offline được) với font
+của máy.
+
+Ba chỗ phải sửa cùng lúc, thiếu một chỗ là im lặng sai:
+
+1. `frontend/src/fonts.css` — khai báo `@font-face` cho shell (panel preview dùng).
+2. `webui/reader_page.py` — **khai lại** đúng bộ đó trong CSS của iframe, vì
+   `@font-face` không đi qua ranh giới document.
+3. `frontend/public/sw.js` — thêm `/fonts/` vào `ASSET_RX` và danh sách precache,
+   nếu không sách "tải về offline" sẽ mất kiểu chữ khi mất mạng.
+
+`font-display` khác nhau có chủ đích: shell dùng `optional` (swap làm
+`/statistics` nhảy **0,067 CLS** trên 390 px — Be Vietnam Pro rộng hơn
+`system-ui`, mọi card đổi bề rộng; `optional` cho 0), iframe giữ `swap` vì ở đó
+kiểu chữ là nội dung.
+
+Đo trên máy: ô font **184×59** ở 1280, **171×59** ở 390, nhãn không bị cắt;
+`document.fonts.check()` trong iframe trả `true` cho cả hai font nhúng.
+Test: `reader-fonts.test.mjs` (4), `reader-font.e2e.mjs` (2 — đổi font thì
+`font-family` *tính toán* của đoạn văn đổi theo, và `.fonts.load()` trong iframe
+phải trả về face thật), `test_the_chapter_document_ships_its_own_font_faces`,
+`the reading faces survive offline, and every precached name exists`.

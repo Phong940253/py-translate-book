@@ -17,6 +17,7 @@ import { READER_MARK_CSS, applyAnnotations, buildBlockMap, findQuote, selectionI
 import { SETTINGS_KEY, defaultSettings, loadSettings, pageThemes, type ReaderSettings } from "./settings";
 import { useReaderTts } from "./useReaderTts";
 import { useReaderAnnotations } from "./hooks/useReaderAnnotations";
+import { fontStack } from "./fonts.mjs";
 import { useReaderShortcuts } from "./hooks/useReaderShortcuts";
 import { useReaderSearch } from "./hooks/useReaderSearch";
 import { annotationColors } from "./panels/annotationColors";
@@ -362,9 +363,7 @@ import { useToast } from "../../lib/toast";export function ReaderPage() {
     const preset = pageThemes.find((item) => item.id === settings.pageTheme);
     const bg = settings.pageTheme === "custom" ? settings.customBg : preset?.bg || appBg;
     const fg = settings.pageTheme === "custom" ? settings.customFg : preset?.fg || appFg;
-    const family = computed
-      .getPropertyValue(settings.family === "sans" ? "--font-sans" : "--font-reading")
-      .trim() || (settings.family === "sans" ? "ui-sans-serif, system-ui, sans-serif" : "Georgia, Cambria, serif");
+    const family = fontStack(settings.family);
     root.style.setProperty("--rd-bg", bg);
     root.style.setProperty("--rd-fg", fg);
     root.style.setProperty("--rd-fam", family);
