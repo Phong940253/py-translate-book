@@ -241,6 +241,12 @@ class TtsPrerenderTests(WebUITestCase):
         class _Stub:
             sample_rate = 48000
 
+            def add_voice(self, name, path, denoise=False, description=""):
+                return name
+
+            def remove_voice(self, name):
+                return None
+
             def infer(self, text, voice=None):
                 with gate:
                     state["now"] += 1
@@ -459,6 +465,12 @@ class TtsPrerenderTests(WebUITestCase):
 
             def __init__(self, name):
                 self.name = name
+
+            def add_voice(self, name, path, denoise=False, description=""):
+                return name
+
+            def remove_voice(self, name):
+                return None
 
             def infer(self, text, voice=None):
                 job = eng._job

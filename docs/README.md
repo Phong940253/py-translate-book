@@ -12,5 +12,6 @@
 | `read-aloud-background.md` | keeping read-aloud playing with the phone screen off (MediaSession, gapless queue, background prefetch, test matrix) |
 | `plan-tts-chapter-parallel.md` | TTS chapter pre-render design (parallel engines, disk cache) |
 | `chapter-logs.md` | per-chapter logs: why the job log cannot answer "what happened to chapter 371", where the files live, the route and its tests |
+| `tts-memory.md` | vì sao webui rảnh vẫn giữ ~10 GB: mỗi worker pre-render là một bản model (số đo), và bản vá `release_slots()` trả lại 1,9 GB RSS/worker khi job xong |
 | `tts-custom-voices.md` | giọng đọc tự tạo từ đoạn thu (voice cloning): API, nơi lưu, vì sao mã giọng chứa digest, test, và phần chưa kiểm được vì hết bộ nhớ |
 | `tts-benchmark.md` | đo tốc độ TTS trên máy này: CPU fp32 vs DirectML (RX 6700 XT), vì sao "GPU batch 50–91×" là CUDA-only, và batch thật = nhiều worker process |

@@ -387,6 +387,15 @@ walk store.
   được scale lại — một ngày không thể dài hơn toàn bộ sách. Chương bị cắt **giữ
   lại** (đã đọc thật, chỉ đồng hồ sai), không bị xoá.
   `frontend/tests/reading-stats-sanitize.test.mjs`.
+- **Mỗi worker pre-render TTS là một bản model đầy đủ**: engine ấm 1,4 GB, mỗi
+  worker thêm **+1,9 GB RSS / +2,2 GB commit** (đo, `docs/tts-memory.md`). Trước
+  bản vá, job xong vẫn giữ `ENGINE._slots` ⇒ server rảnh ngồi trên 6,7 GB (đã thấy
+  9,7 GB với job 3 worker). `TTSCacheJob.run()` gọi `engine.release_slots()` trong
+  `finally`, engine ấm vẫn sống nên đọc aloud không phải nạp lại. Đừng bỏ dòng đó
+  để "cho nhanh job sau": cái giá là bộ nhớ vĩnh viễn.
+- **Test đọc dữ liệu thật của user là test hỏng**: `_FollowCase._engine` từng enrol
+  giọng clone từ `var/voices` thật, nên số test đổi theo việc user đã clone gì —
+  phải patch `paths.VOICES_DIR` vào tmp.
 - **Mã giọng clone phải chứa digest của đoạn thu** (`custom-<slug>-<blake2b[:8]>`):
   cache audio key theo mã giọng, nên ghi đè cùng mã bằng đoạn thu mới = phát lại
   audio của giọng cũ. Tạo lại cùng tên với clip khác ⇒ mã mới, giọng cũ bị gỡ.
@@ -657,7 +666,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - Entry bundle: `index-*.js` **436,78 kB / gzip 140,35** (login + tab giọng đọc);
   `VoicesPage-*.js` chỉ **10,06 / 3,88 gzip** vì route lazy;
   `motion-features-*.js` 101,03 / **34,35 gzip** (deferred).
-- Test: **723 OK, 1 skip**. Frontend: **122 unit OK**, `tsc` + `vite build` sạch,
+- Test: **726 OK, 1 skip**. Frontend: **122 unit OK**, `tsc` + `vite build` sạch,
   e2e **77 test / 74 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

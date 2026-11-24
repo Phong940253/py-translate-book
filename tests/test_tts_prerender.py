@@ -35,10 +35,15 @@ class _ReadyDoc(_FakeBookDoc):
 
 class _FollowCase(unittest.TestCase):
     def _engine(self):
-        from pytb import tts
+        from pytb import paths, tts
 
         tmp = tempfile.mkdtemp(prefix="tts_follow_")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        # Extra engines enrol the stored clones; keep that out of the user's
+        # real var/voices (a test must not depend on what they have cloned).
+        patcher = mock.patch.object(paths, "VOICES_DIR", os.path.join(tmp, "voices"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         class _Stub:
             sample_rate = 48000
@@ -446,3 +451,87 @@ class TestPreRenderWindow(unittest.TestCase):
         self.assertIsNone(core_runner._as_chapter("abc"))
         self.assertEqual(core_runner._as_chapter("12"), 12)
         self.assertEqual(core_runner._as_chapter(4.9), 4)
+
+
+class TestWorkerEngineRelease(_FollowCase):
+    """A finished job must hand its engine copies back.
+
+    Each extra engine is a whole copy of the ViNeu model — measured at 1.45 GB
+    private / 1.1 GB resident — and the pool outlives the job that built it: an
+    idle server was holding four of them (~5.8 GB) after one pre-render. Dropping
+    the slots returns the memory; the next job rebuilds them lazily.
+    """
+
+    def _engine_with_factory(self):
+        eng, stub, tmp = self._engine()
+
+        class _SlotStub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def add_voice(self, name, path, denoise=False, description=""):
+                return name
+
+            def remove_voice(self, name):
+                return None
+
+            def infer(self, text, voice=None):
+                self.calls.append((text, voice))
+                return _fake_take(text)
+
+        built = []
+
+        def factory():
+            slot = _SlotStub()
+            built.append(slot)
+            return slot
+
+        eng._synth_factory = factory
+        return eng, stub, built, tmp
+
+    def test_releasing_drops_every_extra_engine_and_keeps_the_warm_one(self):
+        eng, stub, built, _tmp = self._engine_with_factory()
+        slots = eng.synth_slots(3, "v1")
+        self.assertEqual(len(slots), 3)
+        self.assertEqual(len(built), 2, "two extra engines were expected")
+        self.assertEqual(len(eng._slots), 2)
+
+        self.assertEqual(eng.release_slots(), 2)
+        self.assertEqual(eng._slots, [])
+        self.assertIs(eng._tts, stub, "the warm engine must survive the release")
+        # Playback asks for one slot: it must be the warm engine, not a new load.
+        again = eng.synth_slots(1, "v1")
+        self.assertEqual(len(again), 1)
+        self.assertIs(again[0].tts, stub)
+        self.assertEqual(len(built), 2, "releasing must not trigger a reload")
+
+    def test_releasing_an_empty_pool_is_a_no_op(self):
+        eng, _stub, _built, _tmp = self._engine_with_factory()
+        self.assertEqual(eng.release_slots(), 0)
+        self.assertEqual(eng._slots, [])
+
+    def test_a_finished_job_releases_its_workers(self):
+        eng, stub, _built, _tmp = self._engine_with_factory()
+        eng.synth_slots(2, "v1")            # the pool the job would have built
+        released = []
+        orig = eng.release_slots
+
+        def spy():
+            count = orig()
+            released.append(count)
+            return count
+
+        eng.release_slots = spy
+        doc = self._doc({1: [TEXT % 1]}, ready={1}, completed=True)
+        self._job(eng, doc, workers=2, finished=lambda: True)
+        status = self._wait(eng)
+        self.assertIn(status["state"], ("done", "stopped", "error"))
+        # The state flips before the finally body runs, so wait for the release.
+        self.assertTrue(self._wait_for(lambda: released, timeout=5),
+                        "the job never released its engines")
+        self.assertEqual(len(released), 1)
+        self.assertGreaterEqual(released[0], 1)
+        self.assertEqual(eng._slots, [])
+        self.assertIs(eng._tts, stub)

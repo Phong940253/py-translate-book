@@ -1,6 +1,7 @@
 """The read-aloud engine: one warm model, a synthesis LRU, and the pre-render
 job that fills the disk cache chapter by chapter."""
 import concurrent.futures
+import gc
 import json
 import logging
 import os
@@ -212,11 +213,32 @@ class TTSEngine(CustomVoiceMixin):
         sr = float(getattr(tts, "sample_rate", _SAMPLE_RATE))
         return tts, sr, voice
 
+    def release_slots(self) -> int:
+        """Give the pre-render engines back to the OS.
+
+        Each extra slot is a whole copy of the model — measured on this box at
+        **+1.9 GB resident / +2.2 GB commit per extra engine** (`docs/tts-memory.md`)
+        — and the job that built them kept them for as long as the server ran: a
+        3-worker pre-render left ~6.7 GB charged to an idle webui. The next job
+        rebuilds them lazily, in the background, during chapter 1.
+
+        Safe by construction: ``_extra_slot`` builds inside ``_slot_lock``, so
+        taking the lock waits out any engine still loading; nothing outside a
+        pre-render job ever holds a slot (playback uses the warm engine).
+        """
+        with self._slot_lock:
+            count = sum(1 for slot in self._slots if slot is not None)
+            self._slots = []          # the only strong refs; dropped here
+        if count:
+            gc.collect()
+        return count
+
     def synth_slots(self, count: int, voice) -> list:
         """``count`` engines for a pre-render job (the warm one first).
 
-        Extra instances are built on first use and kept; a failure to build one
-        just yields fewer slots. Playback keeps using the warm instance alone.
+        Extra instances are built on first use and kept for the job (see
+        ``release_slots``); a failure to build one just yields fewer slots.
+        Playback keeps using the warm instance alone.
         """
         with self._state_lock:
             tts = self._tts
@@ -712,6 +734,12 @@ class TTSCacheJob:
             self.error = f"{type(e).__name__}: {e}"
         finally:
             self.finished = time.time()
+            # A finished job must not keep the engines it built: at 1.45 GB each
+            # an idle server would sit on gigabytes until it is restarted.
+            released = eng.release_slots()
+            if released:
+                logging.info("TTS pre-render: released %d worker engine(s), "
+                             "~%.1f GB returned", released, released * 2.2)
 
     # -- follow mode: pre-render alongside a running translation job --------
     def _run_follow(self, eng) -> None:
