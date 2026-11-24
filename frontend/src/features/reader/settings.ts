@@ -39,7 +39,7 @@ export const defaultSettings: ReaderSettings = {
   indent: 0,
   ls: 0,
   align: "left",
-  family: "serif",
+  family: "literata",
   breakWords: false,
   overrideFont: false,
   pageTheme: "app",

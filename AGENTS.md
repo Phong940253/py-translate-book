@@ -53,9 +53,9 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
 crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
 frontend/                React + Vite (UI duy nhất)
-  src/fonts.css + public/fonts/  Literata + Be Vietnam Pro (`.woff2`, OFL)
-                         — bản trong `webui/reader_page.py` là bản thứ hai
-                         cho iframe, test canh hai bên khớp nhau
+  src/fonts.css + public/fonts/  29 font đọc (`.woff2`, OFL) — **sinh ra** bởi
+                         `tools/fonts/build_fonts.py`; cùng script đó ghi
+                         `public/fonts/reader.css` cho iframe
 tests/                   695 test unittest (KHÔNG phải pytest)
 var/                     runtime data (git-ignored): jobs/, cache/, books/
 data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.txt
@@ -170,6 +170,7 @@ turn bằng mỗi kế hoạch.
 | Chia segment / parse output | `src/pytb/segmenter.py` | `test_segments.py`, `tools/qa/scan_segment_markers.py` |
 | TTS / cache audio | `src/pytb/tts/{split,cache,engine}.py` | `test_tts_cache_manifest.py`, `test_tts_prerender.py`, `test_webui_tts_*.py` |
 | Giọng đọc tự tạo (clone) | `src/pytb/tts/{voicestore,voices}.py`, `webui/voices.py`, `frontend/src/features/voices/` | `test_tts_voicestore.py`, `test_webui_tts_voices.py`, `voices-clip.test.mjs` |
+| Thêm/bớt font đọc | manifest trong `tools/fonts/build_fonts.py` → chạy lại script (sinh `frontend/src/fonts.css` + `frontend/public/fonts/reader.css`), rồi thêm tile trong `frontend/src/features/reader/fonts.mjs` | `reader-fonts.test.mjs`, `reader-font.e2e.mjs`, `test_the_chapter_document_links_its_own_font_stylesheet` |
 | Đọc EPUB, mục lục, chương | `webui/reader_{page,book}.py` | `test_webui_reader.py` |
 | Vị trí đọc / highlight | `webui/reader_{state,anns}.py` | `test_webui_reader.py` |
 | Thư viện (grid, lọc, index) | `webui/{books,library_db}.py` | `test_library_index.py`, `test_webui_library.py` |
@@ -543,18 +544,20 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 - **Ảnh audit cũ nằm ở `shots/audit.json`, không phải `.tmp/audit.json`** —
   đọc sai file sẽ thấy số đo của commit trước.
 - **`@font-face` không đi qua ranh giới document.** Chương nằm trong `iframe`,
-  mà `--rd-fam` chỉ là *tên* font: nếu document của iframe không tự khai
+  mà `--rd-fam` chỉ là *tên* font: nếu document của iframe không có
   `@font-face` thì trình duyệt lặng lẽ rơi xuống Cambria và picker trông như
-  hỏng. Vì thế `webui/reader_page.py` có bản sao của `frontend/src/fonts.css`;
-  `tests/test_webui_reader.py` so **đúng tập tên file** ở hai bên + kiểm file
-  `.woff2` có thật trong `frontend/public/fonts/`.
-- **`font-display: swap` ở shell làm trang nhảy.** Be Vietnam Pro rộng hơn
-  `system-ui`, nên khi font về muộn mọi card đổi bề rộng: đo trên `/statistics`
-  ở 390 px là **0,067 CLS** (trần của test là 0,02), bỏ font đi thì 0,0003. Bản
-  trong `fonts.css` dùng `optional` (chỉ dùng khi đã có trong cache — lượt sau
-  service worker lo), bản trong iframe giữ `swap` vì ở đó kiểu chữ *là* nội dung.
+  hỏng, trong khi ô preview trong panel (document cha) vẫn đúng. Vì thế
+  `webui/reader_page.py` chèn `<link href="/fonts/reader.css">`, và hai file CSS
+  **do cùng một script sinh ra** (`tools/fonts/build_fonts.py`); test so tập
+  family ở hai bên theo **cả hai chiều** (thiếu trong iframe, hoặc ship mà không
+  ai chọn được) + kiểm mọi `.woff2` có thật.
+- **Chỉ bundle font có subset `vietnamese`.** Font thiếu glyph Việt sẽ mượn dấu
+  từ font khác, chữ "đến" hiện lệch hẳn. Script tự lọc và in ra family bị loại
+  (PT Serif/Sans, Libre Baskerville, Lato, Karla…).
 - **Font phải nằm trong precache của `sw.js` và trong `ASSET_RX`,** nếu không
-  một cuốn sách "tải về offline" sẽ mất kiểu chữ khi mất mạng.
+  một cuốn sách "tải về offline" sẽ mất kiểu chữ khi mất mạng. Precache chỉ giữ
+  `reader.css` + 2 font mặc định; 54 file còn lại vào cache ở lần chọn đầu
+  (`ASSET_RX` lưu những gì nó tải) — đừng precache cả 885 kB.
   `frontend/tests/swOffline.test.mjs` kiểm cả danh sách lẫn sự tồn tại của file.
 - **e2e đo style trong iframe phải chờ reader ghi biến CSS.** Document chương
   hiện ra *trước* khi `applyFrameTheme` chạy; đo ngay lúc đó đọc ra mặc định của
@@ -704,13 +707,15 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: reader có **6 kiểu chữ** — Literata + Be Vietnam Pro nhúng sẵn (10 file
-  `.woff2`, 186 kB, precache PWA), 4 stack hệ thống; chọn ở panel Cài đặt.
-- Entry bundle: `index-*.js` **436,78 kB / gzip 140,33**, `index-*.css`
-  **72,99 / 13,17 gzip** (thêm `fonts.css`; font nằm ngoài JS); `VoicesPage-*.js`
+- HEAD: reader có **33 kiểu chữ** — 29 font nhúng sẵn (64 file `.woff2`,
+  **885 kB**, chỉ subset latin+vietnamese) + 4 stack hệ thống; hai stylesheet do
+  `tools/fonts/build_fonts.py` sinh ra.
+- Entry bundle: `index-*.js` **436,78 kB / gzip 140,34**, `index-*.css`
+  **88,87 / 13,76 gzip** (64 luật `@font-face`; file font nằm ngoài JS/CSS);
+  `VoicesPage-*.js`
   chỉ **10,06 / 3,88 gzip** vì route lazy; `motion-features-*.js` 101,03 /
   **34,35 gzip** (deferred).
-- Test: **728 OK, 1 skip**. Frontend: **127 unit OK**, `tsc` + `vite build` sạch,
+- Test: **728 OK, 1 skip**. Frontend: **129 unit OK**, `tsc` + `vite build` sạch,
   e2e **84 test / 81 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

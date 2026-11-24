@@ -614,35 +614,42 @@ class ReaderTests(WebUITestCase):
         self.assertEqual(merged["devices"], 2)
         self.assertEqual(self.client.post("/api/reading/sync", json={"days": {}}).status_code, 400)
 
-    def test_the_chapter_document_ships_its_own_font_faces(self):
-        """The bundled reading faces must exist inside the iframe document too.
+    def test_the_chapter_document_links_its_own_font_stylesheet(self):
+        """@font-face does not cross documents, so the iframe needs its own sheet.
 
-        @font-face does not cross documents: the reader sets `--rd-fam` on the
-        iframe's <html>, but the faces themselves have to be declared in that
-        document's own stylesheet, or a bundled family silently falls back to
-        Cambria and the picker looks broken. And a face that points at a file the
-        build does not ship is the same bug with no error in sight.
+        The reader sets `--rd-fam` on the iframe's <html>, but a *name* is all
+        that is: without @font-face rules inside that document the browser falls
+        back to Cambria and the typeface picker looks broken. The rules live in a
+        single generated stylesheet (one cached file instead of ~12 kB of CSS
+        repeated in every chapter), and the two copies must stay identical —
+        tools/fonts/build_fonts.py writes both from one manifest.
         """
-        from webui.reader_page import _FONT_FACES, _INJECT_CSS
+        from bs4 import BeautifulSoup as Soup
 
-        self.assertTrue(_INJECT_CSS.startswith(_FONT_FACES), "faces come first in the in-page stylesheet")
-        self.assertIn('font-family:"Literata"', _FONT_FACES)
-        self.assertIn('font-family:"Be Vietnam Pro"', _FONT_FACES)
-        self.assertIn('--rd-fam:"Literata"', _INJECT_CSS)
+        from webui.reader_page import FONT_STYLESHEET, _build_page
 
-        faces = set(re.findall(r"url\(/fonts/([\w-]+)\.woff2\)", _FONT_FACES))
-        self.assertGreaterEqual(len(faces), 10)
+        doc = _build_page(Soup("<p>một đoạn</p>", "html.parser"), "T", "vi")
+        self.assertIn(f'<link href="{FONT_STYLESHEET}" rel="stylesheet"/>', doc)
+        self.assertIn("style-src 'self' 'unsafe-inline'", doc, "the CSP has to allow it")
 
-        # The parent document has its own copy (frontend/src/fonts.css). Both
-        # must name the same files, or the picker preview and the chapter text
-        # render in different faces.
-        css = os.path.join(PROJECT_ROOT, "frontend", "src", "fonts.css")
-        with open(css, encoding="utf-8") as handle:
-            app_faces = set(re.findall(r"url\(\"/fonts/([\w-]+)\.woff2\"\)", handle.read()))
-        self.assertEqual(faces, app_faces)
+        front = os.path.join(PROJECT_ROOT, "frontend")
+        with open(os.path.join(front, "src", "fonts.css"), encoding="utf-8") as handle:
+            shell = handle.read()
+        reader_css = os.path.join(front, "public", FONT_STYLESHEET.lstrip("/"))
+        with open(reader_css, encoding="utf-8") as handle:
+            reader = handle.read()
 
-        fonts_dir = os.path.join(PROJECT_ROOT, "frontend", "public", "fonts")
-        missing = sorted(name for name in faces if not os.path.exists(os.path.join(fonts_dir, name + ".woff2")))
+        pattern = re.compile(r'@font-face\s*\{[^}]*?font-family:\s*"?([^";}]+)"?')
+        shell_families = set(pattern.findall(shell))
+        reader_families = set(pattern.findall(reader))
+        self.assertGreaterEqual(len(shell_families), 20, "the picker offers a lot of faces")
+        self.assertEqual(shell_families, reader_families, "the picker and the chapter disagree")
+
+        files = set(re.findall(r"url\(\"/fonts/([\w-]+\.woff2)\"\)", reader))
+        missing = sorted(
+            name for name in files
+            if not os.path.exists(os.path.join(front, "public", "fonts", name))
+        )
         self.assertEqual(missing, [], "a face points at a file the build does not ship")
 
     def test_reader_paragraph_gap_is_relative_to_the_line_height(self):

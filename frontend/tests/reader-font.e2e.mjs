@@ -83,9 +83,9 @@ test("the typeface picker changes the font the chapter is drawn in", async (t) =
   const initial = await paragraphFont(page);
   assert.match(initial.family, /Literata/, `default reading face is Literata, got ${initial.family}`);
 
-  // The shipped face is inside the iframe document: if the reader only declared
-  // it in the parent, fonts.load() would hand back an empty list and the
-  // paragraph above would be Cambria.
+  // The shipped faces are declared inside the iframe document (/fonts/reader.css):
+  // if the reader only declared them in the parent, fonts.load() would hand back
+  // an empty list and the paragraph above would be Cambria.
   const loaded = await page.evaluate(async () => {
     const doc = document.querySelector("iframe").contentDocument;
     const faces = await doc.fonts.load('16px "Literata"', "Ếộữ");
@@ -93,7 +93,7 @@ test("the typeface picker changes the font the chapter is drawn in", async (t) =
   });
   assert.deepEqual(loaded, ["Literata:loaded"], "the chapter document must declare its own @font-face");
 
-  await pickFont(page, "sans");
+  await pickFont(page, "bevietnam");
   const sans = await paragraphFont(page);
   assert.match(sans.family, /Be Vietnam Pro/, `picking the sans face must reach the chapter, got ${sans.family}`);
 

@@ -1,0 +1,35 @@
+# Font licences
+
+Every face here comes from Google Fonts and ships under the licence below.
+Only the `latin` and `vietnamese` subsets are bundled. Files are named
+`<family>-<subset>-<weight>[i].woff2`.
+
+- **Literata** — Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata) (OFL 1.1)
+- **EB Garamond** — Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12) (OFL 1.1)
+- **Lora** — Copyright 2011 The Lora Project Authors (https://github.com/cyrealtype/Lora-Cyrillic), with Reserved Font Name "Lora". (OFL 1.1)
+- **Merriweather** — Copyright 2020 The Merriweather Project Authors (https://github.com/EbenSorkin/Merriweather4) with Reserved Font Name "Merriweather". (OFL 1.1)
+- **Source Serif 4** — Copyright 2014 The Source Serif 4 Project Authors (https://github.com/adobe-fonts/source-serif) (OFL 1.1)
+- **Noto Serif** — Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) (OFL 1.1)
+- **IBM Plex Serif** — Copyright © 2017 IBM Corp. with Reserved Font Name "Plex" (OFL 1.1)
+- **Crimson Pro** — Copyright 2018 The Crimson Pro Project Authors (https://github.com/Fonthausen/CrimsonPro) (OFL 1.1)
+- **Alegreya** — Copyright 2011 The Alegreya Project Authors (https://github.com/huertatipografica/Alegreya) (OFL 1.1)
+- **Bitter** — Copyright 2011 The Bitter Project Authors (https://github.com/solmatas/BitterPro) (OFL 1.1)
+- **Newsreader** — Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader) (OFL 1.1)
+- **Playfair Display** — Copyright 2017 The Playfair Display Project Authors (https://github.com/clauseggers/Playfair-Display), with Reserved Font Name "Playfair Display" (OFL 1.1)
+- **Cormorant Garamond** — Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant) (OFL 1.1)
+- **Vollkorn** — Copyright 2017 The Vollkorn Project Authors (https://github.com/FAlthausen/Vollkorn-Typeface) (OFL 1.1)
+- **Be Vietnam Pro** — Copyright 2021 The Be Vietnam Pro Project Authors (https://github.com/bettergui/BeVietnamPro), (OFL 1.1)
+- **Noto Sans** — Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic) (OFL 1.1)
+- **Source Sans 3** — Copyright 2010-2020 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries. (OFL 1.1)
+- **Inter** — Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter) (OFL 1.1)
+- **Roboto** — Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic) (OFL 1.1)
+- **Open Sans** — Copyright 2020 The Open Sans Project Authors (https://github.com/googlefonts/opensans) (OFL 1.1)
+- **Montserrat** — Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git) (OFL 1.1)
+- **Nunito Sans** — Copyright 2016 The Nunito Sans Project Authors (https://github.com/Fonthausen/NunitoSans) (OFL 1.1)
+- **Raleway** — Copyright 2010 The Raleway Project Authors (impallari@gmail.com), with Reserved Font Name "Raleway". (OFL 1.1)
+- **IBM Plex Sans** — Copyright © 2017 IBM Corp. with Reserved Font Name "Plex" (OFL 1.1)
+- **Work Sans** — Copyright 2019 The Work Sans Project Authors (https://github.com/weiweihuanghuang/Work-Sans) (OFL 1.1)
+- **Mulish** — Copyright 2016 The Mulish Project Authors (https://github.com/googlefonts/mulish) (OFL 1.1)
+- **Plus Jakarta Sans** — Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans) (OFL 1.1)
+- **JetBrains Mono** — Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) (OFL 1.1)
+- **IBM Plex Mono** — Copyright © 2017 IBM Corp. with Reserved Font Name "Plex" (OFL 1.1)

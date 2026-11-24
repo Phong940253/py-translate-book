@@ -35,10 +35,13 @@ const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/(bo
    installing: without this the very first offline reload shows an empty page,
    because assets fetched before the worker took control were never cached (the
    registration happens after `load`). */
-/* The reader embeds chapters in an iframe, which needs its own @font-face rules
-   (webui/reader_page.py) — precaching the files means a downloaded book still
-   reads in Literata with no network. */
+/* The reader embeds chapters in an iframe, which links its own stylesheet of
+   @font-face rules (/fonts/reader.css) — precaching that plus the default faces
+   means a downloaded book still reads in the chosen typeface with no network.
+   The other ~55 faces are cached the first time a reader picks one (ASSET_RX
+   stores what it fetches), which keeps install small and still offline-safe. */
 const FONT_FILES = [
+  "/fonts/reader.css",
   "/fonts/literata-latin-400.woff2",
   "/fonts/literata-vietnamese-400.woff2",
   "/fonts/literata-latin-400i.woff2",

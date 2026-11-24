@@ -257,6 +257,9 @@ leafPairs(copyVi, copyEn, VI_TO_EN);
 
 const EXTRA: [string, string][] = [
   ["Kiểu chữ", "Typeface"],
+  ["Font máy", "Device fonts"],
+  ["Mọi kiểu chữ ở đây đều có đủ dấu tiếng Việt. Font của app đi kèm máy chủ nên đọc offline được; nhóm “Font máy” lấy từ thiết bị đang đọc.",
+   "Every typeface here covers Vietnamese diacritics. App fonts are served by your own machine, so they work offline; “Device fonts” come from the device you read on."],
   ["Có sẵn offline", "Ships offline"],
   ["Font của máy", "Font from your device"],
   ["Hệ thống", "System"],
