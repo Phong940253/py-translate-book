@@ -234,6 +234,13 @@ Open **http://127.0.0.1:5000**.
 | `/config/keys` | **API Keys**: keys + base URL + default model; `models:` list (one per line) with **Fetch from provider**; **add/remove** OpenAI-compatible providers |
 | `/config/settings` | **Settings (GUI)**: translation / illustration / consistency / Discord as a form (advanced YAML stays on `/config`) |
 | `/config` | Advanced: edit raw `config.yaml` (keys masked, `.bak` backup), test Discord |
+
+**Where books live:** `var/books/` (`PYTB_BOOKS_DIR` moves it). The sidecars next
+to a book (`.checkpoint.json`, `.reader.json`, `.ann.json`, `.rules.json`) travel
+with it — but a checkpoint remembers the **absolute** `input`/`output` paths, so a
+moved book keeps resuming only if those two fields are rewritten; otherwise the
+job looks new and starts again at chapter 1. An EPUB left in the checkout is
+still scanned, so it cannot silently disappear from the library.
 | `/illustrations` | Gallery of generated illustrations |
 | `/read?path=<epub>` | **Reader**: iframe-safe chapter rendering, themes/fonts, search, annotations, and read-aloud (local VieNeu-TTS). The read-aloud panel can **pre-generate a chapter range to disk** (`cache/tts/`) with a progress bar; playback then streams off disk (normal listening fills the same cache as it goes). Audio is stored as compact MP3 — **one audio file + one index per chapter** (~2 files/chapter, no file-count explosion), uncapped and cleared from the panel. A pre-render never synthesizes source-language audio, and it does **not** validate the range up front: while it runs it checks each chapter right before rendering it and, if that chapter has no translation yet, **waits** for the running translation job to reach it (progress is followed through `<book>.checkpoint.json`; it gives up and skips a chapter only after `PYTB_TTS_WAIT` seconds without progress, default 900). Started at chapter 1 while the translator is at chapter 26 with 100 requested, it simply renders 1–26 and picks up 27… as they land. |
 

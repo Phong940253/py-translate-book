@@ -105,16 +105,28 @@ ILLUSTRATION_DIR = _prefer(
 )
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".svg")
 
-# Library: the source books. ``var/books`` is the new home; until the user moves
-# the 94 EPUB that already sit in the checkout, the checkout stays the library.
+# Library: the source books. ``var/books`` is the home for them; a copy that is
+# still sitting in the checkout is scanned too, so dropping a new EPUB next to
+# the code can never make it invisible in the library.
 BOOKS_DIR = _prefer("PYTB_BOOKS_DIR", data_path("books"), None)
+
+
+def _has_books(directory: str) -> bool:
+    """True when ``directory`` holds at least one EPUB (cheap, non-recursive)."""
+    try:
+        with os.scandir(directory) as entries:
+            return any(entry.name.lower().endswith(".epub") and entry.is_file()
+                       for entry in entries)
+    except OSError:
+        return False
 
 
 def library_dirs() -> list:
     """Folders the library scans (config ``library.dirs`` overrides)."""
-    if os.path.isdir(BOOKS_DIR) and os.listdir(BOOKS_DIR):
-        return [BOOKS_DIR]
-    return [PROJECT_ROOT]
+    dirs = [BOOKS_DIR] if _has_books(BOOKS_DIR) else []
+    if _has_books(PROJECT_ROOT):
+        dirs.append(PROJECT_ROOT)
+    return dirs or [PROJECT_ROOT]
 
 
 def job_dirs() -> tuple:

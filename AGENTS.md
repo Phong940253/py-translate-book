@@ -258,6 +258,9 @@ dạng tiếng Trung (chưa có bản dịch) thay vì im lặng hiện sai chư
 ## 8. Dữ liệu runtime (không commit)
 
 ```
+var/books/                  sách nguồn + bản dịch + MỌI sidecar của chúng
+                            (`.checkpoint.json`, `.reader.json`, `.ann.json`,
+                            `.rules.json`) — `BOOKS_DIR` trong `paths.py`
 var/jobs/<job_id>.json      record job (atomic write) + .checkpoint.json
 var/jobs/<job_id>.log       log của job (cắt còn 4000 dòng mới nhất)
 var/jobs/<job_id>.ch/<nnnn>.log  log riêng từng chương (chaplog, xem docs/chapter-logs.md)
@@ -415,6 +418,17 @@ walk store.
 - **`save_config_dict` từ chối bỏ section** trừ khi caller nói rõ
   (`allow_remove=[name]`): một config một phần ghi đè đã xoá cả block
   `webai:`, và job sau đó chạy bằng default mà không báo gì.
+- **Sách ở `var/books/`, không ở root; và checkpoint nhớ đường dẫn tuyệt đối.**
+  `paths.library_dirs()` quét `BOOKS_DIR` khi nó có EPUB, **và** quét
+  `PROJECT_ROOT` nếu ở đó còn EPUB (để một file lỡ để cạnh code không bị ẩn khỏi
+  thư viện). Chuyển sách sang thư mục khác là chuyện của *file*, nhưng
+  `<output>.checkpoint.json` ghi `input`/`output` dạng **absolute** và job chỉ
+  resume khi hai trường đó khớp `os.path.abspath(...)` — chuyển file mà không sửa
+  checkpoint thì `sig mismatch` → job coi như mới → **dịch lại từ chương 1** (và
+  bước chép các chương đã dịch từ output cũ bị bỏ theo). `var/jobs/*.json`
+  `params.input`/`params.output` cũng phải sửa cùng lượt. `cache/library.sqlite3`
+  (index) thì cứ xoá, nó tự dựng lại. Test canh:
+  `tests/test_paths.py::test_a_book_left_in_the_checkout_is_still_listed`.
 - **Reader search không có trần tổng**: mặc định trả *mọi* lần xuất hiện
   (đo: 11 261 hit cho một tên trong sách 911 chương); chỉ snippet mỗi chương bị
   giới hạn 8 (`per=0` để lấy hết). Trần 200 cũ dừng scan giữa sách nên các

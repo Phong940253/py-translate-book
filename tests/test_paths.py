@@ -104,15 +104,34 @@ class PathsAreCentral(unittest.TestCase):
                     importlib.reload(paths)
 
     def test_library_falls_back_to_the_checkout_when_books_is_empty(self):
-        self.assertEqual(paths.library_dirs(), [paths.PROJECT_ROOT])
+        # Patch both folders: on a machine that has already moved its books into
+        # var/books this would otherwise assert against the user's real library.
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(paths, "BOOKS_DIR", os.path.join(tmp, "books")),                  mock.patch.object(paths, "PROJECT_ROOT", tmp):
+                self.assertEqual(paths.library_dirs(), [tmp])
 
     def test_library_uses_the_books_folder_once_it_has_a_book(self):
         with tempfile.TemporaryDirectory() as tmp:
             books = os.path.join(tmp, "books")
+            checkout = os.path.join(tmp, "checkout")
             os.makedirs(books)
+            os.makedirs(checkout)
             open(os.path.join(books, "a.epub"), "wb").close()
-            with mock.patch.object(paths, "BOOKS_DIR", books):
+            with mock.patch.object(paths, "BOOKS_DIR", books),                  mock.patch.object(paths, "PROJECT_ROOT", checkout):
                 self.assertEqual(paths.library_dirs(), [books])
+
+    def test_a_book_left_in_the_checkout_is_still_listed(self):
+        """Dropping an EPUB next to the code must not hide it from the library."""
+        with tempfile.TemporaryDirectory() as tmp:
+            books = os.path.join(tmp, "books")
+            checkout = os.path.join(tmp, "checkout")
+            os.makedirs(books)
+            os.makedirs(checkout)
+            open(os.path.join(books, "moved.epub"), "wb").close()
+            open(os.path.join(checkout, "stray.epub"), "wb").close()
+            open(os.path.join(checkout, "notes.txt"), "wb").close()
+            with mock.patch.object(paths, "BOOKS_DIR", books),                  mock.patch.object(paths, "PROJECT_ROOT", checkout):
+                self.assertEqual(paths.library_dirs(), [books, checkout])
 
     def test_cache_keeps_the_legacy_folder_so_tts_is_not_rendered_again(self):
         legacy = os.path.join(paths.PROJECT_ROOT, "cache")

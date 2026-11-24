@@ -230,6 +230,13 @@ Mở **http://127.0.0.1:5000**.
 | `/config` | Sửa `config.yaml` (API key bị che, backup `.bak`), test Discord |
 | `/illustrations` | Gallery ảnh minh họa đã sinh |
 
+**Sách để ở đâu:** `var/books/` (`PYTB_BOOKS_DIR` để đổi). Sidecar
+(`.checkpoint.json`, `.reader.json`, `.ann.json`, `.rules.json`) nằm cạnh sách và
+đi theo sách khi bạn chuyển thư mục — nhưng checkpoint nhớ **đường dẫn tuyệt đối**
+của `input`/`output`, nên chuyển sách kèm checkpoint thì phải sửa hai trường đó,
+nếu không job resume sẽ coi là job mới và dịch lại từ chương 1. Một EPUB còn sót
+ở thư mục code vẫn được thư viện quét (không bị ẩn đi).
+
 **Pre-render song song với lúc dịch:** tick *TTS disk cache* ở job không còn đợi
 dịch xong cả sách. Job dịch bật luôn một pool pre-render: một số engine cố định
 (3) cùng rút từ một hàng đợi đoạn văn chung, và chương nào dịch xong là được đưa
