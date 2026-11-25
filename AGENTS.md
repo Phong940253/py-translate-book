@@ -263,6 +263,28 @@ dạng tiếng Trung (chưa có bản dịch) thay vì im lặng hiện sai chư
 
 ---
 
+### 7c. Mirror trả đoạn **sai thứ tự** trong chương (đã xảy ra: `data/511279`, từ chương 363)
+
+ixdzs trả đúng chữ nhưng xáo thứ tự các đoạn của một chương — không lỗi parse,
+không thiếu chữ, log job sạch. Người đọc báo "chương đọc như bị đảo lộn". Đo bằng
+cách khớp **theo thứ tự** (greedy subsequence match) giữa raw cũ và raw của
+nguồn thứ hai; `< 0,8` là xáo trộn (183/404 chương của sách này). Sửa:
+
+```bash
+$PY tools/mirrors/crawl_shu69_into.py --bid 511279 --shu-bid 49986 \
+    --match-by-number --from 363 --force --delay 0.5  # dựng lại EPUB
+```
+
+`--match-by-number` map theo `第N章` vì TOC 69shuba có mục **không phải chương**
+(`填坑节外预告`, `完本感言`); map theo vị trí sẽ lệch từ mục đó. Sau khi dựng EPUB
+phải kiểm **số chương không đổi** (769 = 768 + `nav.xhtml`) — thiếu một
+`raw/*.txt` là mọi chương sau lệch một bậc so với checkpoint. Rồi: chép EPUB mới
+đè file nguồn trong `var/books/` (**cùng tên**), hạ `last_completed_chapter` về
+`363 - 1`, `POST /api/jobs/<id>/resume`, và
+`TTSChapterCache("cache/tts").delete_range(book, voice, 363, 769)` — bundle key
+theo **số chương** nên audio cũ sẽ được phát cho chữ mới. Chi tiết:
+`docs/crawl-source-repair.md`.
+
 ## 8. Dữ liệu runtime (không commit)
 
 ```

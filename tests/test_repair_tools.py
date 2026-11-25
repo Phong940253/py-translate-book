@@ -22,6 +22,7 @@ def _load(name, rel):
 
 
 fill = _load("fill_from_deqixss", os.path.join("tools", "mirrors", "fill_from_deqixss.py"))
+shu_into = _load("crawl_shu69_into", os.path.join("tools", "mirrors", "crawl_shu69_into.py"))
 realign = _load("realign_translated", os.path.join("tools", "epub", "realign_translated.py"))
 
 
@@ -90,3 +91,41 @@ class TestRealignPlan(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMatchShu69ByChapterNumber(unittest.TestCase):
+    """69shuba adds entries that are not chapters, so positions drift.
+
+    Book 511279 on 69shuba (49986) carries five of them ("填坑节番外预告",
+    "完本感言", …) in the middle of the catalogue: mapping by list position would
+    hand chapter 393 the text of an announcement and shift every chapter after
+    it by one.
+    """
+
+    LOCAL = [{"title": "第1章 开始"}, {"title": "第2章 中间"}, {"title": "第3章 结尾"}]
+    REMOTE = [
+        {"title": "第1章 开始", "url": "u1"},
+        {"title": "填坑节番外预告", "url": "u-extra"},
+        {"title": "第2章 中", "url": "u2"},      # 69shuba truncates titles
+        {"title": "完本感言", "url": "u-end"},
+        {"title": "第3章 结尾", "url": "u3"},
+    ]
+
+    def test_an_extra_entry_does_not_shift_the_pairs(self):
+        pairs = shu_into.map_by_number(self.LOCAL, self.REMOTE)
+        self.assertEqual([partner["url"] for _, partner in pairs], ["u1", "u2", "u3"])
+
+    def test_a_chapter_with_no_partner_is_reported_not_guessed(self):
+        # One orphan in a large catalogue: warn and leave that chapter alone
+        # rather than pairing it with whatever sits next.
+        local = [{"title": f"第{n}章 x"} for n in range(1, 40)]
+        local[1] = {"title": "第99章 只有本地有"}   # 69shuba has no 第99章
+        remote = [{"title": f"第{n}章 x", "url": f"u{n}"} for n in range(1, 40)]
+        pairs = shu_into.map_by_number(local, remote)
+        self.assertEqual(len(pairs), 38)
+        self.assertNotIn("第99章 只有本地有", [a["title"] for a, _ in pairs])
+
+    def test_a_catalogue_that_mostly_fails_to_match_stops_the_run(self):
+        local = [{"title": f"第{n}章 x"} for n in range(1, 40)]
+        with self.assertRaises(SystemExit):
+            shu_into.map_by_number(local, self.REMOTE)

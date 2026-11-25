@@ -20,6 +20,12 @@ Usage:
 
 Resume: files that already exist are skipped unless --force / --only-junk
 matches them; --rebuild-only skips the network and just rebuilds the EPUB.
+
+--match-by-number pairs chapters by their 第N章 number instead of by list
+position, for catalogues where 69shuba carries entries that are not chapters at
+all (announcements, 完本感言). With that flag, --from/--to are chapter numbers:
+
+  python tools/mirrors/crawl_shu69_into.py --bid 511279 --shu-bid 49986 --match-by-number --from 363 --force
 """
 
 import argparse
@@ -100,6 +106,36 @@ def map_positionally(local, remote):
     return True
 
 
+def map_by_number(local, remote):
+    """Pair each local chapter with the remote entry carrying the same 第N章.
+
+    69shuba catalogues can hold entries that are not chapters ("填坑节外预告",
+    "完本感言"), so the two lists stop lining up by position even though every
+    numbered chapter exists on both sides. Keying on the number is the only
+    mapping that survives that.
+    """
+    by_num = {}
+    for entry in remote:
+        number = _chnum(entry.get("title", ""))
+        if number is not None and number not in by_num:
+            by_num[number] = entry
+    pairs, missing = [], []
+    for chapter in local:
+        number = _chnum(chapter["title"])
+        partner = by_num.get(number) if number is not None else None
+        if partner is None:
+            missing.append(chapter["title"])
+            continue
+        pairs.append((chapter, partner))
+    if missing:
+        print(f"WARNING: {len(missing)} local chapters have no numbered match:")
+        for title in missing[:5]:
+            print(f"  {title!r}")
+        if len(missing) > len(local) * 0.05:
+            raise SystemExit("too many local chapters without a numbered match")
+    return pairs
+
+
 def is_junk(path):
     if not os.path.exists(path):
         return True
@@ -120,6 +156,8 @@ def main():
     ap.add_argument("--only-junk", action="store_true",
                     help="only touch files that are missing or contain spam")
     ap.add_argument("--refresh-toc", action="store_true")
+    ap.add_argument("--match-by-number", action="store_true",
+                    help="pair by 第N章 (--from/--to are chapter numbers)")
     ap.add_argument("--rebuild-only", action="store_true",
                     help="skip network; rebuild EPUB from raw/*.txt")
     ap.add_argument("-o", "--output", default=None, help="output epub path")
@@ -139,10 +177,18 @@ def main():
     if not args.rebuild_only:
         toc_path = os.path.join(workdir, f"shu69_{args.shu_bid}_toc.json")
         remote = load_toc(args.shu_bid, toc_path, args.refresh_toc)["chapters"]
-        map_positionally(local, remote)
-        by_pos = list(zip(local, remote))
-
-        selected = by_pos[args.from_ch - 1: args.to_ch]
+        if args.match_by_number:
+            by_pos = map_by_number(local, remote)
+            numbers = [_chnum(loc["title"]) for loc, _ in by_pos]
+            selected = [
+                pair for pair, number in zip(by_pos, numbers)
+                if number is not None and number >= args.from_ch
+                and (args.to_ch is None or number <= args.to_ch)
+            ]
+        else:
+            map_positionally(local, remote)
+            by_pos = list(zip(local, remote))
+            selected = by_pos[args.from_ch - 1: args.to_ch]
         if args.limit:
             selected = selected[: args.limit]
 
