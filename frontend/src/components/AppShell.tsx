@@ -27,6 +27,7 @@ import { useTheme } from "../lib/theme";
 import { useSession } from "../features/auth/useSession";
 import { apiBase } from "../lib/apiBase.mjs";
 import { t } from "../lib/i18n";
+import { MotionPanel } from "./MotionPanel";
 
 type NavItemDef = {
   to: string;
@@ -119,13 +120,15 @@ function NavItem({ item, compact = false }: { item: NavItemDef; compact?: boolea
 function MoreSheet({ open, onOpenChange, isOwner }: { open: boolean; onOpenChange: (open: boolean) => void; isOwner: boolean }) {
   const { theme, cycleTheme } = useTheme();
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden" />
-        <Dialog.Content
-          data-testid="more-sheet"
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+var(--safe-bottom))] shadow-dialog md:hidden"
-        >
+    <MotionPanel
+      open={open}
+      onOpenChange={onOpenChange}
+      motion="bottom"
+      drag
+      testId="more-sheet"
+      overlayClassName="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden"
+      contentClassName="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+var(--safe-bottom))] shadow-dialog md:hidden"
+    >
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="text-sm font-bold text-ink">{t("Đi tới")}</Dialog.Title>
             <Dialog.Close asChild>
@@ -167,9 +170,7 @@ function MoreSheet({ open, onOpenChange, isOwner }: { open: boolean; onOpenChang
               <span className="ml-auto rounded-md bg-surface-2 px-1.5 py-0.5 text-xs uppercase text-faint">{theme}</span>
             </button>
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    </MotionPanel>
   );
 }
 

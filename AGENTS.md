@@ -872,6 +872,28 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `test_a_cold_engine_is_waited_for_instead_of_refused` canh điều này — nó patch
   `webui.api.reader.tts.ENGINE`, không phải `reader.ENGINE` của shim.
 
+- **WebView Android không có Fullscreen API.** `document.documentElement
+  .requestFullscreen()` là `undefined` trong app, nên nút toàn màn hình
+  "không làm gì" chứ không báo lỗi. Toàn màn hình ở đó = ẩn system bars, và chỉ
+  native làm được: `PytbMedia.setFullscreen("1"|"0")` → `WindowInsetsControllerCompat
+  .hide/show(systemBars())` + `requestApplyInsets` để `--safe-bottom` về 0. Phía
+  page là `applyFullscreen()` trong `lib/androidBridge.mjs` (unit test
+  `android-bridge.test.mjs`).
+- **Không có dữ liệu người dùng sau khi gỡ app** trừ khi manifest có
+  `android:hasFragileUserData="true"` (+ `allowBackup`), thứ làm hộp thoại gỡ hiện
+  ô "Keep app data" trên Android 10+. Sách offline, ghim, ghi chú đều nằm trong
+  thư mục riêng của app nên mất là mất thật.
+- **Comment XML không được nằm giữa các attribute của một tag.** Chèn
+  `<!-- … -->` vào trong `<application …>` làm `processReleaseMainManifest`
+  chết với "Error parsing AndroidManifest.xml"; đặt comment **trên** tag.
+- **Tailwind v4 xoay bằng thuộc tính `rotate`, không phải `transform`.** Test nào
+  đọc `getComputedStyle(x).transform` của `rotate-90` sẽ thấy `none` và kết luận
+  sai là "không xoay"; đọc `rotate` trước, `transform` chỉ là fallback.
+- **`MotionPanel` (trước là `features/reader/ReaderPanel.tsx`) là vỏ dialog dùng
+  chung** — panel đọc, sheet điện thoại của app, hộp phím tắt đều đi qua nó, nên
+  sửa hiệu ứng chỉ sửa một chỗ. Import cũ `features/reader/ReaderPanel` vẫn còn
+  (shim tái xuất) cho 7 panel của reader.
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng

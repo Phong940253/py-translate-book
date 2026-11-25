@@ -49,6 +49,7 @@ export function ReaderHeader({
   onFullscreen,
   onShortcuts,
   onMenu,
+  menuOpen = false,
 }: {
   bookTitle: string;
   chapterLabel: string;
@@ -71,6 +72,8 @@ export function ReaderHeader({
   onFullscreen: () => void;
   onShortcuts: () => void;
   onMenu: () => void;
+  /** The phone's tool sheet: the dots turn while it is open. */
+  menuOpen?: boolean;
 }) {
   return (
     <>
@@ -175,13 +178,17 @@ export function ReaderHeader({
         >
           <ChevronRight className="h-5 w-5" />
         </button>
+        {/* Press feedback the phone can actually feel, and the dots turn a
+            quarter while the sheet they open is on screen — the button and its
+            sheet read as one thing instead of two. */}
         <button
-          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-ink"
+          className="focus-ring flex h-10 w-10 items-center justify-center rounded-lg text-muted transition-transform duration-150 ease-out hover:bg-surface-2 hover:text-ink active:scale-90 aria-expanded:bg-accent-soft aria-expanded:text-accent"
           onClick={onMenu}
           aria-label={t("Công cụ")}
+          aria-expanded={menuOpen}
           data-testid="reader-more"
         >
-          <Ellipsis className="h-5 w-5" />
+          <Ellipsis className={cn("h-5 w-5 transition-transform duration-200 ease-out", menuOpen && "rotate-90")} />
         </button>
         <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden" aria-hidden="true" data-testid="reader-progress-chapter">
           <div ref={progressMobileRef} className="h-full origin-left bg-accent transition-transform duration-150" style={{ transform: "scaleX(0)" }} />

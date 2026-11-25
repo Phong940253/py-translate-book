@@ -6,8 +6,12 @@ riêng, cài được lên điện thoại và cập nhật được về sau.
 ## Đường dẫn
 
 ```
-frontend/android/app/build/outputs/apk/release/app-release.apk
+frontend/android/app/build/outputs/apk/release/py-translate-book-1.0.apk
 ```
+
+Tên file do gradle sinh (`applicationVariants.all` → `py-translate-book-<versionName>.apk`),
+nên hai bản khác phiên bản không ghi đè nhau trong thư mục Download. Đổi phiên bản:
+`versionName` trong `frontend/android/app/build.gradle`.
 
 ## Build lại
 
@@ -70,3 +74,25 @@ nguồn không xác định" một lần.
 - Màn hình khoá biết đang phát gì (`PytbMedia.setState`).
 - Nhấn giữ một đoạn → hiện thanh "Đọc từ đây".
 - Chỉ **một** thanh tiến trình ở mobile (dưới tên chương).
+
+## Giữ dữ liệu khi gỡ app
+
+`AndroidManifest.xml` có `android:hasFragileUserData="true"` (và `allowBackup="true"`).
+Từ Android 10, hộp thoại gỡ cài đặt hiện thêm ô **"Keep app data"**: tick vào thì
+sách đã tải offline, ghim, ghi chú, cài đặt máy chủ vẫn còn khi cài lại. Không tick
+(hoặc máy Android cũ hơn) thì bị xoá như mọi app khác — dữ liệu nằm trong thư mục
+riêng của app, không có chỗ nào khác để lấy lại.
+
+Lưu ý: đây là bảo vệ **khi gỡ**, không phải sao lưu. Đổi máy thì phải tải lại sách.
+
+## Toàn màn hình
+
+`document.documentElement.requestFullscreen()` **không tồn tại** trong WebView của
+Android — nút toàn màn hình trước đây không làm gì. Nay `ReaderPage` gọi
+`applyFullscreen()` (`lib/androidBridge.mjs`): có `PytbMedia.setFullscreen` thì nhờ
+native ẩn thanh trạng thái + thanh điều hướng (`WindowInsetsControllerCompat`), không
+có thì dùng Fullscreen API của trình duyệt. Ẩn thanh xong native đẩy lại insets
+(`--safe-bottom` 24 px → 0 px), nên thanh dưới không để lại khoảng trống.
+
+Đã đo trên emulator: `--safe-bottom` `24px → 0px → 24px` khi bật/tắt, thao tác qua
+đúng cầu `PytbMedia.setFullscreen("1"|"0")`.

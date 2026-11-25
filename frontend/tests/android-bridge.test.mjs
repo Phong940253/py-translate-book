@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { installAndroidBridge } from "../src/lib/androidBridge.mjs";
+import { applyFullscreen, installAndroidBridge } from "../src/lib/androidBridge.mjs";
 import {
   claimMediaOwner,
   handleMediaKey,
@@ -99,4 +99,32 @@ test("a paused owner is published as paused, not as playing", () => {
 
   undo();
   releaseMediaOwner("bgm", session);
+});
+
+test("fullscreen goes to the native bridge, because a WebView has no Fullscreen API", () => {
+  // `document.documentElement.requestFullscreen()` is undefined in an Android
+  // WebView, which made the reader's fullscreen button a button that did
+  // nothing. The page must ask the shell to hide the system bars instead.
+  const asked = [];
+  const native = { setFullscreen: (on) => asked.push(on) };
+  const target = { requestFullscreen: () => assert.fail("the page tried the browser API") };
+
+  assert.deepEqual(applyFullscreen(target, true, native), { native: true });
+  assert.deepEqual(applyFullscreen(target, false, native), { native: true });
+  assert.deepEqual(asked, ["1", "0"]);
+});
+
+test("without a bridge the page still uses the browser's own fullscreen", () => {
+  const calls = [];
+  const target = {
+    requestFullscreen: () => calls.push("enter"),
+    ownerDocument: { fullscreenElement: null, exitFullscreen: () => calls.push("leave") },
+  };
+  assert.deepEqual(applyFullscreen(target, true, null), { native: false });
+  assert.deepEqual(calls, ["enter"]);
+
+  // leaving only calls exit when something is actually fullscreen
+  const inside = { ownerDocument: { fullscreenElement: {}, exitFullscreen: () => calls.push("leave") } };
+  applyFullscreen(inside, false, null);
+  assert.deepEqual(calls, ["enter", "leave"]);
 });

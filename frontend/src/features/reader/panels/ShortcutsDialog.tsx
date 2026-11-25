@@ -1,6 +1,7 @@
 /** The keyboard map, on one screen. */
 import { X } from "lucide-react";
 import * as Dialog from "@radix-ui/react-dialog";
+import { ReaderPanel } from "../ReaderPanel";
 import { t } from "../../../lib/i18n";
 import { READER_SHORTCUTS } from "./shortcutList";
 
@@ -13,13 +14,14 @@ export function ShortcutsDialog({
 }) {
   return (
     <>
-      <Dialog.Root open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm" />
-          <Dialog.Content
-            data-testid="reader-shortcuts"
-            className="fixed left-1/2 top-1/2 z-[131] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-dialog outline-none"
-          >
+      <ReaderPanel
+        open={shortcutsOpen}
+        onOpenChange={setShortcutsOpen}
+        motion="center"
+        testId="reader-shortcuts"
+        overlayClassName="fixed inset-0 z-[130] bg-black/60 backdrop-blur-sm"
+        contentClassName="fixed left-1/2 top-1/2 z-[131] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-line bg-surface p-5 shadow-dialog outline-none"
+      >
             <div className="mb-3 flex items-center justify-between">
               <Dialog.Title className="text-base font-semibold text-ink">{t("Phím tắt")}</Dialog.Title>
               <Dialog.Close asChild>
@@ -40,9 +42,7 @@ export function ShortcutsDialog({
                 </div>
               ))}
             </dl>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      </ReaderPanel>
     </>
   );
 }

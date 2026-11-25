@@ -37,6 +37,14 @@ android {
         }
     }
 
+    // One name for the file people actually copy to a phone: the version is in
+    // it, so two builds never overwrite each other in a download folder.
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            outputFileName = "py-translate-book-${variant.versionName}.apk"
+        }
+    }
+
     buildTypes {
         release {
             signingConfig keystoreFile.exists() ? signingConfigs.release : null

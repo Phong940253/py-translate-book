@@ -83,3 +83,32 @@ export function pushAndroidState(native) {
   }
   return payload;
 }
+
+/**
+ * Fullscreen for the reader.
+ *
+ * A browser has the Fullscreen API; Android's WebView does not implement it, so
+ * the button used to do nothing inside the app. There, "fullscreen" is hiding
+ * the system bars, which only the native side can do — reach it through the
+ * bridge and fall back to the API everywhere else.
+ *
+ * Returns the promise the caller should await, and whether anything happened.
+ */
+export function applyFullscreen(target, on, native = globalThis.PytbMedia) {
+  if (native && typeof native.setFullscreen === "function") {
+    native.setFullscreen(on ? "1" : "0");
+    return { native: true };
+  }
+  setWebFullscreen(target, on);
+  return { native: false };
+}
+
+function setWebFullscreen(target, on) {
+  const doc = target?.ownerDocument ?? globalThis.document;
+  if (!doc) return;
+  if (on) {
+    if (!doc.fullscreenElement) target.requestFullscreen?.()?.catch?.(() => {});
+    return;
+  }
+  if (doc.fullscreenElement) doc.exitFullscreen?.()?.catch?.(() => {});
+}

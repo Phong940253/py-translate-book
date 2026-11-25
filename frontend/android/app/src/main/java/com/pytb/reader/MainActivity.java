@@ -9,6 +9,8 @@ import android.webkit.WebView;
 import androidx.annotation.NonNull;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import android.support.v4.media.MediaMetadataCompat;
@@ -73,6 +75,34 @@ public class MainActivity extends BridgeActivity {
             mediaSession = null;
         }
         super.onDestroy();
+    }
+
+    // -------------------------------------------------------------- fullscreen
+
+    /**
+     * The reader's fullscreen button used to call
+     * {@code document.documentElement.requestFullscreen()}, which the WebView
+     * does not implement — the button did nothing at all on a phone. Android's
+     * own "fullscreen" is hiding the system bars, so that is what the bridge
+     * does instead, and the page calls it through {@code PytbMedia}.
+     */
+    private void enableFullscreen(final boolean on) {
+        runOnUiThread(() -> {
+            View decor = getWindow().getDecorView();
+            WindowInsetsControllerCompat controller =
+                    WindowCompat.getInsetsController(getWindow(), decor);
+            if (controller == null) return;
+            if (on) {
+                controller.hide(WindowInsetsCompat.Type.systemBars());
+                controller.setSystemBarsBehavior(
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars());
+            }
+            // Hiding the bars changes the insets: re-publish them so sticky
+            // bars drop their safe-area padding instead of leaving a gap.
+            ViewCompat.requestApplyInsets(decor);
+        });
     }
 
     // ----------------------------------------------------------------- webview
@@ -231,6 +261,12 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String insets() {
             return insetTop + "," + insetBottom;
+        }
+
+        /** "1" hides the system bars and spends the whole screen on reading. */
+        @JavascriptInterface
+        public void setFullscreen(final String on) {
+            enableFullscreen("1".equals(on));
         }
 
         @JavascriptInterface

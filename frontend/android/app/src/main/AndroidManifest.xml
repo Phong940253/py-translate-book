@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- hasFragileUserData: Android 10+ then offers "keep app data" in the
+         uninstall dialog. Without it, uninstalling wipes the offline books the
+         reader downloaded, and they are tens of megabytes to fetch again. -->
     <application
         android:allowBackup="true"
+        android:hasFragileUserData="true"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"

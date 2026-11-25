@@ -4,6 +4,7 @@ import type { ReaderSettings } from "../settings";
 import type { useReaderSearch } from "../hooks/useReaderSearch";
 import * as Dialog from "@radix-ui/react-dialog";
 import type { PanelName } from "./PanelName";
+import { ReaderPanel } from "../ReaderPanel";
 import { t } from "../../../lib/i18n";
 
 export function MobileMenu({
@@ -29,13 +30,15 @@ export function MobileMenu({
 }) {
   return (
     <>
-      <Dialog.Root open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm sm:hidden" />
-          <Dialog.Content
-            data-testid="reader-menu"
-            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+var(--safe-bottom))] shadow-dialog outline-none sm:hidden"
-          >
+      <ReaderPanel
+        open={mobileMenuOpen}
+        onOpenChange={setMobileMenuOpen}
+        motion="bottom"
+        drag
+        testId="reader-menu"
+        overlayClassName="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm sm:hidden"
+        contentClassName="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+var(--safe-bottom))] shadow-dialog outline-none sm:hidden"
+      >
             <div className="mb-2 flex items-center justify-between">
               <Dialog.Title className="text-sm font-bold text-ink">{t("Công cụ")}</Dialog.Title>
               <Dialog.Close asChild>
@@ -70,9 +73,7 @@ export function MobileMenu({
                 </Dialog.Close>
               ))}
             </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      </ReaderPanel>
     </>
   );
 }

@@ -17,6 +17,7 @@ import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
 import { READER_MARK_CSS, applyAnnotations, buildBlockMap, findQuote, selectionInfo, type BlockMap, type Selection } from "./readerDom";
 import { SETTINGS_KEY, defaultSettings, loadSettings, pageThemes, type ReaderSettings } from "./settings";
+import { applyFullscreen } from "../../lib/androidBridge.mjs";
 import { useReaderTts } from "./useReaderTts";
 import { useReaderAnnotations } from "./hooks/useReaderAnnotations";
 import { fontStack } from "./fonts.mjs";
@@ -119,12 +120,19 @@ export function ReaderPage() {
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
+    // Android's WebView has no Fullscreen API: the bridge hides the system bars
+    // instead, and keeps no state the page could read back, so track it here.
+    const next = !fullscreen;
+    setFullscreen(next);
+    const { native } = applyFullscreen(document.documentElement, next);
+    if (native) return;
+    try {
+      if (next) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
+    } catch {
+      setFullscreen(!next);   // the browser refused (no gesture, or blocked)
     }
-  }, []);
+  }, [fullscreen]);
 
   useEffect(() => {
     const update = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -917,6 +925,7 @@ export function ReaderPage() {
         onFullscreen={() => void toggleFullscreen()}
         onShortcuts={() => setShortcutsOpen(true)}
         onMenu={() => setMobileMenuOpen(true)}
+        menuOpen={mobileMenuOpen}
       />
       <div className="relative z-0 min-h-0 flex-1">
         <iframe
