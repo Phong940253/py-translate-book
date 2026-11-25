@@ -837,6 +837,15 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   thành xuống dòng thật và làm hỏng file JS (đã xảy ra với `media_probe.mjs`).
   Sửa bằng `edit`, đừng sửa bằng heredoc.
 
+- **Rule CSS "trần" đè mọi utility của Tailwind.** Tailwind v4 bọc utility trong
+  `@layer utilities`; CSS **không nằm trong layer nào** thắng layer đó bất kể
+  specificity. Vì thế `button, input, select, textarea { font: inherit }` viết
+  trần trong `index.css` đã **vô hiệu hoá mọi `text-*` trên `<button>`** —
+  ở thanh tab điện thoại, "Khác" hiện 16px cạnh bốn nhãn 11px, chữ to hơn, icon
+  lệch. Mọi reset phải nằm trong `@layer base`. Muốn kiểm "cân đối" thì **đo**:
+  `frontend/tests/nav-mobile.e2e.mjs` đòi 5 mục cùng width/height/font-size/ô
+  icon/toạ độ icon + nhãn; đưa reset ra ngoài layer là test đỏ ngay.
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng
