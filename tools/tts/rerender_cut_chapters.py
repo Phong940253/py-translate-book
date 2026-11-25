@@ -12,7 +12,7 @@ runtime raises MemoryError before the first chapter.
 """
 import argparse, sys, os, json, time
 sys.path.insert(0, "src"); sys.path.insert(0, ".")
-from pytb.paths import TTS_CACHE_DIR
+from pytb.paths import BOOKS_DIR, TTS_CACHE_DIR
 from pytb.tts.cache import TTSChapterCache
 from pytb.tts.engine import TTSEngine
 from webui.reader_book import parse_book
@@ -24,10 +24,28 @@ ap.add_argument("--workers", type=int, default=int(os.environ.get("W", "3")))
 ap.add_argument("--dry-run", action="store_true")
 args = ap.parse_args()
 targets = json.load(open(args.list, encoding="utf-8"))
+def resolve(book):
+    """Path handed to ``parse_book``; the manifest key itself may be a bare name.
+
+    The key is whatever the chapter was cached under. Only the file lookup has
+    to move: the library lives in ``paths.BOOKS_DIR`` now, while manifests
+    written earlier hold a name relative to the repo root.
+    """
+    if os.path.isabs(book) and os.path.exists(book):
+        return book
+    for folder in (os.getcwd(), str(BOOKS_DIR)):
+        path = os.path.join(folder, book)
+        if os.path.exists(path):
+            return path
+    return book
+
+
+paths = {}
 work = {}
 for key, chs in targets.items():
     book, voice = key.split("\x00")
     work.setdefault(book, []).extend(chs)
+    paths[book] = resolve(book)
 
 cache = TTSChapterCache(str(TTS_CACHE_DIR))
 for book, chs in work.items():
@@ -57,7 +75,7 @@ print("engine:", eng.status(), flush=True)
 if eng.state != "ready":
     raise SystemExit(f"engine failed: {eng.status()}")
 for book, chs in work.items():
-    doc = parse_book(book)
+    doc = parse_book(paths[book])
     for ch in sorted(chs):
         st = eng.start_cache(doc, VOICE, ch, 1, book=book, workers=args.workers)
         print("render", book, ch, {k: st.get(k) for k in ("state", "workers")}, flush=True)
