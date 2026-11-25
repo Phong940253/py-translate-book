@@ -141,6 +141,31 @@ def create_app() -> Flask:
 app = create_app()
 
 
+def _env_flag(name: str) -> bool:
+    return (os.environ.get(name, "") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def tls_options():
+    """``(cert, key)`` when ``WEBUI_TLS=1``, else ``None``.
+
+    A phone only gets the offline PWA on a *secure origin*: ``http://<lan-ip>``
+    has no service worker at all, so nothing is cached and "tải về offline" has
+    nowhere to put the book. Opt-in, and the default stays plain HTTP — this
+    changes what a phone on the LAN can install, not how the app behaves.
+    """
+    if not _env_flag("WEBUI_TLS"):
+        return None
+    folder = os.path.join(paths.PROJECT_ROOT, "var", "tls")
+    cert = os.environ.get("WEBUI_CERT") or os.path.join(folder, "lan-cert.pem")
+    key = os.environ.get("WEBUI_KEY") or os.path.join(folder, "lan-key.pem")
+    for path in (cert, key):
+        if not os.path.isfile(path):
+            raise SystemExit(
+                f"WEBUI_TLS=1 but {path} is missing — create it with "
+                "python tools/qa/make_lan_cert.py")
+    return cert, key
+
+
 class _ProbeQuietHandler(WSGIRequestHandler):
     """Silence non-HTTP probes in the access log. A TLS handshake (or any
     scanner garbage) reaches the parser as a binary "request line", and
@@ -169,7 +194,13 @@ if __name__ == "__main__":
     # server you are reading from (WEBUI_PORT=5058).
     port = int(os.environ.get("WEBUI_PORT", "5000"))
     scope = "local only" if host in ("127.0.0.1", "localhost") else "LAN reachable"
-    print(f"Web UI running at http://127.0.0.1:{port}  ({scope})")
+    tls = tls_options()
+    scheme = "https" if tls else "http"
+    hint = ""
+    if tls:
+        hint = ("\n  phone: open https://<lan-ip>:%d and install the PWA "
+                "(needs the CA from var/tls installed once)" % port)
+    print(f"Web UI running at {scheme}://127.0.0.1:{port}  ({scope}){hint}")
     app.run(host=host, port=port, debug=False, use_reloader=False, threaded=True,
-            request_handler=_ProbeQuietHandler)
+            ssl_context=tls, request_handler=_ProbeQuietHandler)
 

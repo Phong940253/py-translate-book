@@ -375,6 +375,14 @@ walk store.
   (`tools/tts/scan_cut_pieces.py` dùng sàn 0,10 nên bỏ sót đúng nhóm này; quét
   theo chữ số trên sách này ra 193 chương / 258 mẩu). Sửa thì phải xoá bundle của
   chương rồi render lại, không sửa được từng mẩu tại chỗ.
+- **`http://<IP-LAN>:5000` không có service worker, nên không có offline.** Worker
+  (`frontend/public/sw.js`) chỉ chạy trên secure origin; điện thoại mở bằng IP LAN
+  là origin không bảo mật → không precache shell, không cache sách, nút "Tải về
+  offline" không để được gì. Đường đã làm: `python tools/qa/make_lan_cert.py` sinh
+  CA + cert cho mọi IP LAN (cài CA một lần trên điện thoại) rồi chạy
+  `WEBUI_TLS=1 python -m webui.app` (`tls_options()` trong `webui/app.py`, mặc định
+  vẫn http). IP đổi thì chạy lại `--force`. Chi tiết + so sánh với APK
+  (Capacitor/TWA) trong `docs/android-offline.md`.
 - **Có account không có nghĩa là mở cổng.** `guards._lan_only` chỉ cho request
   ngoài LAN khi `WEBUI_PUBLIC=1` hoặc `PYTB_ALLOW_REMOTE=1`; mặc định vẫn 403 cho
   mọi path (kể cả `/health`). Từng làm sai: cho phép ngoài LAN ngay khi

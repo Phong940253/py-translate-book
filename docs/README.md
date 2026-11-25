@@ -10,6 +10,7 @@
 | `cleanup-large-files.md` | plan for splitting the Python files/functions that are too large (measured sizes, per-step boundaries, tests, order) |
 | `cleanup-frontend.md` | same for the React app: measured sizes, the line ranges to cut on, hooks/panels to extract, the tests each step must keep green |
 | `reader-experience-plan.md` | kế hoạch nâng trải nghiệm đọc: hiện trạng đo được (mất chỗ khi tải lại trang, không có % trong chương, không ETA), 13 mục P0/P1/P2 kèm file cần sửa và test canh, và danh sách thứ đã cân nhắc nhưng không làm |
+| `android-offline.md` | đọc offline trên Android: vì sao `http://<lan-ip>` không có service worker, HTTPS LAN + PWA (đã làm), APK bằng Capacitor/TWA, so sánh công sức và giới hạn của offline |
 | `read-aloud-background.md` | keeping read-aloud playing with the phone screen off (MediaSession, gapless queue, background prefetch, test matrix) |
 | `plan-tts-chapter-parallel.md` | TTS chapter pre-render design (parallel engines, disk cache) |
 | `chapter-logs.md` | per-chapter logs: why the job log cannot answer "what happened to chapter 371", where the files live, the route and its tests |
