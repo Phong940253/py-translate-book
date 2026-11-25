@@ -67,8 +67,13 @@ test("the reader answers ? with a shortcut list and Esc with close", async (t) =
   assert.match(await sheet.innerText(), /Mục lục/);
 
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
-  assert.equal(await page.getByTestId("reader-shortcuts").count(), 0);
+  // The dialog now fades out before it unmounts (`MotionPanel`), so "gone" means
+  // gone after the exit, not on the frame the key was pressed.
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="reader-shortcuts"]'),
+    null,
+    { timeout: 1500 },
+  );
 });
 
 test("t opens the table of contents and Escape closes it", async (t) => {

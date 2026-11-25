@@ -207,34 +207,78 @@ export function highlightSentence(doc: Document | null | undefined, element: HTM
   if (range) wrapRange(range, "rd-tts-sent");
 }
 
+/** How much of the saved context matches around one occurrence of the quote.
+ *
+ *  Whitespace is ignored on both sides: the saved context is trimmed, and the
+ *  text around an occurrence is whatever the book had there, so comparing raw
+ *  characters made a perfect match score 0 the moment a space sat at the cut.
+ */
+function contextScore(text: string, start: number, quote: string, pre: string, post: string) {
+  const squash = (value: string) => value.replace(/\s+/g, "");
+  const tail = squash(pre);
+  const head = squash(post);
+  const end = start + quote.length;
+  const before = squash(text.slice(Math.max(0, start - tail.length * 2 - 2), start));
+  const after = squash(text.slice(end, end + head.length * 2 + 2));
+  let matchedTail = 0;
+  while (matchedTail < tail.length && matchedTail < before.length
+    && before[before.length - 1 - matchedTail] === tail[tail.length - 1 - matchedTail]) matchedTail += 1;
+  let matchedHead = 0;
+  while (matchedHead < head.length && matchedHead < after.length
+    && after[matchedHead] === head[matchedHead]) matchedHead += 1;
+  return matchedTail + matchedHead;
+}
+
+/** Where the quote sits in this block, or null when it is not here. */
+function bestOccurrence(text: string, quote: string, pre: string, post: string) {
+  let best: { start: number; score: number } | null = null;
+  let from = text.indexOf(quote);
+  while (from >= 0) {
+    const score = contextScore(text, from, quote, pre, post);
+    // Ties keep the earlier occurrence: with no context at all the first copy
+    // is the only defensible answer, but any context breaks the tie.
+    if (!best || score > best.score) best = { start: from, score };
+    from = text.indexOf(quote, from + 1);
+  }
+  return best;
+}
+
 export function findQuote(
   blockMap: BlockMap,
   annotation: Annotation,
 ): { element: HTMLElement; start: number; end: number } | null {
-  const candidates: HTMLElement[] = [];
-  if (annotation.item != null) {
-    const hinted = blockMap.byItem.get(annotation.item);
-    if (hinted) candidates.push(hinted);
-  }
-  for (const element of blockMap.byItem.values()) {
-    if (!candidates.includes(element)) candidates.push(element);
-  }
   const quote = normalize(annotation.quote);
   if (!quote) return null;
-  for (const element of candidates) {
-    const map = textMapOf(element);
-    let start = map.text.indexOf(quote);
-    if (start < 0) continue;
-    if (annotation.pre) {
-      const before = map.text.slice(Math.max(0, start - annotation.pre.length - 4), start);
-      if (!before.includes(normalize(annotation.pre))) {
-        const later = map.text.indexOf(quote, start + 1);
-        if (later >= 0) start = later;
-      }
-    }
-    return { element, start, end: start + quote.length };
+  const pre = normalize(annotation.pre || "");
+  const post = normalize(annotation.post || "");
+
+  // The hinted block is where the selection was made, so it wins outright when
+  // the words are there. Without that preference a repeated sentence moves to
+  // an earlier paragraph — the "highlight jumps around" the reader reported.
+  const hinted = annotation.item != null ? blockMap.byItem.get(annotation.item) : undefined;
+  const ordered: HTMLElement[] = [];
+  if (hinted) ordered.push(hinted);
+  for (const element of blockMap.byItem.values()) {
+    if (element !== hinted) ordered.push(element);
   }
-  return null;
+
+  let best: { element: HTMLElement; start: number; score: number; hinted: boolean } | null = null;
+  for (const element of ordered) {
+    const map = textMapOf(element);
+    const found = bestOccurrence(map.text, quote, pre, post);
+    if (!found) continue;
+    const isHinted = element === hinted;
+    // A hinted block always beats one that is merely nearby; between two blocks
+    // that are not hinted, the better context wins.
+    if (!best
+      || (isHinted && !best.hinted)
+      || (isHinted === best.hinted && found.score > best.score)) {
+      best = { element, start: found.start, score: found.score, hinted: isHinted };
+    }
+    if (isHinted && found.score >= pre.length + post.length) break;
+  }
+  if (!best) return null;
+  return { element: best.element, start: best.start, end: best.start + quote.length };
 }
 
 /** An annotation selected across paragraphs is stored as one quote per block
@@ -283,22 +327,37 @@ export type Selection = {
   parts?: SelectionPart[];
 };
 
-/** Index in `map.text` of a DOM boundary inside the block. */
-function offsetIndexFor(map: TextMap, container: Node, offset: number, isEnd: boolean) {
-  let best = isEnd ? map.positions.length : 0;
+/** How many characters of `map.text` come before a DOM boundary.
+ *
+ *  Android's native selection often reports *(element, childIndex)* instead of
+ *  *(textNode, charOffset)* when a handle sits on a formatted run. The old code
+ *  only matched text nodes, so such a boundary fell back to "start of block" or
+ *  "end of block": the part came out empty (no toolbar, no highlight) or ran to
+ *  the end of the paragraph (a highlight on the wrong sentence).
+ */
+function offsetIndexFor(map: TextMap, container: Node, offset: number, _isEnd: boolean) {
+  if (!map.positions.length) return 0;
+  const doc = map.positions[0].node.ownerDocument;
+  if (!doc) return 0;
+  let probe: Range;
+  try {
+    probe = doc.createRange();
+    probe.setStart(container, offset);
+  } catch {
+    return 0;
+  }
   for (let index = 0; index < map.positions.length; index += 1) {
     const position = map.positions[index];
-    if (position.node !== container) continue;
-    if (!isEnd && position.offset >= offset) {
-      best = index;
-      break;
+    let relation = 0;
+    try {
+      relation = probe.comparePoint(position.node, position.offset);
+    } catch {
+      continue;
     }
-    if (isEnd && position.offset + 1 > offset) {
-      best = index;
-      break;
-    }
+    // The first character that is not before the boundary starts the selection.
+    if (relation >= 0) return index;
   }
-  return best;
+  return map.positions.length;
 }
 
 /** The current selection as one part per block it touches.

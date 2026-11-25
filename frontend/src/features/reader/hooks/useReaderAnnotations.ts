@@ -68,18 +68,41 @@ export function useReaderAnnotations({
         note: selectionNote.trim(),
       });
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] });
+    onSuccess: async (ann) => {
+      // Paint it now, from the server's own answer, and refetch in the
+      // background. Waiting for the round trip left the highlight invisible for
+      // as long as the LAN took — on a phone that reads as "the highlight did
+      // not work", and a failed refetch lost it entirely.
+      if (ann?.id) {
+        const saved: Annotation = ann;
+        queryClient.setQueryData<{ anns: Annotation[] }>(["reader-annotations", path], (old) => ({
+          anns: [...(old?.anns ?? []).filter((item) => item.id !== saved.id), saved],
+        }));
+      }
       clearSelection();
+      await queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] });
     },
   });
   const deleteAnn = useMutation({
     mutationFn: (id: string) => deleteAnnotation(path, id),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] }),
+    onSuccess: (_result, id) => {
+      // Same reason: the band has to leave the page immediately.
+      queryClient.setQueryData<{ anns: Annotation[] }>(["reader-annotations", path], (old) => ({
+        anns: (old?.anns ?? []).filter((item) => item.id !== id),
+      }));
+      void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] });
+    },
   });
   const editAnn = useMutation({
     mutationFn: (ann: Annotation) => updateAnnotation(path, ann),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] }),
+    onSuccess: (ann) => {
+      if (!ann?.id) return;
+      const saved: Annotation = ann;
+      queryClient.setQueryData<{ anns: Annotation[] }>(["reader-annotations", path], (old) => ({
+        anns: (old?.anns ?? []).map((item) => (item.id === saved.id ? saved : item)),
+      }));
+      void queryClient.invalidateQueries({ queryKey: ["reader-annotations", path] });
+    },
   });
   const lookup = useMutation({
     // `refresh` asks the server to skip its answer cache (the "Tra lại" button).

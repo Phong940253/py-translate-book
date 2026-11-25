@@ -160,15 +160,17 @@ export function getAnnotations(path: string) {
   return request<{ anns: Annotation[] }>(`/api/reader/annotations?${readerQuery(path)}`);
 }
 
+/** The server answers with the stored annotation (it assigns `id`/`created`),
+ *  which the reader paints before its list is refetched. */
 export function createAnnotation(path: string, ann: Annotation) {
-  return request<void>("/api/reader/annotations", {
+  return request<Annotation>("/api/reader/annotations", {
     method: "POST",
     body: JSON.stringify({ path, ann }),
   });
 }
 
 export function updateAnnotation(path: string, ann: Annotation) {
-  return request<void>("/api/reader/annotations", {
+  return request<Annotation>("/api/reader/annotations", {
     method: "PUT",
     body: JSON.stringify({ path, ann }),
   });

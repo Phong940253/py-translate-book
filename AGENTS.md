@@ -894,6 +894,18 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   sửa hiệu ứng chỉ sửa một chỗ. Import cũ `features/reader/ReaderPanel` vẫn còn
   (shim tái xuất) cho 7 panel của reader.
 
+- **Highlight không lưu toạ độ, nó lưu chữ** (`quote` + `pre`/`post` + `parts[]` mỗi
+  đoạn) và được *tìm lại* mỗi lần vẽ. Ba cái bẫy, xem `docs/reader-highlights.md`:
+  (1) **vùng chọn trên Android hay trả biên là element** (`(em,1)`, `(p,3)`) chứ
+  không phải text node — phải so biên bằng `Range.comparePoint`, đừng so
+  `position.node === container` (code cũ cho ra part rỗng = "bấm màu không ra gì",
+  hoặc quote phình tới cuối đoạn); (2) **không dùng "indexOf đầu tiên"** cho câu
+  lặp — chấm điểm ngữ cảnh (`pre`/`post`) và ưu tiên đoạn được gợi ý, vì `trim()`
+  của `pre` từng làm khớp hoàn hảo ra 0 điểm; (3) **vẽ ngay từ response của POST**
+  (`setQueryData`) rồi refetch nền — chờ danh sách về thì trên LAN có khoảng trống
+  thấy được, và refetch lỗi là mất vết màu. Test:
+  `frontend/tests/reader-highlight-stability.e2e.mjs` (5 ca, đã thử phá từng cái).
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng
