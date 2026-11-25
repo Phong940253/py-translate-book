@@ -159,3 +159,7 @@ frontend/android/app/src/main/assets/public/
 frontend/android/app/src/main/assets/capacitor.config.json
 frontend/android/app/src/main/assets/capacitor.plugins.json
 screenshots/
+
+# Release signing key: never commit (losing it breaks app updates)
+frontend/android/keystore/
+frontend/android/keystore.properties

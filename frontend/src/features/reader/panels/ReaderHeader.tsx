@@ -140,8 +140,10 @@ export function ReaderHeader({
           </button>
         </div>
         {/* Where the reader is in the book: the chapter share plus the place
-            inside it, painted from the scroll handler (no re-render). */}
-        <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden" aria-hidden="true">
+            inside it, painted from the scroll handler (no re-render). Hidden on
+            phones, where the chapter bar right below carries the same line —
+            two identical bars stacked read as two different progress values. */}
+        <div className="absolute inset-x-0 bottom-0 hidden h-[2px] overflow-hidden sm:block" aria-hidden="true" data-testid="reader-progress-header">
           <div ref={progressRef} className="h-full origin-left bg-accent transition-transform duration-150" style={{ transform: "scaleX(0)" }} />
         </div>
       </header>
@@ -181,7 +183,7 @@ export function ReaderHeader({
         >
           <Ellipsis className="h-5 w-5" />
         </button>
-        <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden" aria-hidden="true">
+        <div className="absolute inset-x-0 bottom-0 h-[2px] overflow-hidden" aria-hidden="true" data-testid="reader-progress-chapter">
           <div ref={progressMobileRef} className="h-full origin-left bg-accent transition-transform duration-150" style={{ transform: "scaleX(0)" }} />
         </div>
       </div>

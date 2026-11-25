@@ -304,10 +304,13 @@ async function main() {
     if (!spot) return { fail: "the panel shows no primary play control" };
     tapAt(spot);
     if (!spot) return { fail: "no play button in the panel" };
+    // A cold engine answers only after the model has loaded (the stream route
+    // waits for it), so the first press of a fresh server needs a longer
+    // budget than every later one.
     const rows = await until(async () => {
       const now = parse(await js(AUDIO_STATE));
       return playing(now)?.time > 1 ? now : false;
-    }, 12_000);
+    }, 45_000);
     const row = rows && playing(rows);
     if (!row) return { fail: `nothing played within 20s (${events.slice(-2).join(" · ")})` };
     return { ok: true, detail: `tap ${spot} → ${row.time}s, readyState ${row.ready}, source ${row.source}` };

@@ -168,6 +168,36 @@ class TtsStreamTests(WebUITestCase):
             self.assertIn("engine died", got[1][0]["error"])
             self.assertEqual(got[1][1], b"")
 
+    def test_a_cold_engine_is_waited_for_instead_of_refused(self):
+        """The first press after a server restart used to answer 503 while the
+        model was seconds away — on a phone that is a button that does nothing."""
+        from webui import reader
+
+        class _Warming:
+            def __init__(self):
+                self.state = "loading"
+                self.waited = 0
+
+            def ensure_warm(self):
+                self.state = "loading"
+
+            def wait_until_ready(self, timeout=25.0):
+                self.waited += 1
+                self.state = "ready"
+                return self.state
+
+            def synthesize_stream(self, text, voice=None):
+                yield {"i": 0, "s": 0, "e": len(text), "d": 0.4, "sr": 48000,
+                       "final": True}, b"RIFFcccc"
+
+        stub = _Warming()
+        from webui.api import reader as api_reader
+
+        with mock.patch.object(api_reader.tts, "ENGINE", stub):
+            r = self.client.post("/api/tts/stream", json={"text": "Xin chào"})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(stub.waited, 1, "the route did not wait for the warm-up")
+
     def test_tts_stream_write_through_follows_open_chapter(self):
         """Loading a chapter sets the write-through target: streaming its
         paragraphs bundles one audio+index pair per chapter, and a second

@@ -182,6 +182,33 @@ test("a selection across paragraphs shows the toolbar and saves one annotation p
   assert.match(saved[0].parts[0].quote, /^thứ nhất/);
 });
 
+test("a long-press selection opens the bar without a mouseup", async (t) => {
+  // Android's long-press selection — and the native handles a reader drags after
+  // it — never fires `mouseup`, which is all the reader used to listen for, so
+  // "Đọc từ đây" never appeared in the app. Only `selectionchange` is dispatched
+  // here, exactly like a phone.
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+
+  await page.evaluate(() => {
+    const doc = document.querySelector("iframe").contentDocument;
+    const paragraph = doc.querySelectorAll("p")[1];
+    const walker = doc.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    const node = walker.nextNode();
+    const range = doc.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, Math.min(12, node.length));
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    doc.dispatchEvent(new Event("selectionchange", { bubbles: true }));
+  });
+
+  const button = page.getByRole("button", { name: "Đọc từ đây" });
+  await button.waitFor({ state: "visible", timeout: 10000 });
+});
+
 test("the selection toolbar stays above the read-aloud bar", async (t) => {
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());

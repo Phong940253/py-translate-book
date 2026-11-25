@@ -62,6 +62,7 @@ export function ReaderPage() {
   const ttsBarRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<BlockMap>({ byItem: new Map(), byElement: new Map() });
+  const selectionTimerRef = useRef(0);
   const bootedRef = useRef(false);
   const goChapterRef = useRef<((n: number) => void) | null>(null);
   const lastRequestedRef = useRef(requestedChapter);
@@ -651,13 +652,24 @@ export function ReaderPage() {
           window.open(href, "_blank", "noopener,noreferrer");
         }
       });
-      doc.addEventListener("mouseup", () => {
-        window.setTimeout(() => {
+      // One handler for every way a selection can be made. A phone's long-press
+      // selection (and the drag of its native handles) never fires `mouseup`, so
+      // the "Đọc từ đây" bar simply never appeared in the Android app; a debounced
+      // `selectionchange` covers touch, keyboard and programmatic selection too.
+      const readSelection = () => {
+        window.clearTimeout(selectionTimerRef.current);
+        selectionTimerRef.current = window.setTimeout(() => {
+          if (!frameRef.current?.contentDocument) return;
           setSelection(selectionInfo(frameRef.current, blocksRef.current));
-        }, 10);
-      });
+        }, 120);
+      };
+      doc.addEventListener("mouseup", readSelection);
+      doc.addEventListener("touchend", readSelection);
+      doc.addEventListener("selectionchange", readSelection);
     }
   }, [settings, theme, track?.id, nightClock]);
+
+  useEffect(() => () => window.clearTimeout(selectionTimerRef.current), []);
 
   const rebuildBlocks = useCallback(() => {
     blocksRef.current = buildBlockMap(frameRef.current, items);

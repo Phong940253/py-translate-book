@@ -323,7 +323,9 @@ def api_tts_stream():
         return jsonify({"error": f"text too long (max {reader.MAX_TEXT} chars)"}), 400
     if voice is not None and not isinstance(voice, str):
         return jsonify({"error": "voice must be a string"}), 400
-    tts.ENGINE.ensure_warm()
+    # Wait for a cold start instead of refusing: the client is a phone whose
+    # only feedback would otherwise be a button that does nothing.
+    tts.ENGINE.wait_until_ready()
     try:
         gen = tts.ENGINE.synthesize_stream(text, voice)
         first = next(gen)  # surface engine errors BEFORE the 200 headers

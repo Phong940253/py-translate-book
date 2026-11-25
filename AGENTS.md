@@ -861,6 +861,17 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (đo: 14 s thật, 140 s khi pipe). `nohup … </dev/null >log 2>&1 & disown` rồi
   `grep` log. Và **đừng chạy hai lượt song song** — chúng bấm lên cùng một máy.
 
+- **Khoá ký release của APK nằm ngoài git và không được mất.** `frontend/android/
+  keystore/pytb-release.jks` + `keystore.properties` (git-ignored, `app/build.gradle`
+  đọc nếu có). Mất khoá = lần cập nhật sau phải gỡ app, tức mất sách đã tải
+  offline trên máy người dùng. Đừng "dọn" thư mục `frontend/android/keystore/`.
+- **Server vừa khởi động thì engine TTS còn lạnh.** `ensure_warm()` trả về ngay,
+  nên trước đây `POST /api/tts/stream` trả **503** trong ~20 s đầu, và trên điện
+  thoại đó là "bấm nút mà không có gì xảy ra". `ENGINE.wait_until_ready()` cho
+  route chờ (tối đa 25 s) rồi mới trả frame. Test
+  `test_a_cold_engine_is_waited_for_instead_of_refused` canh điều này — nó patch
+  `webui.api.reader.tts.ENGINE`, không phải `reader.ENGINE` của shim.
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng

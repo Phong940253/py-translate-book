@@ -110,6 +110,21 @@ class TTSEngine(CustomVoiceMixin):
             )
             self._thread.start()
 
+    def wait_until_ready(self, timeout: float = 25.0) -> str:
+        """Warm the engine and wait for it, up to ``timeout`` seconds.
+
+        ``ensure_warm`` loads in a thread and returns at once, so the first
+        request after a server restart used to answer 503 "tts not ready" even
+        though the model was seconds away — on a phone that is a press that
+        does nothing. The stream endpoint waits here instead; a slow cold start
+        answers later rather than failing.
+        """
+        self.ensure_warm()
+        deadline = time.monotonic() + max(0.0, timeout)
+        while self.state == "loading" and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return self.state
+
     @staticmethod
     def _build_tts():
         """One VieNeu instance (a pre-render worker gets its own)."""

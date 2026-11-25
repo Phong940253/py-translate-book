@@ -1,5 +1,15 @@
 apply plugin: 'com.android.application'
 
+// Release signing: the key lives in `frontend/android/keystore/` and its
+// passwords in `keystore.properties`, both git-ignored. KEEP THE KEYSTORE: the
+// phone refuses an update signed with a different key, and losing it means
+// uninstalling the app (and its offline books) to install the next build.
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file("keystore.properties")
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     namespace "com.pytb.reader"
     compileSdk rootProject.ext.compileSdkVersion
@@ -16,8 +26,20 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig keystoreFile.exists() ? signingConfigs.release : null
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
