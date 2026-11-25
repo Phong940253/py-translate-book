@@ -373,7 +373,11 @@ walk store.
   **một take vừa render**. Muốn tìm mẩu cắt trong cache: so **thời lượng** với nhịp
   đọc, và chỉ tin chỗ có số — mẩu chứa chữ số mà < 0,19 s/âm tiết là nghi vấn
   (`tools/tts/scan_cut_pieces.py` dùng sàn 0,10 nên bỏ sót đúng nhóm này; quét
-  theo chữ số trên sách này ra 193 chương / 258 mẩu). Sửa thì phải xoá bundle của
+  theo chữ số trên sách này ra 193 chương / 258 mẩu). Nhưng **chữ số vẫn có thể
+  là báo động giả**: sau khi render lại hết, 4 chương còn bị cờ đều là câu ghi
+  chú của tác giả ("(4000 chữ xin vé tháng!)" = 10 âm tiết / 1,6 s = 0,16 s/âm
+  tiết, đúng **trung vị** của sách) — ngưỡng 0,19 là để *tìm*, muốn kết luận thì
+  phải mở chữ ra đọc. Đừng render lại chỉ vì con số. Sửa thì phải xoá bundle của
   chương rồi render lại, không sửa được từng mẩu tại chỗ.
 - **`http://<IP-LAN>:5000` không có service worker, nên không có offline.** Worker
   (`frontend/public/sw.js`) chỉ chạy trên secure origin; điện thoại mở bằng IP LAN
