@@ -6,13 +6,25 @@
  */
 
 import { apiUrl } from "../apiBase.mjs";
+import { cachedJson } from "../offlineFallback.mjs";
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
-  const response = await fetch(apiUrl(path), {
-    headers: isFormData ? init?.headers : { "Content-Type": "application/json", ...(init?.headers || {}) },
-    ...init,
-  });
+  const url = apiUrl(path);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: isFormData ? init?.headers : { "Content-Type": "application/json", ...(init?.headers || {}) },
+      ...init,
+    });
+  } catch (error) {
+    // Offline in the Android build: the API host is not this origin, so the
+    // service worker cannot answer for it — use the downloaded copy.
+    const writable = !init?.method || String(init.method).toUpperCase() === "GET";
+    const cached = writable ? await cachedJson<T>(url) : null;
+    if (cached !== null) return cached;
+    throw error;
+  }
   const text = await response.text();
   let body: unknown = null;
   try {

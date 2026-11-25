@@ -157,6 +157,15 @@ trong app chỉ là *shell*, sách và audio nằm ở cache của WebView).
    (`sw fetch failed: Failed to fetch`), còn page thì fetch được (WebView cho
    phép). Đừng quay lại hướng đó trừ khi API chuyển sang HTTPS.
 
+4. **Offline cần thêm một fallback nữa cho API.** Trên web, service worker
+   trả lời `/api/*` khi mất mạng; trong app API là **host khác** nên worker
+   không chen vào được (`fetch` cross-origin không đi qua worker), và mọi lệnh
+   gọi API trong trang sẽ `Failed to fetch`. Vì vậy `lib/api/http.ts` (và
+   `getChapterAudioMeta`) bắt lỗi mạng rồi đọc **bản đã tải**:
+   `cachedJson(url)` trong `lib/offlineFallback.mjs` — Cache API lưu đúng URL mà
+   `apiUrl()` sinh ra, nên tra cùng chuỗi là ra bản offline. Đây là chỗ ăn tiền:
+   thiếu nó thì sách đã "Tải về offline" vẫn mở ra trang lỗi.
+
 ### 2f. Emulator (kiểm không cần điện thoại)
 
 ```bash
@@ -184,6 +193,12 @@ curl -s http://127.0.0.1:9333/json      # page + service_worker target
 `Runtime.evaluate` trong target `page` đọc được `location.href`, `localStorage`,
 `iframe.contentDocument`; target `service_worker` là chỗ chứng minh "worker có
 fetch được server hay không".
+
+**Đã kiểm offline thật trong emulator**: bật máy bay (`adb shell svc wifi disable;
+svc data disable`, `ping 10.0.2.2` → *Network is unreachable*), tắt hẳn server, rồi
+mở lại app → sách đã tải hiện đủ: chương 344, **74 đoạn**, frame `srcdoc`, thanh
+tiêu đề đúng ("Dữ hổ mưu bì"). Cache sau một lần tải sách 768 chương:
+`pytb-v2-offline` **1 542 entry**, `pytb-app-v2` 123.
 
 **Trạng thái**: APK build + cài + chạy trong emulator; đã kiểm bằng CDP: app vào
 `/settings` lần đầu (`ServerGate`), lưu `http://10.0.2.2:5062`, thư viện gọi API

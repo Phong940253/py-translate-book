@@ -6,6 +6,7 @@
  */
 
 import { apiUrl } from "../apiBase.mjs";
+import { cachedJson } from "../offlineFallback.mjs";
 import { request } from "./http";
 
 export type TtsVoice = { id: string; label?: string; gender?: string; region?: string; custom?: boolean };
@@ -144,7 +145,15 @@ export async function getChapterAudioMeta(
   voice?: string | null,
   from = 0,
 ): Promise<ChapterAudioMeta | null> {
-  const response = await fetch(`${chapterAudioUrl(path, n, voice, from)}&meta=1`);
+  const url = `${chapterAudioUrl(path, n, voice, from)}&meta=1`;
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch {
+    // Offline in the Android build: the audio cache still has the manifest.
+    const cached = await cachedJson<ChapterAudioMeta>(url);
+    return cached?.available && cached.items?.length ? cached : null;
+  }
   if (!response.ok) return null;
   const data = (await response.json()) as ChapterAudioMeta;
   return data?.available && data.items?.length ? data : null;
