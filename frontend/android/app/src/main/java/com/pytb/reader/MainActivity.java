@@ -1,5 +1,246 @@
 package com.pytb.reader;
 
+import android.view.KeyEvent;
+import android.view.View;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+
+import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
+import android.support.v4.media.session.MediaSessionCompat.Callback;
+
+import org.json.JSONObject;
+
 import com.getcapacitor.BridgeActivity;
 
-public class MainActivity extends BridgeActivity {}
+/**
+ * The two things a WebView does not provide for this app.
+ *
+ * <p>1. Safe-area insets. {@code env(safe-area-inset-bottom)} is always 0 in a
+ * WebView, so every fixed bottom bar (the tab bar, the read-aloud bar, the music
+ * strip) sat underneath Android's navigation bar. The real insets are measured
+ * here and written to the document as {@code --safe-top} / {@code --safe-bottom},
+ * which the stylesheet prefers over {@code env()}.
+ *
+ * <p>2. Hardware media keys. Chrome owns a platform MediaSession and forwards
+ * headset presses into the page; a bare WebView has no such session, so
+ * play/pause/next/previous on a headset reached nothing at all. A
+ * {@link MediaSessionCompat} is kept here, its queue is the page's current
+ * title/artist, and its callbacks call {@code window.__pytbMediaKey(...)} which
+ * {@code lib/androidBridge.mjs} routes to whoever owns the page's session.
+ */
+public class MainActivity extends BridgeActivity {
+
+    private MediaSessionCompat mediaSession;
+    private WebView webView;
+    private boolean bridgeAdded;
+    private int insetTop;
+    private int insetBottom;
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (this.bridge == null) return;
+        webView = this.bridge.getWebView();
+        if (webView != null && !bridgeAdded) {
+            webView.addJavascriptInterface(new MediaBridge(), "PytbMedia");
+            bridgeAdded = true;
+        }
+        installInsets();
+        installMediaSession();
+    }
+
+    @Override
+    public void onStop() {
+        if (mediaSession != null) {
+            mediaSession.setActive(false);
+        }
+        super.onStop();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (mediaSession != null) {
+            mediaSession.release();
+            mediaSession = null;
+        }
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- insets
+
+    private void installInsets() {
+        final View root = getWindow().getDecorView();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            pushInsets(bars.top, bars.bottom);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
+    private float density() {
+        return getResources().getDisplayMetrics().density;
+    }
+
+    private void pushInsets(int topDp, int bottomDp) {
+        float d = density();
+        // Kept so the page can ask again: the first dispatch happens while the
+        // WebView is still blank, and an evaluateJavascript into a blank page is
+        // simply lost.
+        insetTop = Math.round(topDp / d);
+        insetBottom = Math.round(bottomDp / d);
+        if (webView == null) return;
+        final int top = insetTop;
+        final int bottom = insetBottom;
+        // --safe-bottom has to win over the stylesheet's env() default, so it is
+        // written as an inline custom property on the root element.
+        final String js = "(function(){var r=document.documentElement;if(!r)return;"
+                + "r.style.setProperty('--safe-top','" + top + "px');"
+                + "r.style.setProperty('--safe-bottom','" + bottom + "px');"
+                + "r.style.setProperty('--android-insets','" + top + "," + bottom + "');})();";
+        runJs(js);
+    }
+
+    // ----------------------------------------------------------- media session
+
+    private void installMediaSession() {
+        if (mediaSession != null) return;
+        mediaSession = new MediaSessionCompat(this, "pytb-reader");
+        mediaSession.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS
+                | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        mediaSession.setCallback(new Callback() {
+            @Override
+            public void onPlay() {
+                key("play");
+            }
+
+            @Override
+            public void onPause() {
+                key("pause");
+            }
+
+            @Override
+            public void onStop() {
+                key("stop");
+            }
+
+            @Override
+            public void onSkipToNext() {
+                key("nexttrack");
+            }
+
+            @Override
+            public void onSkipToPrevious() {
+                key("previoustrack");
+            }
+
+            @Override
+            public void onFastForward() {
+                key("seekforward");
+            }
+
+            @Override
+            public void onRewind() {
+                key("seekbackward");
+            }
+
+            @Override
+            public boolean onMediaButtonEvent(@NonNull android.content.Intent mediaButtonIntent) {
+                // A single headset button arrives as KEYCODE_HEADSETHOOK /
+                // KEYCODE_MEDIA_PLAY_PAUSE, which the platform only turns into
+                // onPlay/onPause for a session it manages itself; parse it here
+                // so one press toggles instead of doing nothing.
+                android.os.Bundle extras = mediaButtonIntent.getExtras();
+                if (extras == null) return super.onMediaButtonEvent(mediaButtonIntent);
+                KeyEvent event = (KeyEvent) extras.get(android.content.Intent.EXTRA_KEY_EVENT);
+                if (event == null) return super.onMediaButtonEvent(mediaButtonIntent);
+                if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+                switch (event.getKeyCode()) {
+                    case KeyEvent.KEYCODE_HEADSETHOOK:
+                    case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                        key("toggle");
+                        return true;
+                    case KeyEvent.KEYCODE_MEDIA_PLAY:
+                        key("play");
+                        return true;
+                    case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                        key("pause");
+                        return true;
+                    case KeyEvent.KEYCODE_MEDIA_NEXT:
+                        key("nexttrack");
+                        return true;
+                    case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                        key("previoustrack");
+                        return true;
+                    case KeyEvent.KEYCODE_MEDIA_STOP:
+                        key("stop");
+                        return true;
+                    default:
+                        return super.onMediaButtonEvent(mediaButtonIntent);
+                }
+            }
+        });
+        mediaSession.setActive(true);
+    }
+
+    private void key(String action) {
+        runJs("(function(){try{if(window.__pytbMediaKey)window.__pytbMediaKey('" + action + "');}catch(e){}})();");
+    }
+
+    private void runJs(final String js) {
+        if (webView == null) return;
+        webView.post(() -> webView.evaluateJavascript(js, null));
+    }
+
+    /** Called from the page whenever the media owner or its state changes. */
+    private class MediaBridge {
+        /** "top,bottom" in CSS pixels; the page applies it on boot. */
+        @JavascriptInterface
+        public String insets() {
+            return insetTop + "," + insetBottom;
+        }
+
+        @JavascriptInterface
+        public void setState(String json) {
+            if (mediaSession == null) return;
+            try {
+                JSONObject state = new JSONObject(json == null ? "{}" : json);
+                boolean playing = state.optBoolean("playing", false);
+                String title = state.optString("title", "");
+                String artist = state.optString("artist", "");
+
+                MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
+                        .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                        .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist);
+                mediaSession.setMetadata(meta.build());
+
+                PlaybackStateCompat.Builder playback = new PlaybackStateCompat.Builder()
+                        .setActions(PlaybackStateCompat.ACTION_PLAY
+                                | PlaybackStateCompat.ACTION_PAUSE
+                                | PlaybackStateCompat.ACTION_PLAY_PAUSE
+                                | PlaybackStateCompat.ACTION_STOP
+                                | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                                | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS);
+                boolean hasOwner = state.optString("owner", "").length() > 0;
+                int stateCode = playing ? PlaybackStateCompat.STATE_PLAYING
+                        : hasOwner ? PlaybackStateCompat.STATE_PAUSED
+                        : PlaybackStateCompat.STATE_NONE;
+                playback.setState(stateCode, 0L, playing ? 1f : 0f);
+                mediaSession.setPlaybackState(playback.build());
+                // Active only while something is loaded: an idle session would
+                // keep stealing the headset button from other apps.
+                mediaSession.setActive(hasOwner);
+            } catch (Exception ignored) {
+                // A malformed state must not stop the audio.
+            }
+        }
+    }
+}

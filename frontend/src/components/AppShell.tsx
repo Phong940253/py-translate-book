@@ -94,15 +94,24 @@ function NavItem({ item, compact = false }: { item: NavItemDef; compact?: boolea
       className={({ isActive }) =>
         cn(
           "focus-ring flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors",
-          compact ? "flex-col gap-1 rounded-lg px-1 py-1.5 text-xs" : "",
+          // Phone bar: an even column per destination, tall enough to be a
+          // thumb target (48 px is the documented minimum and these used to be
+          // ~34), and a label that never truncates.
+          compact
+            ? "min-h-12 flex-1 flex-col justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] leading-tight whitespace-nowrap"
+            : "",
           isActive
             ? "bg-accent-soft text-accent"
             : "text-muted hover:bg-surface-2 hover:text-ink",
         )
       }
     >
-      <Icon className={compact ? "h-5 w-5" : "h-[18px] w-[18px]"} />
-      <span className={compact ? "max-w-full truncate" : ""}>{item.label}</span>
+      {({ isActive }) => (
+        <>
+          <Icon className={compact ? "h-5 w-5" : "h-[18px] w-[18px]"} aria-hidden="true" />
+          <span className={cn(compact ? "max-w-full" : "", isActive && compact ? "font-semibold" : "")}>{item.label}</span>
+        </>
+      )}
     </NavLink>
   );
 }
@@ -115,7 +124,7 @@ function MoreSheet({ open, onOpenChange, isOwner }: { open: boolean; onOpenChang
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden" />
         <Dialog.Content
           data-testid="more-sheet"
-          className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-dialog md:hidden"
+          className="fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+var(--safe-bottom))] shadow-dialog md:hidden"
         >
           <div className="mb-3 flex items-center justify-between">
             <Dialog.Title className="text-sm font-bold text-ink">{t("Đi tới")}</Dialog.Title>
@@ -258,16 +267,23 @@ export function AppShell() {
         </div>
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label={t("Điều hướng di động")}>
-        <div className="grid grid-cols-5 gap-0.5 px-1.5 py-1.5">
+      <nav
+        data-testid="mobile-nav"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[var(--safe-bottom)] backdrop-blur md:hidden"
+        aria-label={t("Điều hướng di động")}
+      >
+        {/* Even columns for however many destinations this role has: the grid
+            was hard-coded to five, so a reader (who loses three owner-only
+            pages) got a bar with the last two slots empty. */}
+        <div className="flex items-stretch gap-0.5 px-1.5 py-1.5">
           {forRole(mobileNav, isOwner).map((item) => <NavItem key={item.to} item={item} compact />)}
           <button
             type="button"
             onClick={() => setMoreOpen(true)}
             data-testid="mobile-more"
-            className="focus-ring flex flex-col items-center gap-1 rounded-lg px-1 py-1.5 text-xs text-muted hover:bg-surface-2 hover:text-ink"
+            className="focus-ring flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] leading-tight whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink"
           >
-            <Ellipsis className="h-5 w-5" />
+            <Ellipsis className="h-5 w-5" aria-hidden="true" />
             <span>{t("Khác")}</span>
           </button>
         </div>

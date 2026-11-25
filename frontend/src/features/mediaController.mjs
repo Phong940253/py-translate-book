@@ -11,6 +11,7 @@ const pausedByHardware = new Set();
  *  writer, so nothing flickers. */
 const DEFAULT_PRIORITY = { tts: 20, bgm: 10 };
 const owners = new Map();
+const watchers = new Set();
 let sequence = 0;
 let appliedOwner = null;
 let appliedSession = null;
@@ -41,6 +42,26 @@ function clearHandlers(session) {
   }
 }
 
+/** Called after anything the outside world can observe changed (owner,
+ *  metadata, playback state). The Android shell subscribes here to keep its
+ *  platform MediaSession in step; tests use it to assert what was published. */
+export function onMediaChange(listener) {
+  watchers.add(listener);
+  return () => {
+    watchers.delete(listener);
+  };
+}
+
+function notify() {
+  for (const listener of watchers) {
+    try {
+      listener();
+    } catch {
+      // a watcher must not take the audio down with it
+    }
+  }
+}
+
 function topOwner() {
   let best = null;
   for (const [id, entry] of owners) {
@@ -56,7 +77,13 @@ function topOwner() {
 }
 
 function applyOwner(session) {
-  if (!session) return;
+  // A WebView has no `navigator.mediaSession` at all. The state still has to be
+  // published (the Android shell keeps its own session), so the early return
+  // only skips the DOM part.
+  if (!session) {
+    notify();
+    return;
+  }
   const best = topOwner();
   const switching = appliedOwner !== (best ? best.id : null) || appliedSession !== session;
   if (switching) clearHandlers(session);
@@ -101,6 +128,7 @@ function applyOwner(session) {
       // ignore
     }
   }
+  notify();
 }
 
 /** Take (or update) the media session for `id`. Returns a release function so a
@@ -128,6 +156,77 @@ export function setMediaOwnerPlaybackState(id, playbackState, session = defaultS
     session.playbackState = playbackState;
   } catch {
     // Safari older than 15.4 has no playbackState.
+  }
+  const entry = owners.get(id);
+  if (entry && entry.payload.playbackState !== playbackState) {
+    owners.set(id, { ...entry, payload: { ...entry.payload, playbackState } });
+  }
+  notify();
+}
+
+/** What a platform media session (Android lock screen, a headset) needs to
+ *  show the same title and play/pause state the page shows. */
+export function mediaSnapshot() {
+  const best = topOwner();
+  const payload = best ? best.entry.payload : null;
+  const meta = payload && payload.metadata ? payload.metadata : null;
+  return {
+    owner: best ? best.id : null,
+    title: meta && meta.title ? String(meta.title) : "",
+    artist: meta && meta.artist ? String(meta.artist) : "",
+    album: meta && meta.album ? String(meta.album) : "",
+    playing: Boolean(payload && payload.playbackState === "playing"),
+    hasNext: Boolean(payload && payload.next),
+    hasPrev: Boolean(payload && payload.prev),
+  };
+}
+
+/** A hardware key, routed by whoever owns the session.
+ *
+ *  Android's WebView has no platform MediaSession of its own, so the app shell
+ *  hands headset/notification presses over here (see androidBridge.mjs).
+ *  Returns the action that was actually performed, or "" when nothing could
+ *  handle it — a test asserts on that instead of guessing. */
+export function handleMediaKey(action) {
+  const best = topOwner();
+  const payload = best ? best.entry.payload : null;
+  switch (action) {
+    case "play":
+    case "pause":
+    case "toggle":
+      return toggleAllMedia();
+    case "nexttrack":
+      if (payload && payload.next) {
+        payload.next();
+        return "next";
+      }
+      return "";
+    case "previoustrack":
+      if (payload && payload.prev) {
+        payload.prev();
+        return "prev";
+      }
+      return "";
+    case "seekforward":
+      if (payload && payload.seekForward) {
+        payload.seekForward();
+        return "seekforward";
+      }
+      return "";
+    case "seekbackward":
+      if (payload && payload.seekBackward) {
+        payload.seekBackward();
+        return "seekbackward";
+      }
+      return "";
+    case "stop":
+      if (payload && payload.stop) {
+        payload.stop();
+        return "stop";
+      }
+      return "";
+    default:
+      return "";
   }
 }
 

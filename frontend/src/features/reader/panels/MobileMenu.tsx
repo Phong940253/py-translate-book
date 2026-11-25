@@ -34,7 +34,7 @@ export function MobileMenu({
           <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm sm:hidden" />
           <Dialog.Content
             data-testid="reader-menu"
-            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-dialog outline-none sm:hidden"
+            className="fixed inset-x-0 bottom-0 z-[121] max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t border-line bg-surface p-4 pb-[calc(1rem+var(--safe-bottom))] shadow-dialog outline-none sm:hidden"
           >
             <div className="mb-2 flex items-center justify-between">
               <Dialog.Title className="text-sm font-bold text-ink">{t("Công cụ")}</Dialog.Title>

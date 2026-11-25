@@ -2,8 +2,17 @@
 
 @media (max-width: 639px) {
   .reader-tts-bar-mobile {
-    bottom: calc(124px + env(safe-area-inset-bottom));
+    bottom: calc(124px + var(--safe-bottom, 0px));
   }
+}
+
+/* Safe areas. `env(safe-area-inset-*)` is the web answer, but a WebView always
+   reports 0 — the Android shell measures the real window insets and writes
+   these two variables, so every bottom-anchored bar clears the system
+   navigation bar there and the browser build is unchanged. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Depth. Every surface used to pick its own `shadow-lg shadow-black/10`, which

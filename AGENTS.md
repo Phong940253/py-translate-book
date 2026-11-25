@@ -808,6 +808,35 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   sẽ ghi vào cache thật của người dùng **và** đọc phải câu trả lời do lần chạy
   trước để lại (thứ tự test thành kết quả).
 
+- **WebView KHÔNG có `navigator.mediaSession`.** Đo trong app: `typeof
+  navigator.mediaSession === "undefined"`, nên mọi thứ dựa vào Media Session API
+  (metadata màn hình khoá, nút tai nghe, thông báo) **không bao giờ chạy** trên
+  Android. Vì vậy `MainActivity` giữ một `MediaSessionCompat` thật, nhận nút rồi
+  gọi `window.__pytbMediaKey(action)`, và trang đẩy trạng thái sang bằng
+  `PytbMedia.setState(json)` (`lib/androidBridge.mjs` ↔ `mediaController.mjs`).
+  Đừng "sửa" phần audio bằng cách thêm `navigator.mediaSession.setActionHandler`
+  rồi kết luận là xong: trong app nó là no-op.
+- **`env(safe-area-inset-*)` luôn = 0 trong WebView.** Thanh tab / thanh đọc /
+  thanh nhạc từng nằm dưới thanh điều hướng hệ thống. Nay `MainActivity` đo inset
+  thật và ghi `--safe-top` / `--safe-bottom` (+ `--android-insets` để kiểm), CSS
+  dùng `var(--safe-bottom)` với mặc định là `env(...)`; mọi bề mặt dính đáy đều
+  đi qua biến đó. Inset được đẩy **và** hỏi lại (`PytbMedia.insets()`) vì lần đẩy
+  đầu rơi vào lúc WebView còn trắng.
+- **`node.click()` từ DevTools không phải user gesture** → `audio.play()` bị chặn,
+  triệu chứng "bấm nút mà không có tiếng". Muốn kiểm audio trên emulator phải
+  `adb shell input tap <x*dpr> <y*dpr>` (`tools/android/media_probe.mjs` làm vậy).
+- **`Runtime.evaluate` treo khi màn hình tắt**: renderer bị đóng băng nên CDP
+  không trả lời → một script không deadline treo **25 phút** (đã xảy ra). Mọi
+  lệnh adb/evaluate trong tool phải có timeout, và case "tắt màn hình" phải đánh
+  thức (`keyevent 224` + `wm dismiss-keyguard`) trước khi đọc lại.
+- **`window.Audio` phải bị "spy" nếu muốn đo**: reader tạo phần tử bằng
+  `new Audio()` (không nằm trong DOM), nhạc nền thì có `<audio>` trong cây — đo
+  cả hai, đừng chỉ `document.querySelector("audio")`.
+- **Gõ tiếng Việt vào `python - <<'PY'` là bẫy**: chuỗi có `
+` viết trong heredoc
+  thành xuống dòng thật và làm hỏng file JS (đã xảy ra với `media_probe.mjs`).
+  Sửa bằng `edit`, đừng sửa bằng heredoc.
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng

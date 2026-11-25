@@ -17,7 +17,7 @@ export function FootnoteSheet({
       <ReaderPanel
         open={Boolean(footnote)}
         onOpenChange={(open) => { if (!open) closeFootnote(); }}
-        contentClassName="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-dialog outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5"
+        contentClassName="fixed inset-x-0 bottom-0 z-[70] max-h-[70dvh] overflow-y-auto rounded-t-2xl border border-line bg-surface p-5 pb-[calc(1.25rem+var(--safe-bottom))] shadow-dialog outline-none sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[min(92vw,36rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:pb-5"
         overlayClassName="fixed inset-0 z-[70] bg-black/45 backdrop-blur-sm"
         motion="bottom"
         drag

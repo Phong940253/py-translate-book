@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { apiBase } from "./lib/apiBase.mjs";
+import { installAndroidBridge } from "./lib/androidBridge.mjs";
 import "./fonts.css";
 import "./index.css";
 
@@ -29,6 +30,9 @@ async function registerWorker(): Promise<ServiceWorkerRegistration | null> {
 }
 
 async function boot(): Promise<void> {
+  // In the Android shell this connects hardware media keys and the system
+  // safe-area insets; in a browser it installs nothing.
+  installAndroidBridge();
   await registerWorker();
   createRoot(document.getElementById("root")!).render(
     <StrictMode>

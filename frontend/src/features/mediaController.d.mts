@@ -20,3 +20,17 @@ export function registerMediaSource(
 ): () => void;
 export function toggleAllMedia(): "paused" | "resumed";
 export function installMediaToggle(): () => void;
+
+export type MediaSnapshot = {
+  owner: string | null;
+  title: string;
+  artist: string;
+  album: string;
+  playing: boolean;
+  hasNext: boolean;
+  hasPrev: boolean;
+};
+
+export function onMediaChange(listener: () => void): () => void;
+export function mediaSnapshot(): MediaSnapshot;
+export function handleMediaKey(action: string): string;
