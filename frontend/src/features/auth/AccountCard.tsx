@@ -152,7 +152,7 @@ export function AccountCard() {
                 </button>
               </li>
             ))}
-            {people.data && !people.data.users.length ? (
+            {people.data && !(people.data.users ?? []).length ? (
               <li className="py-2 text-xs text-faint">{t("Chưa có tài khoản nào.")}</li>
             ) : null}
           </ul>

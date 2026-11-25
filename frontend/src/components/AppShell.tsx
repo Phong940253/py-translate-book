@@ -25,6 +25,7 @@ import { copy } from "../lib/copy";
 import { readerHref } from "../lib/lastBook";
 import { useTheme } from "../lib/theme";
 import { useSession } from "../features/auth/useSession";
+import { apiBase } from "../lib/apiBase.mjs";
 import { t } from "../lib/i18n";
 
 type NavItemDef = {
@@ -163,6 +164,15 @@ function MoreSheet({ open, onOpenChange, isOwner }: { open: boolean; onOpenChang
   );
 }
 
+/** Where this build talks to: the same origin, or the address typed in
+ * Settings (the Android app ships its own assets, so there is no server of its
+ * own to name). */
+function serverLabel(): string {
+  const base = apiBase();
+  if (base) return base.replace(/^https?:\/\//, "");
+  return window.location.host || `port ${window.location.port}`;
+}
+
 export function AppShell() {
   const { theme, cycleTheme } = useTheme();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -220,7 +230,7 @@ export function AppShell() {
             <span className="flex items-center gap-3"><SunMoon className="h-[18px] w-[18px]" /> {copy.sidebar.theme}</span>
             <span className="rounded-md bg-surface-2 px-2 py-0.5 text-xs uppercase text-faint">{theme}</span>
           </button>
-          <p className="px-3 text-xs leading-5 text-faint">Translate Book Manager · port 5000</p>
+          <p className="px-3 text-xs leading-5 text-faint">Translate Book Manager · {serverLabel()}</p>
         </div>
       </aside>
 

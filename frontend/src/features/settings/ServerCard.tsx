@@ -21,7 +21,9 @@ export function ServerCard() {
     saveApiBase(next);
     setValue(apiBase());
     setSaved(true);
-    window.setTimeout(() => setSaved(false), 1500);
+    // The service worker has to learn the new address, and every cached query
+    // belongs to the old server: a reload is the honest way to switch.
+    window.setTimeout(() => window.location.reload(), 400);
   };
 
   return (

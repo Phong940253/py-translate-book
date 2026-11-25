@@ -401,6 +401,22 @@ walk store.
   `capacitor://localhost`, và preflight `OPTIONS` phải trả 204 **trước** `guards`.
   Đừng viết literal `"/api/..."` trong comment: `tests/test_links.py` quét frontend
   theo chuỗi đó và sẽ đòi một route `/api/...` có thật.
+- **Trong app Android, mọi thứ phải *cùng origin* với trang — kể cả iframe chương.**
+  Reader chạm `iframe.contentDocument`/`contentWindow` (vị trí cuộn, phím, bôi
+  đen, highlight, theme); frame khác origin thì cả trang ném
+  `Blocked a frame ... from accessing a cross-origin frame` và reader trắng. Nên
+  `lib/readerDoc.mjs` fetch tài liệu (URL tuyệt đối) rồi render bằng **`srcdoc`**
+  + `<base href="<server>/">`; **đừng** đổi lại thành `<iframe src=…>`. Đường
+  "service worker forward `/api/*` sang LAN" đã thử và **không chạy**: worker
+  không fetch được `http://` từ origin `https://` (`sw fetch failed`), dù page
+  thì fetch được. Offline vẫn đọc được nhờ fallback `caches.match(url)`.
+- **Android 9+ chặn cleartext, `allowMixedContent` không cứu.** Phải có
+  `android:usesCleartextTraffic="true"` trong `AndroidManifest.xml`
+  (`net::ERR_CLEARTEXT_NOT_PERMITTED`), và `webui/cors.py` phải trả
+  `Access-Control-Allow-Origin: https://localhost`. Emulator tiếp cận server của
+  máy bằng **`10.0.2.2`**, không phải `127.0.0.1`. Kiểm app không cần nhìn màn
+  hình: `adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>` rồi
+  `Runtime.evaluate` qua CDP (Node ≥ 22 có `WebSocket` sẵn, không cần `ws`).
 - **Có account không có nghĩa là mở cổng.** `guards._lan_only` chỉ cho request
   ngoài LAN khi `WEBUI_PUBLIC=1` hoặc `PYTB_ALLOW_REMOTE=1`; mặc định vẫn 403 cho
   mọi path (kể cả `/health`). Từng làm sai: cho phép ngoài LAN ngay khi
@@ -790,8 +806,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: **APK Android** (Capacitor) build được — asset đóng trong app, API trỏ
-  tới server LAN qua Cài đặt → Máy chủ; kèm `docs/android-offline.md` §2.
+- HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng
+  trong app, API trỏ tới server LAN qua Cài đặt → Máy chủ, chương render bằng
+  `srcdoc` để giữ same-origin; kèm `docs/android-offline.md` §2.
   Trước đó: reader **nhớ chỗ trong chương** (P0/P1 của `docs/reader-experience-plan.md`:
   `pos.sc` + `pos.part`, thanh tiến độ, ETA, đọc đêm, phím `+ - 0 b`, dấu đã đọc
   trong mục lục, ghim tách khỏi highlight, cache tra cứu 30 ngày, đọc lại đúng
@@ -803,7 +820,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `VoicesPage-*.js`
   chỉ **10,06 / 3,88 gzip** vì route lazy; `motion-features-*.js` 101,03 /
   **34,35 gzip** (deferred).
-- Test: **746 OK, 1 skip**. Frontend: **143 unit OK**, `tsc` + `vite build` sạch,
+- Test: **746 OK, 1 skip**. Frontend: **148 unit OK**, `tsc` + `vite build` sạch,
   e2e **91 test / 87 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

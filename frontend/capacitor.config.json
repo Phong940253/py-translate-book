@@ -3,7 +3,8 @@
   "appName": "py-translate-book",
   "webDir": "../webui/static/app",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "cleartext": true
   },
   "android": {
     "allowMixedContent": true

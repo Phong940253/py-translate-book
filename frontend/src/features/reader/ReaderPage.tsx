@@ -43,6 +43,8 @@ import { TocPanel } from "./panels/TocPanel";
 import { TtsPanel } from "./panels/TtsPanel";
 import type { PanelName } from "./panels/PanelName";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
+import { apiUrl } from "../../lib/apiBase.mjs";
+import { loadDocHtml, withBase } from "../../lib/readerDoc.mjs";
 import { t } from "../../lib/i18n";
 import { useToast } from "../../lib/toast";
 
@@ -455,10 +457,35 @@ export function ReaderPage() {
   const docUrl = useMemo(() => {
     if (!path || !chapter) return "";
     const params = new URLSearchParams({ path, n: String(chapter) });
-    // The PWA service worker owns the whole origin, so this navigation — and
-    // the res? subresources the document loads — are cached for offline reading.
-    return `/api/reader/doc?${params.toString()}`;
+    // Absolute when the API lives on another host (the Android build), and the
+    // service worker still caches this exact URL for offline reading.
+    return apiUrl(`/api/reader/doc?${params.toString()}`);
   }, [path, chapter]);
+
+  /* The chapter is rendered as srcdoc rather than navigated to: a cross-origin
+     frame is untouchable (scroll position, keys, selection, highlights), which
+     is exactly what the reader does with it. `docOrigin` sends the document's
+     own subresources to the API server. */
+  const docOrigin = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    return docUrl.startsWith("http") ? new URL(docUrl).origin : window.location.origin;
+  }, [docUrl]);
+
+  const [docHtml, setDocHtml] = useState("");
+  useEffect(() => {
+    if (!docUrl) {
+      setDocHtml("");
+      return undefined;
+    }
+    let cancelled = false;
+    setDocHtml("");
+    loadDocHtml(docUrl).then((html) => {
+      if (!cancelled) setDocHtml(withBase(html, docOrigin));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [docUrl, docOrigin]);
 
   const clearSelection = useCallback(() => {
     frameRef.current?.contentWindow?.getSelection()?.removeAllRanges();
@@ -587,9 +614,11 @@ export function ReaderPage() {
         }
         if (!link) return;
         const href = link.getAttribute("href") || "";
-        if (href.startsWith("/api/reader/doc")) {
+        // Absolute when the API lives on another host (Android build), so match
+        // on the path rather than the whole string.
+        const url = new URL(href, window.location.origin);
+        if (url.pathname.startsWith("/api/reader/doc")) {
           event.preventDefault();
-          const url = new URL(href, window.location.origin);
           const n = Number(url.searchParams.get("n"));
           if (Number.isFinite(n) && n > 0) setChapter(n);
           return;
@@ -881,7 +910,7 @@ export function ReaderPage() {
         <iframe
           ref={frameRef}
           key={docUrl}
-          src={docUrl}
+          srcDoc={docHtml}
           title={`${meta.title} — ${chapterTitle(meta, chapter)}`}
           sandbox="allow-same-origin"
           referrerPolicy="no-referrer"

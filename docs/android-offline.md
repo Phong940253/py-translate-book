@@ -132,10 +132,63 @@ Lần đầu mở app: nhập `192.168.1.x:5000` ở Cài đặt → Máy chủ 
 Muốn đọc offline thì vẫn phải bấm "Tải về offline" cho từng sách (asset đóng gói
 trong app chỉ là *shell*, sách và audio nằm ở cache của WebView).
 
-**Trạng thái**: build + cài đặt được; chưa thử trên máy thật (máy này không có
-điện thoại/emulator kết nối — `adb devices` rỗng, chỉ kiểm bằng `aapt dump badging`
-và 87/91 e2e của bản web). `android/` là thư mục **sinh ra** (`npx cap add android`),
-đã gitignore; muốn dựng lại thì chạy lại hai lệnh trên.
+### 2e. Ba chỗ app Android khác bản web — đã sửa trong code
+
+1. **Cleartext.** Android 9+ chặn `http://` (`net::ERR_CLEARTEXT_NOT_PERMITTED`),
+   và `allowMixedContent` **không** cứu được: nó chỉ nói về mixed content, còn
+   cleartext là chính sách của manifest. Phải thêm
+   `android:usesCleartextTraffic="true"` vào `<application>` của
+   `android/app/src/main/AndroidManifest.xml` (đã làm; file manifest giờ được
+   commit chứ không còn sinh lại mỗi lần `cap add`).
+2. **CORS.** WebView gửi `Origin: https://localhost`, nên `webui/cors.py` phải trả
+   header cho origin đó (và 204 cho preflight **trước** guards).
+3. **Iframe khác origin thì không đụng được.** Đây là chỗ tốn thời gian nhất:
+   reader đọc `iframe.contentDocument`/`contentWindow` để lưu vị trí cuộn, bắt
+   phím, lấy vùng bôi đen, tô highlight, đổi theme — khác origin là
+   `DOMException: Blocked a frame ... from accessing a cross-origin frame`, cả
+   trang reader trắng. Vì thế chương **không còn được `src=` thẳng** vào URL của
+   server: `lib/readerDoc.mjs` fetch tài liệu (URL tuyệt đối, CORS cho phép) rồi
+   render bằng `srcdoc` — frame `about:srcdoc` **cùng origin với trang**, nên mọi
+   thứ chạm được như cũ; `<base href="<server>/">` lo cho CSS/ảnh/font của chương.
+   Offline vẫn đọc được vì `loadDocHtml` fallback sang `caches.match(url)` (URL mà
+   "Tải về offline" đã lưu chính là URL tuyệt đối đó).
+   Đã thử đường khác trước đó — để service worker forward `/api/*` sang server:
+   **không dùng được**, worker không fetch được `http://` từ origin `https://`
+   (`sw fetch failed: Failed to fetch`), còn page thì fetch được (WebView cho
+   phép). Đừng quay lại hướng đó trừ khi API chuyển sang HTTPS.
+
+### 2f. Emulator (kiểm không cần điện thoại)
+
+```bash
+source /f/android/env.sh
+sdkmanager.bat "emulator" "system-images;android-35;google_apis;x86_64"
+echo no | avdmanager.bat create avd -n pytb -k "system-images;android-35;google_apis;x86_64" -d pixel_6
+/f/android/sdk/emulator/emulator.exe -avd pytb -no-window -no-audio -no-boot-anim     -gpu swiftshader_indirect -camera-back none -camera-front none &
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n com.pytb.reader/.MainActivity
+```
+
+AVD nằm ở `/f/android/avd` (`ANDROID_AVD_HOME`), boot lạnh ~37 s trên WHPX
+(`HypervisorPresent: True`; `VirtualizationFirmwareEnabled: False` chỉ là hệ quả
+của Hyper-V đang bật, không phải lỗi).
+
+Bên trong emulator, server của máy là **`10.0.2.2`** (không phải `127.0.0.1`, cũng
+không phải IP LAN). Kiểm app mà không cần nhìn màn hình: bật DevTools của WebView
+rồi nói chuyện CDP (Node ≥ 22 có `WebSocket` sẵn):
+
+```bash
+adb forward tcp:9333 localabstract:webview_devtools_remote_<pid từ /proc/net/unix>
+curl -s http://127.0.0.1:9333/json      # page + service_worker target
+```
+`Runtime.evaluate` trong target `page` đọc được `location.href`, `localStorage`,
+`iframe.contentDocument`; target `service_worker` là chỗ chứng minh "worker có
+fetch được server hay không".
+
+**Trạng thái**: APK build + cài + chạy trong emulator; đã kiểm bằng CDP: app vào
+`/settings` lần đầu (`ServerGate`), lưu `http://10.0.2.2:5062`, thư viện gọi API
+thật, reader mở chương 342 với **81 đoạn** trong frame `about:srcdoc` và
+`contentDocument` truy cập được (`scrollHeight` 13 509). Chưa thử trên điện thoại
+thật.
 
 ## 3. TWA/Bubblewrap (bọc PWA thành APK)
 
