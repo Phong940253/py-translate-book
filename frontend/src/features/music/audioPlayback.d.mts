@@ -2,6 +2,12 @@ import type { LoopMode } from "./playerStore";
 
 export type PlaybackErrorAction = "retry" | "pause" | "ignore";
 
+export function trackSource(url: string): string;
+export function trackNeedsCors(): boolean;
+export function trackLoadKind(): "fetch" | "direct";
+export async function loadTrackSrc(url: string): Promise<string>;
+export function releaseTrackSrc(src: string | null): void;
+
 export function canStartPlayback(
   requested: boolean,
   activeTrackId: string | null,

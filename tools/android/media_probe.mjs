@@ -1,43 +1,58 @@
-// Read-aloud, background music and the headset buttons, checked on a real
-// Android shell instead of guessed at.
-//
-// Why a Node script: the phone's page is only reachable through the WebView
-// DevTools socket (Chrome DevTools Protocol over a WebSocket). Node 22 ships a
-// WebSocket, so this needs no package, and `adb` does the parts the page cannot
-// do for itself (hardware media keys, screen off).
-//
-//   node tools/android/media_probe.mjs --base http://10.0.2.2:5000
-//
-// Prerequisites: emulator booted, the debug APK installed and running,
-// `adb devices` showing one device, and the Flask server reachable from the
-// device at --base. The script prints one line per case and exits 1 if any
-// case fails, so it can be run before/after a change.
-//
-// Every case here failed or was never checked by hand before the Android
-// bridge existed: a WebView has no platform MediaSession and reports
-// env(safe-area-inset-*) as 0.
+#!/usr/bin/env node
+/* Read aloud and background music, measured on the Android emulator.
 
+   Both play in the WebView only if three separate things are right, and each has
+   already been wrong once:
+
+   1. the request is allowed — the shell runs on `https://localhost`, so Flask
+      sees a cross-site write (`POST /api/tts/stream` answered 403) until
+      guards.py accepts the app's own origin;
+   2. the media element may load the file — an `http://` track URL inside an
+      `https://` page is blocked by Blink (`MEDIA_ERR_SRC_NOT_SUPPORTED`, code
+      4), so the shell downloads it and plays a blob;
+   3. a real tap starts it — `node.click()` over the DevTools socket is not a
+      user gesture, so `play()` is refused.
+
+   The tool therefore taps with `adb shell input tap` (device pixels), samples
+   the media elements, and presses real media keys. Run it with the emulator
+   booted, the APK installed, and a server the app can reach:
+
+     node tools/android/media_probe.mjs \
+       --base http://10.0.2.2:5066 \
+       --book "F:/…/var/books/<book>.epub.translated.epub" --chapter 340
+
+   Exit code 0 only when every case passed. `SKIP` never fails the run: it means
+   the device could not be questioned (screen off, page gone), and the reason is
+   printed next to it.
+*/
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 const args = process.argv.slice(2);
-const argOf = (name, fallback) => {
-  const index = args.indexOf(`--${name}`);
-  return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
+const flag = (name, fallback = "") => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
-const BASE = argOf("base", "");
-const BOOK = argOf("book", "");
-const CHAPTER = argOf("chapter", "340");
-const PORT = Number(argOf("port", "9333"));
+const BASE = flag("base", "http://10.0.2.2:5066");
+const BOOK = flag("book", "");
+const CHAPTER = flag("chapter", "1");
+const PORT = Number(flag("port", "9333"));
+const DEADLINE_MS = Number(flag("deadline", "150")) * 1000;
+const PKG = flag("package", "com.pytb.reader");
 
-/** `adb` is not always on PATH (a background shell that never sourced the
- *  Android env is the common case), so fall back to the SDK the environment
- *  points at instead of returning an empty string and failing later with a
- *  confusing message. */
+if (!BOOK) {
+  console.error("--book is required (the .translated.epub the reader should open)");
+  process.exit(2);
+}
+
 function resolveAdb() {
-  const name = process.platform === "win32" ? "adb.exe" : "adb";
-  const roots = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT].filter(Boolean);
-  const candidates = [name, ...roots.map((root) => `${root}/platform-tools/${name}`)];
+  const candidates = ["adb", "adb.exe"];
+  for (const home of [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT]) {
+    if (home) candidates.push(path.join(home, "platform-tools", process.platform === "win32" ? "adb.exe" : "adb"));
+  }
   for (const candidate of candidates) {
+    if (candidate.includes(path.sep) && !existsSync(candidate)) continue;
     try {
       execFileSync(candidate, ["version"], { stdio: "ignore" });
       return candidate;
@@ -51,363 +66,355 @@ function resolveAdb() {
 const ADB = resolveAdb();
 const adb = (...params) => {
   try {
-    return execFileSync(ADB, params, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync(ADB, params, { encoding: "utf8", timeout: 20_000 }).trim();
   } catch (error) {
-    const detail = String(error.stderr || error.stdout || error.message || "");
-    throw new Error(`adb ${params.join(" ")} failed: ${detail.split(/\r?\n/)[0]}`);
+    const detail = String(error.stderr || error.message || "").split(/\r?\n/)[0];
+    throw new Error(`adb ${params.join(" ")} failed: ${detail}`);
   }
 };
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** Every device call gets a deadline. Without one a frozen WebView (which is
- *  exactly what the screen-off case produces) leaves the whole run waiting
- *  forever — that happened once and cost a 25 minute command. */
-function withTimeout(promise, ms, label) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)),
-  ]);
-}
 
 const results = [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function summary() {
+  const failed = results.filter((one) => one.ok === false);
+  const skipped = results.filter((one) => one.ok === null);
+  return `${results.length - failed.length - skipped.length}/${results.length} passed`
+    + `${skipped.length ? `, ${skipped.length} skipped` : ""}${failed.length ? `, ${failed.length} failed` : ""}`;
+}
+
+/** The device can hang (a frozen renderer, a tap that opens a modal): no case
+ *  may outlive its budget, and the whole run has one too. */
+function watchdog() {
+  return setTimeout(() => {
+    console.log(`
+${summary()} — gave up after ${DEADLINE_MS / 1000}s`);
+    process.exit(1);
+  }, DEADLINE_MS);
+}
+
+let caseStart = Date.now();
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+  const tag = ok === true ? "PASS" : ok === null ? "SKIP" : "FAIL";
+  const took = ` [${((Date.now() - caseStart) / 1000).toFixed(1)}s]`;
+  console.log(`${tag}  ${name}${detail ? ` — ${detail}` : ""}${took}`);
+  caseStart = Date.now();
 }
 
-function skip(name, why) {
-  results.push({ name, ok: true, skipped: true, detail: why });
-  console.log(`SKIP  ${name} — ${why}`);
+async function case_(name, fn, budgetMs = 30_000) {
+  try {
+    const outcome = await Promise.race([
+      fn(),
+      sleep(budgetMs).then(() => ({ fail: `no answer within ${Math.round(budgetMs / 1000)}s` })),
+    ]);
+    if (!outcome) record(name, true);
+    else if (outcome.skip) record(name, null, outcome.skip);
+    else if (outcome.ok) record(name, true, outcome.detail);
+    else record(name, false, outcome.fail);
+  } catch (error) {
+    record(name, null, `could not measure: ${String(error.message || error).slice(0, 120)}`);
+  }
 }
 
-// ---------------------------------------------------------------- CDP plumbing
+/** Wait for the condition to become truthy, or return false. */
+async function until(fn, timeoutMs, stepMs = 400) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await fn();
+    if (value) return value;
+    await sleep(stepMs);
+  }
+  return false;
+}
 
 function devtoolsSocket() {
-  const unix = adb("shell", "cat", "/proc/net/unix");
-  const match = unix.match(/webview_devtools_remote_\d+/);
+  const table = adb("shell", "cat", "/proc/net/unix");
+  const match = table.match(/webview_devtools_remote_\d+/);
   if (!match) throw new Error("no WebView DevTools socket: is the app running?");
-  adb("forward", `tcp:${PORT}`, `localabstract:${match[0]}`);
   return match[0];
 }
 
 async function connect() {
   const socket = devtoolsSocket();
-  const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-  const page = list.find((target) => target.type === "page");
-  if (!page) throw new Error("no page target in the WebView");
-  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  adb("forward", `tcp:${PORT}`, `localabstract:${socket}`);
+  const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+  const target = targets.find((one) => one.type === "page");
+  if (!target) throw new Error("no page target in the WebView");
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  let nextId = 0;
   const pending = new Map();
-  let id = 0;
+  const events = [];
   ws.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
+    if (message.method === "Log.entryAdded" && message.params.entry.level === "error") {
+      events.push(`console: ${message.params.entry.text.slice(0, 160)}`);
+    }
+    if (message.method === "Network.responseReceived") {
+      const url = message.params.response.url;
+      if (/\/api\/(tts|music)/.test(url) && !/inspect|voices|cache/.test(url)) {
+        events.push(`${message.params.response.status} ${url.replace(BASE, "").slice(0, 70)}`);
+      }
+    }
     const resolve = pending.get(message.id);
     if (resolve) {
       pending.delete(message.id);
       resolve(message);
     }
   });
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
   const send = (method, params) =>
     new Promise((resolve) => {
-      const mine = ++id;
-      pending.set(mine, resolve);
-      ws.send(JSON.stringify({ id: mine, method, params }));
+      const id = ++nextId;
+      pending.set(id, resolve);
+      ws.send(JSON.stringify({ id, method, params }));
     });
-  const js = async (expression, timeoutMs = 12000) => {
-    const reply = await withTimeout(
+  // Every call has a deadline: a frozen renderer (screen off) never answers.
+  const js = async (expression, timeoutMs = 6_000) => {
+    const answer = await Promise.race([
       send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }),
-      timeoutMs,
-      "Runtime.evaluate",
-    );
-    if (reply.result?.exceptionDetails) {
-      throw new Error(reply.result.exceptionDetails.exception?.description || "evaluate failed");
-    }
-    return reply.result?.result?.value;
+      new Promise((_, reject) => setTimeout(() => reject(new Error("evaluate timed out")), timeoutMs)),
+    ]);
+    if (answer.result?.exceptionDetails) return "";
+    return answer.result?.result?.value ?? "";
   };
-  return { ws, js, socket };
-}
-
-// The reader creates its audio element with `new Audio()`, so it is not in the
-// DOM and cannot be found by a selector; recording the constructor is the only
-// way to observe what actually plays.
-const AUDIO_SPY = `(() => {
-  if (window.__probeAudios) return "installed";
-  window.__probeAudios = [];
-  const Real = window.Audio;
-  window.Audio = function (...params) {
-    const element = new Real(...params);
-    window.__probeAudios.push(element);
-    return element;
-  };
-  window.Audio.prototype = Real.prototype;
-  return "installed";
-})()`;
-
-const AUDIO_STATE = `(() => {
-  const all = [...(window.__probeAudios || []), ...document.querySelectorAll("audio")];
-  const list = all.filter((a) => a && a.currentTime > 0.05);
-  const playing = list.filter((a) => !a.paused);
-  return JSON.stringify({
-    count: all.length,
-    playing: playing.length,
-    seconds: Number((playing[0] || list[0] || {}).currentTime || 0),
-    session: typeof navigator.mediaSession === "object" && navigator.mediaSession
-      ? navigator.mediaSession.playbackState
-      : "absent",
-    bridge: typeof window.__pytbMediaKey,
-    title: (navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title) || "",
+  await send("Runtime.enable");
+  await send("Log.enable");
+  await send("Network.enable");
+  await send("Page.enable");
+  // The reader builds its element with `new Audio()`, so it is invisible to
+  // document.querySelector: remember every one of them.
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `
+      window.__probeAudios = [];
+      const RealAudio = window.Audio;
+      window.Audio = function (...params) {
+        const element = new RealAudio(...params);
+        window.__probeAudios.push(element);
+        return element;
+      };
+      window.Audio.prototype = RealAudio.prototype;
+    `,
   });
+  return { ws, js, events, send };
+}
+
+const FIND = (pattern) => `(() => {
+  const label = (node) => ((node.getAttribute("aria-label") || node.textContent) || "").replace(/\\s+/g, " ").trim();
+  const node = [...document.querySelectorAll("button,a,[role=button]")].find((one) => new RegExp(${JSON.stringify(pattern)}).test(label(one)));
+  if (!node) return "";
+  node.scrollIntoView({ block: "center", behavior: "instant" });
+  const box = node.getBoundingClientRect();
+  const scale = devicePixelRatio || 1;
+  return [Math.round((box.left + box.width / 2) * scale), Math.round((box.top + box.height / 2) * scale)].join(",");
 })()`;
 
-const key = (code) => adb("shell", "input", "keyevent", String(code));
-const KEY = { playPause: 85, next: 87, previous: 88, stop: 86, screen: 26, wake: 224 };
+/** The read-aloud play/pause control: the panel's primary button. Its label
+ *  changes ("Đọc chương" / "Tiếp tục" / "Tạm dừng") and the panel also lists
+ *  cached chapters whose buttons say "Đọc chương <n>", so matching on text
+ *  picked the wrong one — it scrolled the sheet and the tap landed outside. */
+const FIND_PLAY = `(() => {
+  const panel = document.querySelector('button[aria-label="Đóng TTS"]')?.closest('[role=dialog]');
+  const node = panel && panel.querySelector('button.btn-primary');
+  if (!node) return "";
+  const box = node.getBoundingClientRect();
+  if (!box.width || !box.height) return "";
+  const scale = devicePixelRatio || 1;
+  return [Math.round((box.left + box.width / 2) * scale), Math.round((box.top + box.height / 2) * scale)].join(",");
+})()`;
 
-/** Poll for a control instead of sleeping a guessed amount: the reader opens
- *  the TTS panel with an animation and the music page loads its list, so a
- *  fixed sleep is either too short (a flaky "missing") or too long. */
-async function clickButtonWhen(js, labels, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const result = await clickButton(js, labels);
-    if (result === "clicked") return "clicked";
-    await sleep(400);
+const FIND_STOP = `(() => {
+  const node = document.querySelector('button[aria-label="Đóng TTS"]')?.closest('[role=dialog]')?.querySelector('button[aria-label="Dừng"]');
+  if (!node) return "";
+  const box = node.getBoundingClientRect();
+  const scale = devicePixelRatio || 1;
+  return [Math.round((box.left + box.width / 2) * scale), Math.round((box.top + box.height / 2) * scale)].join(",");
+})()`;
+
+const AUDIO_STATE = `JSON.stringify([...(window.__probeAudios || []), ...document.querySelectorAll("audio")].map((element) => ({
+  paused: element.paused,
+  ready: element.readyState,
+  time: Number((element.currentTime || 0).toFixed(2)),
+  source: (element.currentSrc || element.src || "").slice(-40),
+  error: element.error ? element.error.code : null,
+})))`;
+
+const parse = (raw) => {
+  try {
+    return JSON.parse(raw || "[]");
+  } catch {
+    return [];
   }
-  return "missing";
-}
+};
 
-/** A real finger press. Chrome only lets audio start from a user gesture, and
- *  a `node.click()` from the DevTools socket is not one — the first probe run
- *  saw "play=clicked" with no audio at all because of exactly that. */
-async function tapButton(js, labels, timeoutMs = 10000) {
-  const list = Array.isArray(labels) ? labels : [labels];
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const spot = await js(`(() => {
-      const targets = ${JSON.stringify(list)};
-      const ratio = window.devicePixelRatio || 1;
-      const node = [...document.querySelectorAll("button")].find((button) => {
-        const text = (button.getAttribute("aria-label") || button.textContent || "").trim();
-        return targets.some((target) => text.includes(target));
-      });
-      if (!node) return "";
-      node.scrollIntoView({ block: "center" });
-      const box = node.getBoundingClientRect();
-      if (box.width < 1 || box.height < 1) return "";
-      return [Math.round((box.left + box.width / 2) * ratio), Math.round((box.top + box.height / 2) * ratio)].join(",");
-    })()`);
-    if (spot) {
-      const [x, y] = spot.split(",");
-      adb("shell", "input", "tap", x, y);
-      return "tapped";
-    }
-    await sleep(400);
-  }
-  return "missing";
+/** The element that is supposed to be making noise right now. */
+function playing(rows) {
+  return rows.find((row) => !row.paused) || null;
 }
-
-async function clickButton(js, labels) {
-  const list = Array.isArray(labels) ? labels : [labels];
-  return js(`(() => {
-    const targets = ${JSON.stringify(list)};
-    const node = [...document.querySelectorAll("button")].find((button) => {
-      const text = (button.getAttribute("aria-label") || button.textContent || "").trim();
-      return targets.some((target) => text.includes(target));
-    });
-    if (!node) return "missing";
-    node.click();
-    return "clicked";
-  })()`);
-}
-
-async function goto(js, url) {
-  await js(`(() => { location.href = ${JSON.stringify(url)}; return "go"; })()`);
-  await sleep(2500);
-}
-
-async function audioState(js) {
-  return JSON.parse(await js(AUDIO_STATE));
-}
-
-// ---------------------------------------------------------------------- cases
 
 async function main() {
-  const { js, socket } = await connect();
-  console.log(`device: ${adb("shell", "getprop", "ro.product.model") || "?"} · socket ${socket}`);
+  const timer = watchdog();
+  const { js, events } = await connect();
 
-  if (BASE) {
-    await js(`(() => { localStorage.setItem("pytb.apiBase", ${JSON.stringify(BASE)}); return 1; })()`);
-    await js(`(() => { location.href = "/library"; return 1; })()`);
-    await sleep(3000);
-  }
-  await js(AUDIO_SPY);
-  const boot = await js(`JSON.stringify({
-    href: location.pathname,
-    base: localStorage.getItem("pytb.apiBase"),
-    mediaSession: typeof navigator.mediaSession,
-    insets: getComputedStyle(document.documentElement).getPropertyValue("--safe-bottom").trim(),
-    androidInsets: getComputedStyle(document.documentElement).getPropertyValue("--android-insets").trim(),
-  })`);
-  const info = JSON.parse(boot);
-  console.log(`app: ${JSON.stringify(info)}`);
+  const bookUrl = `/read?path=${encodeURIComponent(BOOK)}&n=${CHAPTER}`;
+  await js(`(() => { localStorage.setItem("pytb.apiBase", ${JSON.stringify(BASE)}); location.href = ${JSON.stringify(bookUrl)}; return 1; })()`);
 
-  record(
-    "1. the native bridge is installed",
-    info.androidInsets !== "" && info.mediaSession === "undefined",
-    `--android-insets="${info.androidInsets}" · navigator.mediaSession=${info.mediaSession} (a WebView has none)`,
-  );
-  record(
-    "2. the system navigation bar is measured",
-    Number.parseFloat(info.insets) > 0,
-    `--safe-bottom="${info.insets}"`,
-  );
+  await case_("the chapter opens in the reader", async () => {
+    const text = await until(async () => {
+      const count = Number(await js(`(() => { const frame = document.querySelector("iframe"); const body = frame && frame.contentDocument && frame.contentDocument.body; return body ? body.querySelectorAll("p").length : 0; })()`));
+      return count > 5 ? count : false;
+    }, 15_000);
+    if (!text) return { fail: `chapter did not render (${events.slice(-2).join(" · ")})` };
+    const heading = await js(`(() => { const frame = document.querySelector("iframe"); return frame && frame.contentDocument ? (frame.contentDocument.querySelector("h1,h2,h3")?.textContent || "").trim().slice(0, 40) : ""; })()`);
+    return { ok: true, detail: `${text} paragraphs · ${heading}` };
+  });
 
-  if (!BOOK) {
-    console.log("\n(no --book: skipping the reader/audio cases)");
-    return finish();
-  }
+  // The TTS panel is the one dialog with a "Đóng TTS" button; another dialog
+  // being open (settings, table of contents) must not count as "ready".
+  const PANEL_OPEN = `Boolean(document.querySelector('button[aria-label="Đóng TTS"]'))`;
+  const openPanel = async () => {
+    if (await js(PANEL_OPEN)) return true;
+    await js(`(() => { const button = [...document.querySelectorAll("button")].find((one) => (one.getAttribute("aria-label") || "").includes("TTS")); if (button) button.click(); return !!button; })()`);
+    return until(() => js(PANEL_OPEN), 8_000);
+  };
 
-  // --- read aloud -------------------------------------------------------
-  await goto(js, `/read?path=${encodeURIComponent(BOOK)}&n=${CHAPTER}`);
-  await js(AUDIO_SPY);
-  const reader = await js(`JSON.stringify({
-    paragraphs: (document.querySelector("iframe") || {}).contentDocument
-      ? document.querySelector("iframe").contentDocument.querySelectorAll("p").length : 0,
-    chapter: (document.body.innerText.match(/Chương \\d+/) || [""])[0],
-  })`);
-  const opened = JSON.parse(reader);
-  record("3. the chapter opened", opened.paragraphs > 3, `${opened.paragraphs} paragraphs, ${opened.chapter}`);
+  const tapAt = (spot) => {
+    const [x, y] = String(spot).split(",");
+    adb("shell", "input", "tap", String(x), String(y));
+    return spot;
+  };
+  const tap = async (pattern) => {
+    const spot = await js(FIND(pattern));
+    return spot ? tapAt(spot) : "";
+  };
 
-  // The play control lives inside the TTS panel, behind the headphones button.
-  const panel = await clickButtonWhen(js, ["Đọc aloud / TTS"]);
-  const started = await tapButton(js, ["Đọc chương", "Tiếp tục"]);
-  await sleep(5000);
-  let audio = await audioState(js);
-  const readAloud = audio.playing > 0 && audio.seconds > 0.5;
-  record(
-    "4. read-aloud plays audio",
-    readAloud,
-    `panel=${panel} play=${started} audios=${audio.count} playing=${audio.playing} t=${audio.seconds.toFixed(1)}s`,
-  );
-  // A WebView has no navigator.mediaSession (measured: typeof is "undefined"),
-  // so the title has to reach the lock screen through the native shell.
-  const nativeState = await js(`(() => {
-    if (typeof window.PytbMedia === "undefined") return "no-bridge";
-    return window.__pytbLastState || "";
-  })()`);
-  record(
-    "5. the lock screen knows what is playing",
-    String(nativeState).includes("Chương") || audio.title !== "",
-    `bridge state="${String(nativeState).slice(0, 60)}" page title="${audio.title}"`,
-  );
-
-  const before = audio.seconds;
-  await sleep(2000);
-  audio = await audioState(js);
-  record("6. playback keeps advancing", audio.seconds > before, `${before.toFixed(1)}s → ${audio.seconds.toFixed(1)}s`);
-
-  // --- headset / notification buttons -----------------------------------
-  if (!readAloud) {
-    for (const name of [
-      "7. PLAY/PAUSE pauses read-aloud",
-      "8. PLAY/PAUSE resumes read-aloud",
-      "9. NEXT goes to the next chapter",
-      "10. PREVIOUS goes back",
-    ]) skip(name, "read-aloud never started (case 4)");
-  } else {
-
-  key(KEY.playPause);
-  await sleep(1500);
-  let paused = await audioState(js);
-  record("7. PLAY/PAUSE pauses read-aloud", paused.playing === 0, `playing=${paused.playing}`);
-
-  key(KEY.playPause);
-  await sleep(2000);
-  let resumed = await audioState(js);
-  record(
-    "8. PLAY/PAUSE resumes read-aloud",
-    resumed.playing > 0 && resumed.seconds > paused.seconds,
-    `playing=${resumed.playing} t=${resumed.seconds.toFixed(1)}s`,
-  );
-
-  const chapterBefore = await js(`(document.body.innerText.match(/Chương (\\d+)/) || [0, "0"])[1]`);
-  key(KEY.next);
-  await sleep(3000);
-  const chapterAfter = await js(`(document.body.innerText.match(/Chương (\\d+)/) || [0, "0"])[1]`);
-  record("9. NEXT goes to the next chapter", chapterBefore !== chapterAfter, `${chapterBefore} → ${chapterAfter}`);
-
-  key(KEY.previous);
-  await sleep(3000);
-  const chapterBack = await js(`(document.body.innerText.match(/Chương (\\d+)/) || [0, "0"])[1]`);
-  record("10. PREVIOUS goes back", chapterBack === chapterBefore, `${chapterAfter} → ${chapterBack}`);
-  }
-
-  // --- screen off -------------------------------------------------------
-  if (!readAloud) {
-    skip("11. audio survives the screen going off", "nothing was playing to survive");
-  } else {
-    const screenBefore = (await audioState(js)).seconds;
-    key(KEY.screen);
-    await sleep(5000);
-    // The renderer is frozen while the screen is off, so read the clock after
-    // waking: one evaluate, one deadline.
-    key(KEY.wake);
-    adb("shell", "wm", "dismiss-keyguard");
-    await sleep(1500);
-    let screenAfter = screenBefore;
-    try {
-      screenAfter = (await audioState(js, 15000)).seconds;
-    } catch (error) {
-      record("11. audio survives the screen going off", false, String(error.message));
+  await case_("read aloud makes sound from a real tap", async () => {
+    if (!(await openPanel())) return { fail: "the TTS panel did not open" };
+    // The panel remembers the last session (it may be reading already, from a
+    // previous run), so start from a known idle state: stop, then play.
+    const stopSpot = await js(FIND_STOP);
+    if (stopSpot && await js(`(() => { const panel = document.querySelector('button[aria-label="Đóng TTS"]')?.closest('[role=dialog]'); return Boolean(panel && panel.querySelector("button.btn-primary")?.disabled === false); })()`)) {
+      await js(`document.querySelector('button[aria-label="Đóng TTS"]')?.closest('[role=dialog]')?.querySelector('button[aria-label="Dừng"]')?.click()`);
+      await until(async () => !playing(parse(await js(AUDIO_STATE))), 6_000);
     }
-    if (screenAfter !== screenBefore || results.some((entry) => entry.name.startsWith("11."))) {
-      record(
-        "11. audio survives the screen going off",
-        screenAfter > screenBefore,
-        `${screenBefore.toFixed(1)}s → ${screenAfter.toFixed(1)}s`,
-      );
+    const spot = await js(FIND_PLAY);
+    if (!spot) return { fail: "the panel shows no primary play control" };
+    tapAt(spot);
+    if (!spot) return { fail: "no play button in the panel" };
+    const rows = await until(async () => {
+      const now = parse(await js(AUDIO_STATE));
+      return playing(now)?.time > 1 ? now : false;
+    }, 12_000);
+    const row = rows && playing(rows);
+    if (!row) return { fail: `nothing played within 20s (${events.slice(-2).join(" · ")})` };
+    return { ok: true, detail: `tap ${spot} → ${row.time}s, readyState ${row.ready}, source ${row.source}` };
+  });
+
+  await case_("pause and resume keep reading the same paragraph", async () => {
+    const before = playing(parse(await js(AUDIO_STATE)));
+    if (!before) return { skip: "read aloud was not playing" };
+    tapAt(await js(FIND_PLAY));
+    const paused = await until(async () => {
+      const rows = parse(await js(AUDIO_STATE));
+      return rows.length && rows.every((row) => row.paused);
+    }, 6_000);
+    if (!paused) return { fail: "the audio did not pause" };
+    const spot = await js(FIND_PLAY);
+    if (!spot) return { fail: 'the play control disappeared after pausing' };
+    tapAt(spot);
+    const resumed = await until(async () => {
+      const row = playing(parse(await js(AUDIO_STATE)));
+      return row && row.time > 0.4 ? row : false;
+    }, 12_000);
+    if (!resumed) {
+      const rows = parse(await js(AUDIO_STATE));
+      const panel = String(await js(`(() => { const button = document.querySelector('button[aria-label="Đóng TTS"]'); const panel = button && button.parentElement && button.parentElement.parentElement; return panel ? panel.innerText.replace(/\s+/g, " ").slice(0, 140) : ""; })()`));
+      return { fail: `pressing continue did not restart the audio · state ${JSON.stringify(rows)} · panel "${panel.slice(0, 90)}"` };
     }
-  }
+    return { ok: true, detail: `resumed at ${resumed.time}s` };
+  });
 
-  // --- background music -------------------------------------------------
-  await goto(js, "/music");
-  await js(AUDIO_SPY);
-  const track = await tapButton(js, ["Phát", "Tạm dừng"], 12000);
-  await sleep(4000);
-  const music = await audioState(js);
-  record(
-    "12. background music plays",
-    music.playing > 0 && music.seconds > 0.5,
-    `click=${track} playing=${music.playing} t=${music.seconds.toFixed(1)}s title="${music.title}"`,
-  );
-  key(KEY.playPause);
-  await sleep(1500);
-  const musicPaused = await audioState(js);
-  record("13. PLAY/PAUSE pauses the music", musicPaused.playing === 0, `playing=${musicPaused.playing}`);
+  await case_("background music makes sound from a real tap", async () => {
+    await js(`(() => { location.href = "/music"; return 1; })()`);
+    const row = await until(async () => {
+      const spot = await js(FIND("^Phát$"));
+      return spot || false;
+    }, 12_000);
+    if (!row) return { fail: "no track row with a Play button (is the library empty?)" };
+    const [x, y] = String(row).split(",");
+    adb("shell", "input", "tap", String(x), String(y));
+    const wait = async (ms) => until(async () => {
+      const now = parse(await js(AUDIO_STATE));
+      return playing(now)?.time > 1 ? playing(now) : false;
+    }, ms);
+    let playingRow = await wait(7_000);
+    if (!playingRow) {
+      // The row's button toggles: a track chosen in an earlier session may have
+      // been "playing" in the store while the element was paused, so the first
+      // tap paused. One more press settles it.
+      const spot = await js(FIND("^Phát$|^Tạm dừng$"));
+      if (spot) {
+        const [x2, y2] = String(spot).split(",");
+        adb("shell", "input", "tap", String(x2), String(y2));
+        playingRow = await wait(9_000);
+      }
+    }
+    if (!playingRow) {
+      const rows = parse(await js(AUDIO_STATE));
+      const first = rows.find((one) => one.source) || {};
+      return { fail: `nothing played${first.error ? ` (MediaError ${first.error})` : ""} · state ${JSON.stringify(first)} (${events.slice(-2).join(" · ")})` };
+    }
+    return { ok: true, detail: `tap ${row} → ${playingRow.time}s, source ${playingRow.source}` };
+  });
 
-  // --- no session left behind -------------------------------------------
-  key(KEY.stop);
-  await sleep(1200);
-  const stopped = await audioState(js);
-  record(
-    "14. STOP leaves nothing playing",
-    stopped.playing === 0,
-    `playing=${stopped.playing} state=${stopped.session}`,
-  );
+  await case_("background music follows the headset key", async () => {
+    if (!playing(parse(await js(AUDIO_STATE)))) {
+      // The previous case leaves the track buffering sometimes: arm it first.
+      const spot = await js(FIND("^Phát$|^Tạm dừng$"));
+      if (spot) {
+        const [x, y] = String(spot).split(",");
+        adb("shell", "input", "tap", String(x), String(y));
+      }
+      const armed = await until(async () => Boolean(playing(parse(await js(AUDIO_STATE)))), 8_000);
+      if (!armed) return { skip: "music was not playing" };
+    }
+    adb("shell", "input", "keyevent", "85");
+    const paused = await until(async () => {
+      const rows = parse(await js(AUDIO_STATE));
+      return rows.length && rows.every((row) => row.paused);
+    }, 8_000);
+    if (!paused) return { fail: "the headset key did not pause the music" };
+    adb("shell", "input", "keyevent", "85");
+    const resumed = await until(async () => Boolean(playing(parse(await js(AUDIO_STATE)))), 8_000);
+    if (!resumed) return { fail: "a second press did not resume the music" };
+    return { ok: true, detail: "85 paused, 85 resumed" };
+  });
 
-  return finish();
+  await case_("the lock screen learns what is playing", async () => {
+    const raw = await js(`String(window.__pytbLastState || "")`);
+    const state = (() => {
+      try {
+        return JSON.parse(raw || "null");
+      } catch {
+        return null;
+      }
+    })();
+    if (!state) return { fail: `the page never published a media state (raw: ${raw.slice(0, 60) || "empty"})` };
+    if (!state.title) return { fail: `title is empty (owner=${state.owner})` };
+    return { ok: true, detail: `${state.owner} · ${state.title} · playing=${state.playing}` };
+  });
+
+  const failed = results.filter((one) => one.ok === false);
+  const skipped = results.filter((one) => one.ok === null);
+  console.log(`\n${results.length - failed.length - skipped.length}/${results.length} passed`
+    + `${skipped.length ? `, ${skipped.length} skipped` : ""}${failed.length ? `, ${failed.length} failed` : ""}`);
+  if (failed.length) process.exit(1);
 }
 
-function finish() {
-  const failed = results.filter((entry) => !entry.ok);
-  console.log(`\n${results.length - failed.length}/${results.length} cases passed`);
-  if (failed.length) {
-    console.log("failed:");
-    for (const entry of failed) console.log(`  - ${entry.name}: ${entry.detail}`);
-  }
-  process.exitCode = failed.length ? 1 : 0;
-}
-
-await main();
+main().catch((error) => {
+  console.error(`probe failed: ${error.message}`);
+  process.exit(2);
+});

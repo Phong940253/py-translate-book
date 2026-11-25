@@ -3,6 +3,7 @@ package com.pytb.reader;
 import android.view.KeyEvent;
 import android.view.View;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import androidx.annotation.NonNull;
@@ -52,6 +53,7 @@ public class MainActivity extends BridgeActivity {
             webView.addJavascriptInterface(new MediaBridge(), "PytbMedia");
             bridgeAdded = true;
         }
+        tuneWebView();
         installInsets();
         installMediaSession();
     }
@@ -71,6 +73,29 @@ public class MainActivity extends BridgeActivity {
             mediaSession = null;
         }
         super.onDestroy();
+    }
+
+    // ----------------------------------------------------------------- webview
+
+    /**
+     * Two settings the app cannot live without, set here because Capacitor's
+     * {@code allowMixedContent} did not take effect for media.
+     *
+     * <p>1. Mixed content. The shell is served from {@code https://localhost}
+     * and Flask answers on the LAN over {@code http://}, so every track URL is
+     * "insecure" from the page's point of view. Fetch/XHR got through (they are
+     * CORS-enabled), but {@code <audio src="http://…">} was blocked and reported
+     * {@code MEDIA_ERR_SRC_NOT_SUPPORTED} — the music looked like it started and
+     * stayed silent.
+     *
+     * <p>2. Autoplay. Read aloud runs chapter after chapter; without this every
+     * new chapter waited for a tap, which reads as "it stopped at the end".
+     */
+    private void tuneWebView() {
+        if (webView == null) return;
+        WebSettings settings = webView.getSettings();
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
     }
 
     // ---------------------------------------------------------------- insets

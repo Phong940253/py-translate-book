@@ -846,6 +846,21 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `frontend/tests/nav-mobile.e2e.mjs` đòi 5 mục cùng width/height/font-size/ô
   icon/toạ độ icon + nhãn; đưa reset ra ngoài layer là test đỏ ngay.
 
+- **App Android là *cross-site* với server LAN, nên mọi POST bị 403.** Bundle
+  chạy ở `https://localhost`, API ở `http://<lan>:5000`; `guards._same_origin_only`
+  thấy `Sec-Fetch-Site: cross-site` → **403**, trong khi GET vẫn 200 nên app trông
+  bình thường. Đó chính là "read aloud không có tiếng": `POST /api/tts/stream`.
+  Nay guard nhận đúng origin của app (`cors.APP_ORIGINS`) — **đừng** nới rộng
+  danh sách đó, và đừng thêm `*`.
+- **Trang https KHÔNG tải được `<audio src="http://…">`.** Chrome chặn hẳn và
+  phần tử báo `MediaError 4`; `allowMixedContent` của Capacitor không cứu media.
+  Nhạc nền vì thế tải file rồi phát `blob:` (`loadTrackSrc` trong
+  `music/audioPlayback.mjs`); reader đã dùng blob nên không bị.
+- **`tools/android/media_probe.mjs` phải chạy nền**, không pipe qua `tail`: `adb`
+  giữ fd của pipe nên lệnh trông như treo thêm ~2 phút dù script đã in xong
+  (đo: 14 s thật, 140 s khi pipe). `nohup … </dev/null >log 2>&1 & disown` rồi
+  `grep` log. Và **đừng chạy hai lượt song song** — chúng bấm lên cùng một máy.
+
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
 - HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng

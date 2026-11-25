@@ -5,25 +5,22 @@ Android": đọc aloud (TTS), nhạc nền (BGM), và nút bấm trên tai nghe 
 báo. Mỗi case ghi rõ cách làm, cách đo và kết quả mong đợi — để lần sau ai sửa
 phần audio cũng biết mình vừa làm hỏng cái gì.
 
-## 0. Vì sao ba thứ này khác trên Android
+## 0. Ba thứ đã từng chặn tiếng, và vì sao
 
-Đo trên WebView của app (emulator Pixel 6, Android 15), không phải suy đoán:
+Đọc và nhạc trên app **đã từng im lặng hoàn toàn** dù mọi request nhìn vẫn ổn.
+Ba nguyên nhân, cả ba đều đo được và đã sửa:
 
-| Thứ | Trên Chrome desktop | Trong WebView của app |
+| Triệu chứng | Nguyên nhân thật | Sửa ở đâu |
 |---|---|---|
-| `navigator.mediaSession` | có | **`undefined`** — WebView không có Media Session API |
-| Nút tai nghe (play/pause/next) | Chrome chuyển vào `mediaSession` action handler | **không tới trang**, vì app không có session nào để Android gửi tới |
-| `env(safe-area-inset-bottom)` | đúng inset | **luôn 0** — thanh tab/thanh đọc nằm dưới thanh điều hướng hệ thống |
-| `new Audio().play()` từ JS | bị chặn nếu không có user gesture | cũng bị chặn; chỉ chạm thật mới tính là gesture |
+| Bấm "Đọc chương" không có tiếng, panel không báo gì | Bundle app chạy ở `https://localhost`, API ở `http://<lan>:5000` → trình duyệt gắn `Sec-Fetch-Site: cross-site`, `guards._same_origin_only` trả **403** cho `POST /api/tts/stream` (mọi GET vẫn 200 nên app trông bình thường) | `webui/guards.py` nhận đúng origin của app (`cors.APP_ORIGINS`) |
+| Nhạc nền có thanh phát nhưng không ra tiếng | `<audio src="http://...">` trong trang `https://` bị Chrome **chặn hẳn** → `MediaError 4` (`SRC_NOT_SUPPORTED`); `allowMixedContent` của Capacitor không cứu được media | `MusicPlayer` tải file rồi phát `blob:` (`loadTrackSrc`) |
+| Bấm nút mà không có tiếng (khi test tự động) | `node.click()` qua DevTools **không phải user gesture**, `play()` bị từ chối | test phải `adb shell input tap` |
 
-Vì vậy app có một cầu nối native (`MainActivity` + `lib/androidBridge.mjs`):
-
-- `MediaSessionCompat` của app giữ metadata (`PytbMedia.setState(json)` do trang
-  gọi) và nhận nút tai nghe, rồi gọi `window.__pytbMediaKey(action)`.
-- Inset thật của cửa sổ được đo và ghi thành `--safe-top` / `--safe-bottom`.
-
-Nếu một case dưới đây fail, kiểm hai thứ trước: `window.PytbMedia` có tồn tại
-không, và `--android-insets` có khác rỗng không (xem §4).
+Ngoài ra, WebView **không có** `navigator.mediaSession` và **luôn trả 0** cho
+`env(safe-area-inset-*)`, nên app có cầu nối native (`MainActivity` +
+`lib/androidBridge.mjs`): `MediaSessionCompat` nhận nút tai nghe →
+`window.__pytbMediaKey(action)`, trang đẩy trạng thái sang bằng
+`PytbMedia.setState(json)`; inset thật ghi vào `--safe-top` / `--safe-bottom`.
 
 ## 1. Chuẩn bị
 
@@ -103,33 +100,36 @@ node tools/android/media_probe.mjs --port 9333        # in ra state gần nhất
 | 24 | Khoá màn hình khi đang nghe nhạc | Nhạc vẫn phát, thông báo hiện tên bài |
 | 25 | Vào reader khi nhạc đang phát | Nhạc không bị dừng, thanh nhạc vẫn ở đáy |
 
-## 5. Kiểm nhanh bằng script (phần tự động được)
+## 5. Phần tự động: `tools/android/media_probe.mjs`
+
+Chạy được 6 case, mỗi case in `PASS/FAIL/SKIP` kèm số đo, exit 0 chỉ khi không
+có FAIL. Mất **~40 s**; mọi lệnh adb/evaluate đều có deadline nên không bao giờ
+treo.
 
 ```bash
-node tools/android/media_probe.mjs \
-  --base http://10.0.2.2:5066 \
-  --book "F:\learning\py-translate-book\var\books\都重生了谁谈恋爱啊.epub.translated.epub" \
-  --chapter 340
+source /f/android/env.sh          # để có adb
+nohup node tools/android/media_probe.mjs   --base http://10.0.2.2:5066   --book "F:/learning/py-translate-book/var/books/都重生了谁谈恋爱啊.epub.translated.epub"   --chapter 340 </dev/null >/f/android/tmp/probe.log 2>&1 & disown
+sleep 40; grep -E "^(PASS|FAIL|SKIP)|passed" /f/android/tmp/probe.log
 ```
 
-Script in `PASS/FAIL/SKIP` cho từng case và exit 1 nếu có FAIL. Hiện nó tự kiểm
-được: cầu nối native có mặt (`window.PytbMedia`), inset hệ thống đã đo
-(`--android-insets`), chương mở được trong iframe, và nó **cố** bấm nút đọc bằng
-một lần chạm thật (`adb shell input tap`) rồi đo `currentTime` của phần tử audio.
+| Case | Đo cái gì |
+|---|---|
+| the chapter opens in the reader | iframe có > 5 đoạn, in ra tiêu đề chương |
+| read aloud makes sound from a real tap | mở panel, **chạm thật** vào nút play, chờ `currentTime > 1` |
+| pause and resume keep reading the same paragraph | tạm dừng → audio dừng hẳn → tiếp tục → chạy lại |
+| background music makes sound from a real tap | chạm thật vào nút Phát của một bài, chờ `currentTime > 1` |
+| background music follows the headset key | `keyevent 85` → dừng, `85` → phát tiếp |
+| the lock screen learns what is playing | `window.__pytbLastState` có tiêu đề + `playing` |
 
-Giới hạn đã biết (đừng mất thời gian đoán lại):
+Cách script nhìn thấy audio: reader tạo phần tử bằng `new Audio()` nên nó không
+nằm trong DOM — script cài spy qua `Page.addScriptToEvaluateOnNewDocument` trước
+khi trang nạp, rồi đọc cả spy lẫn `<audio>` trong DOM.
 
-- **Không có `navigator.mediaSession`** trong WebView, nên đừng chờ metadata qua
-  đường đó — dùng `PytbMedia.setState` (script đọc hộ).
-- **`node.click()` từ DevTools không phải user gesture**: audio sẽ không phát.
-  Vì thế script dùng `adb shell input tap` cho nút play.
-- Phần tử audio của reader do `new Audio()` tạo (không nằm trong DOM), nên script
-  ghi lại constructor để đo; nhạc nền thì nằm trong DOM (`<audio>`), script đọc cả hai.
-- Case 7/11–18 (khoá máy, nút tai nghe) nên **làm tay** theo bảng trên: WebView
-  bị đóng băng khi tắt màn hình nên `Runtime.evaluate` treo — script có deadline
-  12 s cho mỗi lần gọi.
-- **Khi một case treo, đừng chạy lại cả script không giới hạn**: mọi lệnh `adb`
-  và `Runtime.evaluate` đều có timeout, và script tự `SKIP` các case phụ thuộc.
+**Đừng chạy hai lượt cùng lúc** (hai tiến trình cùng bấm lên một máy): chúng giành
+nút của nhau và case pause/resume fail giả.
+
+Còn lại phải làm tay: khoá màn hình (case 7), tua/nhảy đoạn, tự sang chương,
+thông báo hệ thống — vì WebView đóng băng khi tắt màn hình nên CDP không trả lời.
 
 ## 6. Nếu fail thì đọc ở đâu
 

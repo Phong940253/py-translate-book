@@ -182,6 +182,26 @@ class SecurityPaths(unittest.TestCase):
                                       "Origin": "http://localhost"})
         self.assertEqual(r.status_code, 200)
 
+    def test_the_app_shell_may_write_from_its_own_origin(self):
+        """The Android bundle is served from https://localhost, so its writes are
+        cross-site by the browser's own rules (Sec-Fetch-Site: cross-site, Origin
+        host != Host). Read aloud is a POST; refusing it made the app look fine
+        until you pressed play."""
+        shell = {"Sec-Fetch-Site": "cross-site",
+                 "Origin": "https://localhost",
+                 "Host": "192.168.1.96:5000"}
+        r = self.client.post("/api/tts/cache/stop", headers=shell)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(r.headers.get("Access-Control-Allow-Origin"), "https://localhost")
+        # Everything else is still refused, including a page that merely claims
+        # to be local.
+        self.assertEqual(self.client.post("/api/tts/cache/stop", headers={
+            **shell, "Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/tts/cache/stop", headers={
+            **shell, "Origin": "https://localhost.evil.example"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/tts/cache/stop", headers={
+            **shell, "Origin": "http://10.0.2.2:5000"}).status_code, 403)
+
     def test_reads_are_never_blocked_by_the_origin_check(self):
         self.assertEqual(self.client.get("/api/jobs").status_code, 200)
 

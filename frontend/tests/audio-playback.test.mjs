@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const source = await import("../src/features/music/audioPlayback.mjs");
+const base = await import("../src/lib/apiBase.mjs");
 
 test("does not start before the user requested playback", () => {
   assert.equal(source.canStartPlayback(false, "a", "a", 4), false);
@@ -172,4 +173,34 @@ test("stalled media retries while the user is still playing", async () => {
   audio.emit("stalled");
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(audio.playCalls, 2);
+});
+
+test("a track URL points at the server, not at the app shell's own origin", () => {
+  // The Android shell serves the bundle from https://localhost, so the relative
+  // path a track carries resolved to Capacitor's asset server: the element got
+  // a 206 with foreign bytes and failed with MEDIA_ERR_SRC_NOT_SUPPORTED (4).
+  base.setApiBase("http://192.168.1.96:5000");
+  try {
+    assert.equal(source.trackSource("/api/music/file/abc"), "http://192.168.1.96:5000/api/music/file/abc");
+    assert.equal(source.trackNeedsCors(), true);
+    assert.equal(source.trackSource("https://cdn.example/song.mp3"), "https://cdn.example/song.mp3");
+  } finally {
+    base.setApiBase("");
+  }
+  assert.equal(source.trackSource("/api/music/file/abc"), "/api/music/file/abc");
+  assert.equal(source.trackNeedsCors(), false);
+});
+
+test("the app shell downloads a track instead of handing the element an http URL", () => {
+  // Measured on the emulator: with an http src the element answered
+  // MEDIA_ERR_SRC_NOT_SUPPORTED (4) and the music never made a sound, because a
+  // page on https://localhost may not load http media.
+  base.setApiBase("http://192.168.1.96:5000");
+  try {
+    assert.equal(source.trackLoadKind(), "fetch");
+    assert.equal(source.trackSource("/api/music/file/abc"), "http://192.168.1.96:5000/api/music/file/abc");
+  } finally {
+    base.setApiBase("");
+  }
+  assert.equal(source.trackLoadKind(), "direct");
 });

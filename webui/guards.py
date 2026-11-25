@@ -54,6 +54,7 @@ from werkzeug.serving import WSGIRequestHandler
 import pytb.runner as core_runner
 from translator import paths
 import webui.config_schema as config_schema
+from webui.cors import APP_ORIGINS
 from pytb.registry import JobRegistry, LOG_TAIL_LINES
 from pytb.config import load_config, mask_config, save_config_text, save_config_dict
 from webui import books as book_store
@@ -216,14 +217,23 @@ def _same_origin_only():
     reader visits can submit a form to http://<lan-ip>:5000/api/tts/cache/clear
     from the reader's own browser. Sec-Fetch-Site is sent by every current
     browser; when it is absent (curl, tests, old browsers) we stay compatible.
+
+    The Android app is the exception and must be: it serves its own bundle from
+    ``https://localhost`` and talks to Flask on the LAN address, so the browser
+    labels every one of its writes ``cross-site``. Only the origins in
+    ``cors.APP_ORIGINS`` get that pass — the same short list CORS already
+    answers, which no website on the internet can forge. Without it the app
+    could read a book and never play it: ``POST /api/tts/stream`` (read aloud)
+    and the music controls answered 403 while every GET looked healthy.
     """
     if request.method not in _UNSAFE_METHODS:
         return
-    site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
-    if site and site not in ("same-origin", "none"):
-        abort(403, description="cross-site request refused")
     origin = (request.headers.get("Origin") or "").strip()
-    if origin and origin != "null":
+    from_shell = origin in APP_ORIGINS
+    site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if site and site not in ("same-origin", "none") and not from_shell:
+        abort(403, description="cross-site request refused")
+    if origin and origin != "null" and not from_shell:
         origin_host = urllib.parse.urlsplit(origin).netloc.lower()
         if origin_host and origin_host != (request.headers.get("Host") or "").lower():
             abort(403, description="cross-origin request refused")

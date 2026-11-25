@@ -6,7 +6,7 @@ import { SleepTimerButton } from "./SleepTimerButton";
 import { formatDuration, getMusic } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { currentTrack, usePlayerStore } from "./playerStore";
-import { clampVolume, createPlaybackSession, playbackEndAction, shouldResetPendingPlayback } from "./audioPlayback.mjs";
+import { clampVolume, createPlaybackSession, loadTrackSrc, playbackEndAction, releaseTrackSrc, shouldResetPendingPlayback, trackNeedsCors } from "./audioPlayback.mjs";
 import { claimMediaOwner, installMediaToggle, registerMediaSource } from "../mediaController.mjs";
 import { createBackgroundAudioRouter } from "./backgroundAudio.mjs";
 import { t } from "../../lib/i18n";
@@ -152,28 +152,43 @@ export function MusicPlayer() {
         playbackSession.current?.stop();
       }
       audio.dataset.trackId = track.id;
-      audio.src = track.url;
+      if (trackNeedsCors()) audio.crossOrigin = "anonymous";
       audioRouter.current?.setVolume(0);
-      audio.load();
       const restored = Math.min(positions[track.id] || 0, track.duration || Number.MAX_SAFE_INTEGER);
-      const restorePosition = () => {
-        if (audio.dataset.trackId === track.id && restored > 0) {
-          audio.currentTime = restored;
-        }
-      };
-      audio.addEventListener("loadedmetadata", restorePosition, { once: true });
       setPosition(restored);
       setDuration(0);
       const fade = fadeToken.current;
-      const started = performance.now();
-      const fadeIn = (now: number) => {
-        const progress = Math.min(1, Math.max(0, (now - started) / 400));
-        if (fade === fadeToken.current && audio.dataset.trackId === track.id) {
-          audioRouter.current?.setVolume(clampVolume(outVolume * progress));
+      // The app shell downloads first (`loadTrackSrc`): a page served over https
+      // cannot load an http media element at all. A browser gets the URL back
+      // unchanged and streams as before.
+      loadTrackSrc(track.url).then((src) => {
+        if (audio.dataset.trackId !== track.id || fade !== fadeToken.current) {
+          releaseTrackSrc(src);
+          return;
         }
-        if (progress < 1 && fade === fadeToken.current) requestAnimationFrame(fadeIn);
-      };
-      requestAnimationFrame(fadeIn);
+        releaseTrackSrc(audio.dataset.blobSrc || null);
+        if (src.startsWith("blob:")) audio.dataset.blobSrc = src;
+        else delete audio.dataset.blobSrc;
+        audio.src = src;
+        audio.load();
+        const restorePosition = () => {
+          if (audio.dataset.trackId === track.id && restored > 0) {
+            audio.currentTime = restored;
+          }
+        };
+        audio.addEventListener("loadedmetadata", restorePosition, { once: true });
+        const started = performance.now();
+        const fadeIn = (now: number) => {
+          const progress = Math.min(1, Math.max(0, (now - started) / 400));
+          if (fade === fadeToken.current && audio.dataset.trackId === track.id) {
+            audioRouter.current?.setVolume(clampVolume(outVolume * progress));
+          }
+          if (progress < 1 && fade === fadeToken.current) requestAnimationFrame(fadeIn);
+        };
+        requestAnimationFrame(fadeIn);
+      }).catch(() => {
+        // A failed download leaves the player idle; the row still shows Play.
+      });
     }
   }, [track, positions]);
 
