@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, RotateCcw, Server } from "lucide-react";
 
-import { apiBase, normalizeBase, saveApiBase } from "../../lib/apiBase.mjs";
+import { apiBase, defaultBase, saveApiBase } from "../../lib/apiBase.mjs";
 import { t } from "../../lib/i18n";
 
 /**
@@ -35,7 +35,7 @@ export function ServerCard() {
         <div>
           <h2 className="text-base font-semibold text-ink">{t("Máy chủ")}</h2>
           <p className="text-sm text-muted">
-            {t("Để trống khi mở app từ chính máy chủ. Ứng dụng Android cần địa chỉ của máy tính chạy bản dịch.")}
+            {t("Địa chỉ máy tính chạy bản dịch. Trong app Android, mặc định là máy chủ ở nhà — đổi ở đây nếu router cấp IP khác.")}
           </p>
         </div>
       </div>
@@ -56,7 +56,7 @@ export function ServerCard() {
         <button
           className="focus-ring flex items-center justify-center gap-2 rounded-xl border border-line px-4 py-2 text-sm text-muted hover:text-ink"
           onClick={() => commit("")}
-          title={normalizeBase(value) || t("Dùng máy chủ đang mở trang")}
+          title={defaultBase() || t("Dùng máy chủ đang mở trang")}
         >
           <RotateCcw className="h-4 w-4" />
           {t("Mặc định")}

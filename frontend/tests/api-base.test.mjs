@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   apiBase,
+  defaultBase,
   apiUrl,
   isNative,
   needsServer,
@@ -50,15 +51,39 @@ test("the saved base is read back when nothing overrides it", () => {
   delete globalThis.localStorage;
 });
 
-test("the app shell asks for a server, the browser never does", () => {
+test("the app shell falls back to the home server, the browser stays same-origin", () => {
   setApiBase("");
   assert.equal(isNative(), false);
+  assert.equal(defaultBase(), "");
+  assert.equal(apiBase(), "");
   assert.equal(needsServer(), false);
+
   globalThis.window = { Capacitor: { isNativePlatform: () => true } };
   assert.equal(isNative(), true);
-  assert.equal(needsServer(), true);
-  setApiBase("192.168.1.96:5000");
+  assert.equal(defaultBase(), "http://192.168.1.96:5000");
+  // A fresh install already knows where the server is: no settings detour.
+  assert.equal(apiBase(), "http://192.168.1.96:5000");
+  assert.equal(apiUrl("/api/jobs"), "http://192.168.1.96:5000/api/jobs");
   assert.equal(needsServer(), false);
-  setApiBase("");
   delete globalThis.window;
+  setApiBase("");
+});
+
+test("an address saved in Settings wins over the shipped default", () => {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+  };
+  globalThis.window = { Capacitor: { isNativePlatform: () => true } };
+  setApiBase("");                       // no override: read the stored value
+  assert.equal(apiBase(), "http://192.168.1.96:5000");
+  saveApiBase("192.168.1.50:5000");
+  assert.equal(apiBase(), "http://192.168.1.50:5000");
+  // "Mặc định" clears the saved address and lands on the shipped default.
+  saveApiBase("");
+  assert.equal(apiBase(), "http://192.168.1.96:5000");
+  delete globalThis.window;
+  delete globalThis.localStorage;
+  setApiBase("");
 });

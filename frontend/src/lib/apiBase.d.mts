@@ -1,4 +1,6 @@
 export declare const BASE_KEY: string;
+export declare const NATIVE_DEFAULT_BASE: string;
+export declare function defaultBase(): string;
 export declare function normalizeBase(value: string | null | undefined): string;
 export declare function setApiBase(value: string | null | undefined): string;
 export declare function apiBase(): string;

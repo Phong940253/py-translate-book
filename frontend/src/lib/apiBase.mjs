@@ -8,6 +8,13 @@
 
 export const BASE_KEY = "pytb.apiBase";
 
+/** The machine that runs the translation server. It has a static address on
+    the home network, so the Android app can talk to it out of the box; a
+    different address can still be saved in Settings. Applied only inside the
+    app shell — the browser build must keep calling its own origin, or a
+    laptop opening the LAN build would start proxying through this IP. */
+export const NATIVE_DEFAULT_BASE = "http://192.168.1.96:5000";
+
 let override = null;
 
 /** Accept "192.168.1.96:5000", "http://host:5000/", "" — return a base URL
@@ -31,17 +38,24 @@ export function setApiBase(value) {
   return override;
 }
 
-/** The stored server address, or "" when this is the same-origin build. */
+/** Where the app goes when no address was saved: the home server inside the
+    app shell, its own origin in a browser. */
+export function defaultBase() {
+  return isNative() ? NATIVE_DEFAULT_BASE : "";
+}
+
+/** The stored server address, else the build's default; "" means same-origin. */
 export function apiBase() {
-  if (override !== null) return override;
+  if (override !== null) return override || defaultBase();
   try {
     if (typeof localStorage !== "undefined") {
-      return normalizeBase(localStorage.getItem(BASE_KEY) || "");
+      const stored = normalizeBase(localStorage.getItem(BASE_KEY) || "");
+      if (stored) return stored;
     }
   } catch {
-    // private mode / quota: fall through to same-origin
+    // private mode / quota: fall through to the default
   }
-  return "";
+  return defaultBase();
 }
 
 export function saveApiBase(value) {

@@ -194,7 +194,17 @@ curl -s http://127.0.0.1:9333/json      # page + service_worker target
 `iframe.contentDocument`; target `service_worker` là chỗ chứng minh "worker có
 fetch được server hay không".
 
-5. **Phải có *đường vào* khi không có mạng.** Bản đầu tiên chỉ có cache: lưới
+5. **Địa chỉ máy chủ mặc định nằm trong bundle app.** Máy này đã có IP tĩnh
+   (`192.168.1.96`, server ở cổng 5000) nên `apiBase.mjs` xuất
+   `NATIVE_DEFAULT_BASE = "http://192.168.1.96:5000"`; cài mới là app vào thẳng
+   thư viện, **không** còn màn "chọn máy chủ" (`ServerGate` thành lưới an toàn,
+   không chạy). Địa chỉ lưu trong Settings vẫn thắng, nút "Mặc định" xoá địa chỉ
+   đã lưu và quay về giá trị này. Mặc định **chỉ áp dụng trong app**
+   (`isNative()`), bản web vẫn same-origin — nếu bake vào cả bundle web thì một
+   laptop mở bản LAN sẽ đi vòng qua IP này. Test: `frontend/tests/api-base.test.mjs`
+   ("the app shell falls back to the home server").
+
+6. **Phải có *đường vào* khi không có mạng.** Bản đầu tiên chỉ có cache: lưới
    thư viện gọi `/api/library/items?…` (URL có query, **không** nằm trong bản
    tải về — downloader chỉ lưu `/api/library` cũ) nên mất mạng là lưới **rỗng**,
    còn hộp "Bản ngoại tuyến" chỉ có nút Xoá. Người dùng thấy đúng như vậy:
