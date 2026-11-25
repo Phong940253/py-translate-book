@@ -358,6 +358,23 @@ walk store.
   không cứu được, phải đóng bớt process (server 5000 giữ ~4,5 GB) hoặc tăng
   pagefile. `TTSEngine.ensure_warm()` trả về **ngay** (load ở thread nền) nên phải
   chờ `state == "ready"` trước `start_cache`, nếu không: `tts not ready (state=loading)`.
+- **Một take bị cắt giữa từ chỉ được sửa bằng *cả hai*: retry đủ và render lại
+  cache cũ.** `render_piece` retry `_TAKE_RETRIES = 2` lần khi take ngắn bất
+  thường hoặc kết thúc lúc vẫn còn to (`_ends_abruptly`), và **giữ take dài nhất
+  không lặp chữ** kể cả khi take đó vẫn bị cắt — bản một-lần-retry vẫn để lại
+  ~1 mẩu cắt/chương trong bundle (đo trên 都重生了谁谈恋爱啊: 228 chương render bằng
+  luật cũ vẫn còn 217 mẩu). Triệu chứng người dùng nghe: "Ngày mười bảy tháng"
+  (mất "6"), "… phòng hai" (mất "trăm lẻ tám") — take cũ 0,80 s / 1,20 s trong khi
+  render lại là 1,36 s / 2,08 s.
+- **Đừng quét "mẩu bị cắt" trong bundle bằng đuôi im lặng.** Mẩu trong bundle
+  *luôn* kết thúc ở chỗ còn tiếng (bundle ghép các mẩu sát nhau, chỉ chênh ~0,06 s
+  padding/paragraph), nên đo peak 80 ms cuối của file bundle báo ~57 % số mẩu là
+  "cắt" — kể cả chương vừa render bằng code mới. `_ends_abruptly` chỉ đúng với
+  **một take vừa render**. Muốn tìm mẩu cắt trong cache: so **thời lượng** với nhịp
+  đọc, và chỉ tin chỗ có số — mẩu chứa chữ số mà < 0,19 s/âm tiết là nghi vấn
+  (`tools/tts/scan_cut_pieces.py` dùng sàn 0,10 nên bỏ sót đúng nhóm này; quét
+  theo chữ số trên sách này ra 193 chương / 258 mẩu). Sửa thì phải xoá bundle của
+  chương rồi render lại, không sửa được từng mẩu tại chỗ.
 - **Có account không có nghĩa là mở cổng.** `guards._lan_only` chỉ cho request
   ngoài LAN khi `WEBUI_PUBLIC=1` hoặc `PYTB_ALLOW_REMOTE=1`; mặc định vẫn 403 cho
   mọi path (kể cả `/health`). Từng làm sai: cho phép ngoài LAN ngay khi
@@ -758,7 +775,7 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `VoicesPage-*.js`
   chỉ **10,06 / 3,88 gzip** vì route lazy; `motion-features-*.js` 101,03 /
   **34,35 gzip** (deferred).
-- Test: **731 OK, 1 skip**. Frontend: **137 unit OK**, `tsc` + `vite build` sạch,
+- Test: **734 OK, 1 skip**. Frontend: **137 unit OK**, `tsc` + `vite build` sạch,
   e2e **90 test / 87 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,

@@ -24,6 +24,37 @@ from .split import (
 )
 
 
+# A cut take is re-rendered this many times. One was not enough: measured over
+# 都重生了谁谈恋爱啊 (524 cached chapters), chapters rendered with the single-retry
+# rule still carried ~1 cut piece each, because the retry often lands on another
+# clipped take and the rule then kept the first clipped one.
+_TAKE_RETRIES = 2
+
+
+def _longer_take_after_a_cut(tts, part: str, voice, sr: float, wav, secs: float):
+    """Re-render a take that stopped early and return the best of the takes.
+
+    The longest take that does not repeat the text wins: a take that is still
+    clipped but longer holds more of the sentence, which is what the reader
+    misses ("… phòng hai" for "… phòng hai trăm lẻ tám").
+    """
+    best, best_secs = wav, secs
+    for _attempt in range(_TAKE_RETRIES):
+        alt = _infer_with_cap(tts, part, voice, None)
+        alt_sec = float(len(alt)) / sr
+        if alt_sec <= best_secs or _suspects_extra_copy(part, alt_sec):
+            continue
+        best, best_secs = alt, alt_sec
+        if _take_is_whole(part, alt, sr):
+            break
+    if best is not wav:
+        logging.info(
+            "TTS: piece cut at %.2fs (%.2f s/syllable) - re-rendered to %.2fs: %r",
+            secs, secs / max(_spoken_units(part), 1), best_secs, part[:60],
+        )
+    return best
+
+
 def render_piece(part: str, voice, tts, sr: float, lock, cache_get, cache_put):
     """Synthesize one split piece → audio samples (list/ndarray).
 
@@ -67,19 +98,8 @@ def render_piece(part: str, voice, tts, sr: float, lock, cache_get, cache_put):
             elif _suspiciously_short(part, secs) or _ends_abruptly(wav, sr):
                 # The model bailed out early. Nothing above fires for a take
                 # that is too SHORT, so without this the clipped audio is
-                # cached and the reader loses the end of the sentence for
-                # good. One plain re-render; keep it only when it is longer
-                # and ends on a silence tail.
-                alt = _infer_with_cap(tts, part, voice, None)
-                alt_sec = float(len(alt)) / sr
-                if alt_sec > secs and _take_is_whole(part, alt, sr):
-                    logging.info(
-                        "TTS: piece cut at %.2fs (%.2f s/syllable) - "
-                        "re-rendered to %.2fs: %r",
-                        secs, secs / max(_spoken_units(part), 1), alt_sec,
-                        part[:60],
-                    )
-                    wav = alt
+                # cached and the reader loses the end of the sentence for good.
+                wav = _longer_take_after_a_cut(tts, part, voice, sr, wav, secs)
     if wav is None:
         # Nothing to pronounce ("……", Chinese, lone "?") → a proportional
         # pause instead of letting the model invent speech. Never cached:

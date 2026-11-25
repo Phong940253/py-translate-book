@@ -612,6 +612,96 @@ class TtsStreamTests(WebUITestCase):
         self.assertEqual(stub.calls, [None, None])   # one plain re-render
         self.assertEqual(wav, reader._to_wav([whole], 48000))
 
+    def test_a_clipped_retry_is_retried_again(self):
+        """One retry is not enough: the second take is often clipped too.
+
+        Measured on 都重生了谁谈恋爱啊 after the single-retry rule shipped: ~1 cut
+        piece per chapter still ended up in the bundle, because the retry came
+        back clipped and the old code kept the *first* clipped take.
+        """
+        from webui import reader
+
+        piece = "“Giang Cần tới phòng 208,”"
+        takes = [_tone_take(1.20, tail=0.002),   # clipped, mid number
+                 _tone_take(1.70, tail=0.002),   # clipped again
+                 _tone_take(2.20, tail=0.40)]    # whole
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                return takes[min(len(self.calls), len(takes)) - 1]
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(len(stub.calls), 3, "the clipped retry is rendered again")
+        self.assertEqual(wav, reader._to_wav([takes[2]], 48000))
+
+    def test_when_every_retry_is_clipped_the_longest_take_wins(self):
+        """More of the sentence beats less of it: never cache the short cut."""
+        from webui import reader
+
+        piece = "“Ngày 17 tháng 6,”"
+        takes = [_tone_take(0.80, tail=0.002), _tone_take(1.60, tail=0.002)]
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                return takes[min(len(self.calls), len(takes)) - 1]
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(len(stub.calls), 3)          # two retries, then stop
+        self.assertEqual(wav, reader._to_wav([takes[1]], 48000))
+
+    def test_a_clipped_take_never_gets_shorter(self):
+        """A retry that comes back shorter is not an improvement."""
+        from webui import reader
+
+        piece = "“Giang Cần tới phòng 208,”"
+        takes = [_tone_take(2.00, tail=0.002), _tone_take(1.10, tail=0.002)]
+
+        class _Stub:
+            sample_rate = 48000
+
+            def __init__(self):
+                self.calls = []
+
+            def infer(self, text, voice=None, max_new_frames=None):
+                self.calls.append(max_new_frames)
+                return takes[min(len(self.calls), len(takes)) - 1]
+
+        eng = reader.TTSEngine()
+        stub = _Stub()
+        eng._tts = stub
+        eng.state = "ready"
+        eng.default_voice = "Hải Đăng"
+        eng.voices = [{"id": "Hải Đăng", "label": "Hải Đăng"}]
+
+        wav, _segs = eng.synthesize(piece, voice="Hải Đăng")
+        self.assertEqual(wav, reader._to_wav([takes[0]], 48000))
+
     def test_ends_abruptly_needs_a_finished_silence_tail(self):
         from webui import reader
 
