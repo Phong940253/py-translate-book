@@ -367,3 +367,24 @@ P2–P4 mới là phần chống freeze.
 Chưa đo trên máy thật (máy này không có điện thoại): cách đo khi cần là
 `adb shell dumpsys batterystats --reset`, nghe 30 phút tắt màn hình, so với
 30 phút chỉ nghe nhạc và 30 phút đọc màn hình sáng.
+
+## Tô sáng không được "xoá trước, vẽ sau"
+
+Ba đường có thể lấy mất dấu tô sáng rồi không đặt lại gì — trên điện thoại người
+dùng thấy đúng hiện tượng "background lúc hiện lúc không":
+
+1. `highlightParagraph()` (band `--tts-active`) xoá **mọi** `.rd-tts-active` rồi
+   mới `if (!element) return`. Thiếu element ⇒ band mất cho tới đoạn kế tiếp.
+2. `highlightSentence()` xoá `.rd-tts-sent` rồi mới dựng range. `rangeForSpan()`
+   trả `null` (offset của bundle cũ so với text mới) ⇒ dấu câu biến mất.
+3. `playBlob()` gắn `timeupdate` cho từng blob và chỉ gỡ khi blob kết thúc. Blob
+   bị bỏ rơi (đổi phiên, element mất `src` trong lúc pause) không bao giờ nhận
+   `ended` ⇒ listener cũ vẫn vẽ, xen kẽ với listener mới.
+
+Luật hiện tại: **không dựng được đích thì giữ nguyên dấu cũ**; và **chỉ một bộ vẽ
+sống tại một thời điểm** (`painterRef` + `takeOverPainting` trong
+`useChapterBundle.ts`, bỏ qua khi `pausedRef` hoặc token đã đổi).
+
+Đo trên emulator (`sample` mỗi frame, 24 s): 0 khung mất dấu, 0 lần band đổi
+trạng thái, 11 câu đi đúng thứ tự. Test giữ luật:
+`frontend/tests/reader-tts-highlight-flicker.e2e.mjs`.

@@ -52,7 +52,7 @@ def _load_uc():
 
 
 BASE = "https://www.69shuba.com"
-CHROME_MAJOR = 157  # matches the installed Chrome; bump when Chrome updates
+CHROME_MAJOR = 158  # matches the installed Chrome; bump when Chrome updates
 
 # Fetch the raw bytes in the page context and hand them back base64-encoded:
 # chapter pages are gbk, and fetch().text() would decode them as utf-8.
