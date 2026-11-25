@@ -69,6 +69,26 @@ export function useChapterBundle({
   // chapter answers 409 and stays `null` until the next attempt.
   const bundleRef = useRef<{ key: string; meta: ChapterAudioMeta | null }>({ key: "", meta: null });
 
+  /* Only the newest playback may paint the highlight.
+   *
+   * Both players attach a `timeupdate` (or a frame pump) that calls
+   * `highlightSentence`, and each one paints *its own* segment. A sentence blob
+   * whose promise is abandoned — the loop returned early because the token
+   * changed, the element got a new `src` before `ended` could fire — keeps its
+   * listener forever: `ended` never arrives for a source that is no longer
+   * loaded, so nothing removes it. Two live painters then alternate paragraph
+   * A / paragraph B on every tick, which is what "the highlight blinks on and
+   * off" looks like on a phone, where the streaming path runs a blob per
+   * sentence and leaves more of them behind.
+   *
+   * So a new playback first disconnects whatever was painting before it.
+   */
+  const painterRef = useRef<(() => void) | null>(null);
+  const takeOverPainting = useCallback((stop: () => void) => {
+    painterRef.current?.();
+    painterRef.current = stop;
+  }, []);
+
   /** Forget the cached timing so the next press asks the server again. */
   const forgetBundle = useCallback(() => {
     bundleRef.current = { key: "", meta: null };
@@ -83,9 +103,18 @@ export function useChapterBundle({
           return;
         }
         const frameDoc = frameRef.current?.contentDocument || null;
+        // The session this blob belongs to. A later press bumps the token and
+        // this listener must let go instead of painting into the new session.
+        const run = tokenRef.current;
         let lastSeg = -1;
         const onTime = () => {
-          if (!segs.length) return;
+          // A paused element whose resource was swapped still reports a
+          // position; painting it would move the card without the voice.
+          if (!segs.length || pausedRef.current) return;
+          if (run !== tokenRef.current) {
+            detach();
+            return;
+          }
           const now = audio.currentTime;
           let active = 0;
           for (let index = 0; index < segs.length; index += 1) {
@@ -97,17 +126,20 @@ export function useChapterBundle({
           const seg = segs[active];
           if (seg) highlightSentence(frameDoc, element, seg[0], seg[1]);
         };
-        const finish = () => {
+        const detach = () => {
           audio.removeEventListener("timeupdate", onTime);
           audio.removeEventListener("ended", finish);
           audio.removeEventListener("error", fail);
+          if (painterRef.current === detach) painterRef.current = null;
+        };
+        takeOverPainting(detach);
+        const finish = () => {
+          detach();
           if (playResolveRef.current === finish) playResolveRef.current = null;
           resolve();
         };
         const fail = () => {
-          audio.removeEventListener("timeupdate", onTime);
-          audio.removeEventListener("ended", finish);
-          audio.removeEventListener("error", fail);
+          detach();
           if (playResolveRef.current === fail) playResolveRef.current = null;
           reject(new Error("Không phát được đoạn TTS."));
         };
@@ -123,7 +155,7 @@ export function useChapterBundle({
           void audio.play().catch(fail);
         }
       }),
-    [frameRef, setCurrentItem],
+    [frameRef, pausedRef, setCurrentItem, takeOverPainting, tokenRef],
   );
 
   /**
@@ -282,7 +314,9 @@ export function useChapterBundle({
           audio.removeEventListener("ended", onEnded);
           audio.removeEventListener("error", onError);
           if (playResolveRef.current === interrupted) playResolveRef.current = null;
+          if (painterRef.current === cleanup) painterRef.current = null;
         };
+        takeOverPainting(cleanup);
         const onEnded = () => {
           cleanup();
           resolve("ended");
@@ -350,7 +384,7 @@ export function useChapterBundle({
         // inside the whole chapter.
         audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
       }),
-    [blocksRef, frameRef, path, setCurrentItem, setCurrentPart],
+    [blocksRef, frameRef, path, setCurrentItem, setCurrentPart, takeOverPainting],
   );
 
   return { bundleRef, loadBundle, playBundle, playBlob, forgetBundle };

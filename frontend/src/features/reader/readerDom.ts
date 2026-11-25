@@ -184,11 +184,13 @@ export function clearMarks(doc: Document | null | undefined, className: string) 
 }
 
 export function highlightParagraph(doc: Document | null | undefined, element: HTMLElement | null, scroll = true) {
-  if (!doc) return;
+  if (!doc || !element) return;
+  // Only move the band once there is somewhere to put it: clearing first and
+  // then bailing out on a missing element left the chapter with no band at all
+  // until the next paragraph — the background that "appears and disappears".
   for (const active of Array.from(doc.querySelectorAll<HTMLElement>(".rd-tts-active"))) {
-    active.classList.remove("rd-tts-active");
+    if (active !== element) active.classList.remove("rd-tts-active");
   }
-  if (!element) return;
   element.classList.add("rd-tts-active");
   if (scroll) {
     try {
@@ -201,8 +203,14 @@ export function highlightParagraph(doc: Document | null | undefined, element: HT
 
 export function highlightSentence(doc: Document | null | undefined, element: HTMLElement | null, start: number, end: number) {
   if (!doc) return;
+  // Paint first, then drop the previous mark. Clearing up front and then
+  // failing to build a range (no element for the item, a span that lands
+  // outside the paragraph) removed the highlight and left nothing in its
+  // place: the sentence looked like it was blinking off for a second.
+  if (!element || !rangeForSpan(element, start, end)) return;
   clearMarks(doc, "rd-tts-sent");
-  if (!element) return;
+  // Rebuilt on the cleaned block: unwrapping the previous mark moved text
+  // nodes, so the range from the probe above may no longer point at them.
   const range = rangeForSpan(element, start, end);
   if (range) wrapRange(range, "rd-tts-sent");
 }

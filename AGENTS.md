@@ -698,6 +698,21 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   *trước* khi gán `src` (hoặc trước `loadedmetadata` của nguồn mới) thì mọi chương
   phát ở 1× dù setting là 1,5× — `playBundle` đặt lại rate trong `begin`, và
   `setRate` cập nhật cả `defaultPlaybackRate`.
+- **Tô sáng phải vẽ *trước*, xoá *sau*.** `highlightParagraph` xoá mọi
+  `.rd-tts-active` rồi mới `if (!element) return` — mất element thì cả band lẫn
+  dấu câu biến mất cho tới đoạn kế tiếp (triệu chứng "background lúc hiện lúc
+  không"). `highlightSentence` cũng từng thế với `rangeForSpan` trả null. Cả hai
+  nay: không dựng được đích thì **giữ nguyên dấu cũ**, không xoá.
+- **Chỉ một bộ vẽ tô sáng sống tại một thời điểm.** `playBlob` gắn `timeupdate`
+  lên element; blob bị bỏ rơi (đổi phiên, element mất `src` trước `ended`) không
+  bao giờ nhận `ended` nên listener ở lại mãi. `useChapterBundle` giữ
+  `painterRef`: phiên mới `takeOverPainting(detach)` trước khi vẽ, `onTime` bỏ
+  qua khi `pausedRef` hoặc khi `run !== tokenRef.current`
+  (`frontend/tests/reader-tts-highlight-flicker.e2e.mjs`).
+- **"Khung hình không còn tô sáng" trong probe Playwright có thể là *audio dừng*,
+  không phải blink**: `route.fulfill` không phục vụ Range request nên element
+  chết sau vài giây buffer đầu. Kiểm `st=playing` trong dòng `?ttsdebug=1` trước
+  khi kết luận.
 - **Card highlight đặt theo *byte*, không theo sample.** `meta.items[]` mang
   `bstart`/`blen` (offset trong chính file đang phát) và reader tìm đoạn bằng
   `currentTime / duration * bytes`; `start`/`dur` chỉ là ước lượng từ manifest và
