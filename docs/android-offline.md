@@ -194,10 +194,21 @@ curl -s http://127.0.0.1:9333/json      # page + service_worker target
 `iframe.contentDocument`; target `service_worker` là chỗ chứng minh "worker có
 fetch được server hay không".
 
+5. **Phải có *đường vào* khi không có mạng.** Bản đầu tiên chỉ có cache: lưới
+   thư viện gọi `/api/library/items?…` (URL có query, **không** nằm trong bản
+   tải về — downloader chỉ lưu `/api/library` cũ) nên mất mạng là lưới **rỗng**,
+   còn hộp "Bản ngoại tuyến" chỉ có nút Xoá. Người dùng thấy đúng như vậy:
+   "tải xong tắt wifi thì không thấy chỗ để đọc". Nay: khi query lỗi, thư viện
+   hiện **kệ sách đã tải** (`data-testid="offline-shelf"`, mỗi thẻ có nút Đọc →
+   `readerHrefFor(path)`), và mỗi dòng trong hộp ngoại tuyến cũng có nút Đọc.
+   Không lưu URL danh sách vào cache: query/filter/trang đổi thì khoá đổi theo.
+   Test: `frontend/tests/library-offline-shelf.e2e.mjs` (2).
+
 **Đã kiểm offline thật trong emulator**: bật máy bay (`adb shell svc wifi disable;
 svc data disable`, `ping 10.0.2.2` → *Network is unreachable*), tắt hẳn server, rồi
-mở lại app → sách đã tải hiện đủ: chương 344, **74 đoạn**, frame `srcdoc`, thanh
-tiêu đề đúng ("Dữ hổ mưu bì"). Cache sau một lần tải sách 768 chương:
+mở lại app → thư viện hiện kệ "Đọc sách đã tải" (2 sách), bấm **Đọc** ở thẻ thì
+reader mở chương đang đọc dở (89/89) với **82 đoạn** trong frame `srcdoc`; hộp
+"Bản ngoại tuyến" cũng có nút Đọc cho từng sách. Cache sau một lần tải sách 768 chương:
 `pytb-v2-offline` **1 542 entry**, `pytb-app-v2` 123.
 
 **Trạng thái**: APK build + cài + chạy trong emulator; đã kiểm bằng CDP: app vào

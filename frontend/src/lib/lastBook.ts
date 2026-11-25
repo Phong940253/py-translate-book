@@ -45,7 +45,12 @@ export function lastBookPath() {
   }
 }
 
-export function readerHref() {
-  const path = lastBookPath();
+/** Reader URL for one book — the offline list needs it for books other than
+    the last one read, which is all `readerHref()` can answer. */
+export function readerHrefFor(path: string) {
   return path ? `/read?path=${encodeURIComponent(path)}` : "/library";
+}
+
+export function readerHref() {
+  return readerHrefFor(lastBookPath());
 }

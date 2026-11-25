@@ -62,6 +62,8 @@ export const copyVi = {
     empty: "Chưa có sách nào được tải về.",
     total: "Tổng dung lượng",
     files: "mục",
+    read: "Đọc",
+    shelfTitle: "Đọc sách đã tải",
     remove: "Xoá",
     removeConfirm: "Xoá bản ngoại tuyến này? (Có thể tải lại bất cứ lúc nào.)",
     cancel: "Hủy tải",

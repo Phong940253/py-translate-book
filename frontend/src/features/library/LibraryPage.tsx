@@ -18,6 +18,7 @@ import {
   Eye,
   FolderPlus,
   HardDriveDownload,
+  WifiOff,
   Headphones,
   Languages,
   LibraryBig,
@@ -57,6 +58,7 @@ import {
 } from "../../lib/offline";
 import { t } from "../../lib/i18n";
 import { confirmAction, promptText } from "../../lib/dialog";
+import { readerHrefFor } from "../../lib/lastBook";
 import { useToast, errorMessage } from "../../lib/toast";
 import { useLibraryQuery, type LibrarySort } from "./useLibraryQuery";
 import { BookDrawer } from "./BookDrawer";
@@ -102,7 +104,11 @@ const sortOptions: Array<{ id: LibrarySort; label: string }> = [
 ];
 
 function coverUrl(entry: LibraryEntry | null) {
-  return entry ? apiUrl(`/api/books/cover?path=${encodeURIComponent(entry.path)}`) : "";
+  return entry ? coverForPath(entry.path) : "";
+}
+
+function coverForPath(path: string) {
+  return apiUrl(`/api/books/cover?path=${encodeURIComponent(path)}`);
 }
 
 function formatFileDate(timestamp: number | null | undefined) {
@@ -513,9 +519,48 @@ export function LibraryPage() {
           {Array.from({ length: 6 }).map((_, index) => <LibraryCardSkeleton key={index} />)}
         </div>
       ) : library.isError ? (
-        <div className="card p-8 text-sm text-danger">
-          {library.error instanceof Error ? library.error.message : t("Không tải được thư viện.")}
-        </div>
+        offlineBooks.length ? (
+          /* The server is unreachable (on a phone: no Wi-Fi). The downloaded
+             books are still readable, so show them instead of an error: without
+             this the library was an empty grid and there was no way at all to
+             open a book offline. */
+          <div className="space-y-3">
+            <div className="card flex flex-wrap items-center gap-3 p-4 text-sm text-muted">
+              <WifiOff className="h-4 w-4 shrink-0 text-accent" />
+              <span className="flex-1">{copy.offline.offlineHint}</span>
+            </div>
+            <p className="text-sm font-medium text-ink">{copy.offline.shelfTitle}</p>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="offline-shelf">
+              {offlineBooks.map((book) => (
+                <article key={book.path} className="card overflow-hidden">
+                  <div className="flex items-start gap-3 p-4">
+                    <img
+                      src={coverForPath(book.path)}
+                      alt=""
+                      loading="lazy"
+                      className="h-24 w-[68px] shrink-0 rounded-lg border border-line object-cover"
+                      onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-ink">{book.name}</p>
+                      <p className="mt-1 text-xs text-faint">{formatBytes(book.bytes)}</p>
+                      <Link
+                        to={readerHrefFor(book.path)}
+                        className="focus-ring mt-3 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" /> {copy.offline.read}
+                      </Link>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="card p-8 text-sm text-danger">
+            {library.error instanceof Error ? library.error.message : t("Không tải được thư viện.")}
+          </div>
+        )
       ) : !cards.length ? (
         <div className="card animate-fade-in p-10 text-center">
           <LibraryBig className="mx-auto h-10 w-10 text-faint" />
@@ -954,6 +999,14 @@ export function LibraryPage() {
                           {book.complete ? "" : ` · ${copy.offline.incomplete}`}
                         </p>
                       </div>
+                      <Link
+                        to={readerHrefFor(book.path)}
+                        onClick={() => setManageOpen(false)}
+                        className="focus-ring flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong"
+                        aria-label={`${copy.offline.read} ${book.name}`}
+                      >
+                        <BookOpen className="h-3.5 w-3.5" /> {copy.offline.read}
+                      </Link>
                       <button
                         type="button"
                         className="focus-ring flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-danger"
