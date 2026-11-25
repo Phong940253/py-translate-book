@@ -168,6 +168,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.pytb.reader/.MainActivity
 ```
 
+Bỏ `-no-window` để thấy màn hình (thêm `-no-snapshot-save` cho lần boot sạch).
 AVD nằm ở `/f/android/avd` (`ANDROID_AVD_HOME`), boot lạnh ~37 s trên WHPX
 (`HypervisorPresent: True`; `VirtualizationFirmwareEnabled: False` chỉ là hệ quả
 của Hyper-V đang bật, không phải lỗi).
