@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sqlite3
 import struct
 import threading
@@ -22,6 +23,19 @@ from .split import (
 
 
 _CACHE_VER = "v4"
+
+# A line the Vietnamese voice can pronounce: it has letters or digits that are
+# not Han. Untranslated leftovers ("“攒劲的？”") render to silence, so they are
+# never bundled and must not count as "missing" — one such line used to keep a
+# whole chapter off the continuous path, and the sentence-by-sentence fallback
+# with a network gap between every sentence is what a listener hears as "this
+# chapter is much slower".
+_HAN_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
+
+
+def _is_readable(text: str) -> bool:
+    """True when ``text`` has something this voice can speak."""
+    return any(char.isalnum() for char in _HAN_RE.sub("", text or ""))
 
 _CACHE_SUBDIR = 2
 
@@ -677,9 +691,10 @@ class TTSChapterCache:
             hit = rows.get(index)
             pieces = _unpack_parts(hit[3]) if hit else []
             if not hit or not pieces:
-                # A punctuation-only line ("……") renders no audio at all, so it
-                # is never bundled — omitting it loses nothing.
-                if not any(char.isalnum() for char in text):
+                # A punctuation-only line ("……") or an untranslated leftover
+                # renders no audio at all, so it is never bundled — omitting it
+                # loses nothing.
+                if not _is_readable(text):
                     continue
                 missing.append(index)
                 continue

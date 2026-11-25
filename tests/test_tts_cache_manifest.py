@@ -123,6 +123,49 @@ class TestManifestMigration(unittest.TestCase):
         self.assertEqual(disk.cached_chapters("b.epub", "v1"), [])
 
 
+class TestChapterAudioCoverage(unittest.TestCase):
+    """What counts as a paragraph the bundle must contain."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="tts_manifest_")
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.disk = reader.TTSChapterCache(self.tmp)
+        for text in ("Xin chào.", "Tạm biệt."):
+            plan = [(text, 0, len(text))]
+            self.disk.put_item("v1", "b.epub", 1, text, plan,
+                               [[0.05] * 4800], 48000)
+
+    def test_an_untranslated_line_does_not_make_the_chapter_partial(self):
+        """One leftover Chinese line kept the whole chapter off the bundle.
+
+        The voice renders nothing for "“攒劲的？”", so it is never bundled; the
+        chapter then answered "partial", the reader fell back to the
+        sentence-by-sentence stream, and at the same 2× setting that chapter
+        sounded much slower than the one next door (a network gap between every
+        sentence instead of one continuous file). Chapter 328 of
+        都重生了谁谈恋爱啊 was exactly this: one line, item 57.
+        """
+        info = self.disk.chapter_audio(
+            "b.epub", "v1", 1,
+            [(0, "Xin chào."), (1, "“攒劲的？”"), (2, "Tạm biệt.")])
+        self.assertNotIn("missing", info)
+        self.assertEqual([item["i"] for item in info["items"]], [0, 2])
+
+    def test_a_paragraph_with_no_audio_yet_is_still_missing(self):
+        info = self.disk.chapter_audio(
+            "b.epub", "v1", 1,
+            [(0, "Xin chào."), (1, "Chưa kịp render.")])
+        self.assertEqual(info, {"missing": [1]})
+
+    def test_a_line_of_digits_is_speakable(self):
+        """"208" is read out loud, so it belongs in the bundle."""
+        text = "208"
+        self.disk.put_item("v1", "b.epub", 1, text, [(text, 0, 3)],
+                           [[0.05] * 4800], 48000)
+        info = self.disk.chapter_audio("b.epub", "v1", 1, [(0, text)])
+        self.assertNotIn("missing", info)
+
+
 class TestManifestWrites(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="tts_manifest_")
