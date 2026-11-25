@@ -163,15 +163,21 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-}
+/* Inside `base`: an unlayered rule beats every Tailwind utility, so this reset
+   was silently cancelling `text-xs`, `text-[11px]` … on every <button> (the
+   phone tab bar showed a 16px "Khác" next to 11px links, and any button with a
+   size class anywhere in the app was really rendering at the inherited size). */
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
 
-button {
-  cursor: pointer;
+  button {
+    cursor: pointer;
+  }
 }
 
 ::selection {

@@ -281,7 +281,7 @@ export function AppShell() {
             type="button"
             onClick={() => setMoreOpen(true)}
             data-testid="mobile-more"
-            className="focus-ring flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] leading-tight whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink"
+            className="focus-ring flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-medium leading-tight whitespace-nowrap text-muted hover:bg-surface-2 hover:text-ink"
           >
             <Ellipsis className="h-5 w-5" aria-hidden="true" />
             <span>{t("Khác")}</span>
