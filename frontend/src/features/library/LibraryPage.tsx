@@ -4,6 +4,7 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { Link, useSearchParams } from "react-router-dom";
 import { LibraryCardSkeleton, Skeleton } from "../../components/Skeleton";
+import { apiUrl } from "../../lib/apiBase.mjs";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   BookOpen,
@@ -101,7 +102,7 @@ const sortOptions: Array<{ id: LibrarySort; label: string }> = [
 ];
 
 function coverUrl(entry: LibraryEntry | null) {
-  return entry ? `/api/books/cover?path=${encodeURIComponent(entry.path)}` : "";
+  return entry ? apiUrl(`/api/books/cover?path=${encodeURIComponent(entry.path)}`) : "";
 }
 
 function formatFileDate(timestamp: number | null | undefined) {

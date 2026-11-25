@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Link, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { JobPill } from "./components/JobPill";
+import { ServerGate } from "./features/settings/ServerGate";
 import { OfflinePill } from "./components/OfflinePill";
 import { ThemeProvider } from "./lib/theme";
 import { LanguageProvider } from "./lib/language";
@@ -71,6 +72,7 @@ export default function App() {
           <ThemeProvider>
             <ToastProvider>
               <BrowserRouter>
+                <ServerGate />
                 <JobWatchProvider>
                   <OfflinePill />
                   <JobPill />

@@ -1,8 +1,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { setApiBase } from "./lib/apiBase.mjs";
 import "./fonts.css";
 import "./index.css";
+
+// The Android build serves this bundle from https://localhost while Flask
+// lives on the LAN, so a build can name the server it talks to. Undefined in
+// the browser build, which keeps every request same-origin.
+setApiBase(import.meta.env.VITE_SERVER_URL || "");
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

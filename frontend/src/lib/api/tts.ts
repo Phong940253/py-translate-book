@@ -5,6 +5,7 @@
  * keep importing from `../lib/api`.
  */
 
+import { apiUrl } from "../apiBase.mjs";
 import { request } from "./http";
 
 export type TtsVoice = { id: string; label?: string; gender?: string; region?: string; custom?: boolean };
@@ -132,7 +133,7 @@ export function chapterAudioUrl(
   // `from` is a document item index: the file then *begins* at that paragraph,
   // so "read from here" needs no client-side seek (see webui/tts_audio.py).
   if (from > 0) query.set("from", String(from));
-  return `/api/tts/chapter-audio?${query.toString()}`;
+  return apiUrl(`/api/tts/chapter-audio?${query.toString()}`);
 }
 
 /** Paragraph timing of the same URL; throws-free (a cold chapter answers 409). */
@@ -216,7 +217,7 @@ export function clearTtsCache() {
 }
 
 export async function synthesizeTts(text: string, voice?: string | null): Promise<{ blob: Blob; segs: number[][] }> {
-  const response = await fetch("/api/tts", {
+  const response = await fetch(apiUrl("/api/tts"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice }),
@@ -246,7 +247,7 @@ export async function* synthesizeTtsStream(
   voice?: string | null,
   signal?: AbortSignal,
 ): AsyncGenerator<{ header: any; wav: Blob }> {
-  const response = await fetch("/api/tts/stream", {
+  const response = await fetch(apiUrl("/api/tts/stream"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice }),

@@ -5,9 +5,11 @@
  * the server's `{error}` payload, `FormData` sent untouched (music upload).
  */
 
+import { apiUrl } from "../apiBase.mjs";
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     headers: isFormData ? init?.headers : { "Content-Type": "application/json", ...(init?.headers || {}) },
     ...init,
   });

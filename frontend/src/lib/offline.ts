@@ -9,6 +9,8 @@
    Pure URL parsing lives in offlineUrls.mjs so node --test can cover it. */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+
+import { apiUrl } from "./apiBase.mjs";
 import {
   coverUrl,
   docUrl,
@@ -357,7 +359,7 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
     chaptersTotal = Number(meta.total) || 0;
     report();
 
-    enqueue(() => store("/api/library"));
+    enqueue(() => store(apiUrl("/api/library")));
     enqueue(() => store(readerApiUrl("/api/reader/toc", path)));
     enqueue(() => store(readerApiUrl("/api/reader/state", path)));
     enqueue(() => store(readerApiUrl("/api/reader/annotations", path)));

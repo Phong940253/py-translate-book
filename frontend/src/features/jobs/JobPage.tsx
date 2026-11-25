@@ -28,6 +28,7 @@ import {
   type JobProgress,
   type JobStatus,
 } from "../../lib/api";
+import { apiUrl } from "../../lib/apiBase.mjs";
 import { cn } from "../../lib/cn";
 import { ChapterTable } from "./ChapterTable";
 import { pickEditableParams } from "./editParams.mjs";
@@ -222,7 +223,7 @@ export function JobPage() {
     setLogs([]);
     setConnection("connecting");
     let alive = true;
-    const source = new EventSource(`/api/jobs/${encodeURIComponent(id)}/stream`);
+    const source = new EventSource(apiUrl(`/api/jobs/${encodeURIComponent(id)}/stream`));
 
     source.onopen = () => {
       if (alive) setConnection("live");

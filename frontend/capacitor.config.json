@@ -1,0 +1,11 @@
+{
+  "appId": "com.pytb.reader",
+  "appName": "py-translate-book",
+  "webDir": "../webui/static/app",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

@@ -383,6 +383,24 @@ walk store.
   `WEBUI_TLS=1 python -m webui.app` (`tls_options()` trong `webui/app.py`, mặc định
   vẫn http). IP đổi thì chạy lại `--force`. Chi tiết + so sánh với APK
   (Capacitor/TWA) trong `docs/android-offline.md`.
+- **APK Capacitor: ba thứ làm sai ngay từ lần build đầu.** (1) `JAVA_HOME` của
+  máy là **JDK 19** → Gradle chết `error: invalid source release: 21`; phải ghim
+  JDK 21 (`/f/android/env.sh`). (2) `capacitor.config.ts` làm CLI chết
+  `TypeError: Cannot read properties of undefined (reading 'CommonJS')` vì loader
+  TS của Capacitor 7 không hợp TypeScript 7 (`typescript ^7.0.2` trong repo) —
+  dùng `capacitor.config.json`. (3) `webDir` mặc định `dist` không tồn tại: vite
+  ghi vào **`webui/static/app`**. Toolchain (SDK 593 MB + gradle 866 MB) nằm ở
+  `/f/android` vì ổ C chỉ còn ~7 GB; `source /f/android/env.sh` trước mọi lệnh
+  Gradle. Chi tiết: `docs/android-offline.md` §2.
+- **Địa chỉ server của app Android là *cấu hình lúc chạy*, đừng nhúng vào bundle.**
+  `frontend/src/lib/apiBase.mjs` là nơi duy nhất ghép base (`apiUrl()` dùng trong
+  `lib/api/http.ts`, `api/tts.ts`, `offline.ts`, `offlineUrls.mjs`, `EventSource`);
+  không cấu hình thì trả path như cũ nên bản web không đổi. Nhúng
+  `VITE_SERVER_URL` vào build chung sẽ làm **cả bản web** gọi IP LAN thay vì cùng
+  origin. CORS (`webui/cors.py`) chỉ mở cho `https://localhost` +
+  `capacitor://localhost`, và preflight `OPTIONS` phải trả 204 **trước** `guards`.
+  Đừng viết literal `"/api/..."` trong comment: `tests/test_links.py` quét frontend
+  theo chuỗi đó và sẽ đòi một route `/api/...` có thật.
 - **Có account không có nghĩa là mở cổng.** `guards._lan_only` chỉ cho request
   ngoài LAN khi `WEBUI_PUBLIC=1` hoặc `PYTB_ALLOW_REMOTE=1`; mặc định vẫn 403 cho
   mọi path (kể cả `/health`). Từng làm sai: cho phép ngoài LAN ngay khi
@@ -772,7 +790,9 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: reader **nhớ chỗ trong chương** (P0/P1 của `docs/reader-experience-plan.md`:
+- HEAD: **APK Android** (Capacitor) build được — asset đóng trong app, API trỏ
+  tới server LAN qua Cài đặt → Máy chủ; kèm `docs/android-offline.md` §2.
+  Trước đó: reader **nhớ chỗ trong chương** (P0/P1 của `docs/reader-experience-plan.md`:
   `pos.sc` + `pos.part`, thanh tiến độ, ETA, đọc đêm, phím `+ - 0 b`, dấu đã đọc
   trong mục lục, ghim tách khỏi highlight, cache tra cứu 30 ngày, đọc lại đúng
   **câu**). Trước đó: reader có **33 kiểu chữ** — 29 font nhúng sẵn (64 file `.woff2`,
@@ -783,8 +803,8 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `VoicesPage-*.js`
   chỉ **10,06 / 3,88 gzip** vì route lazy; `motion-features-*.js` 101,03 /
   **34,35 gzip** (deferred).
-- Test: **734 OK, 1 skip**. Frontend: **137 unit OK**, `tsc` + `vite build` sạch,
-  e2e **90 test / 87 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
+- Test: **746 OK, 1 skip**. Frontend: **143 unit OK**, `tsc` + `vite build` sạch,
+  e2e **91 test / 87 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
   không có tiếng), chạy `--test-concurrency=4`.
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`,

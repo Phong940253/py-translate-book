@@ -55,6 +55,7 @@ from flask import (
 from werkzeug.serving import WSGIRequestHandler
 
 import pytb.runner as core_runner
+import webui.cors as cors
 from translator import paths
 import webui.config_schema as config_schema
 from pytb import tts
@@ -129,6 +130,7 @@ def create_app() -> Flask:
     """Build the app (guards first, then blueprints)."""
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
+    cors.install(app)
     guards.install(app)
     register_all(app)
     app.register_blueprint(music_bp)

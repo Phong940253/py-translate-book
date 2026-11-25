@@ -50,34 +50,92 @@ Trên điện thoại:
 - Những gì **không** offline được: tra cứu AI, dịch chương mới, TTS chương chưa
   render (chỉ nghe lại được audio đã nghe một lần).
 
-## 2. APK bằng Capacitor (frontend đóng gói trong app)
+## 2. APK bằng Capacitor — **đã dựng được trong repo này**
 
-Việc phải làm:
+APK debug đã build thật trên máy (7,4 MB, `frontend/android/app/build/outputs/apk/debug/app-debug.apk`).
+Đường đi cụ thể, kèm ba cái bẫy đã mất thời gian:
+
+### 2a. Toolchain nằm trên ổ F (ổ C chỉ còn ~7 GB)
 
 ```bash
-npm i -D @capacitor/cli && npm i @capacitor/core @capacitor/android
-cd frontend && npm run build
-npx cap add android && npx cap sync
-npx cap open android          # hoặc: cd android && ./gradlew assembleDebug
+/f/android/env.sh      # source file này ở MỌI shell build apk
 ```
 
-- `capacitor.config.ts`: `server.androidScheme = "https"` để origin là
-  `https://localhost` (secure context → service worker chạy được), và
-  `android.allowMixedContent = true` để WebView gọi API `http://<lan-ip>:5000`
-  (hoặc dùng HTTPS cho server như mục 1 thì không cần nới).
-- Cần **Android SDK** (~1,5 GB: `sdkmanager "platform-tools" "platforms;android-35"
-  "build-tools;35.0.0"`) + Gradle (wrapper tự tải) + JDK 17+ (máy này có JDK 21).
-  Hiện máy **chưa** có SDK — `ANDROID_HOME` trỏ vào thư mục không tồn tại.
-- Cần thêm pipeline vào repo (build apk, version, ký debug) — chi phí bảo trì
-  thật, và mỗi lần đổi UI phải build lại app mới có bản mới.
+File đó đặt `ANDROID_HOME=/f/android/sdk` (593 MB), `GRADLE_USER_HOME=/f/android/gradle`
+(866 MB sau lần build đầu), `ANDROID_USER_HOME`, và `TMP*` → `/f/android/tmp`.
+Cài SDK:
 
-**Ưu điểm**: icon/app riêng, asset nằm sẵn trong app nên shell mở được dù chưa
-vào mạng lần nào; không phải cài CA.
+```bash
+source /f/android/env.sh
+yes | sdkmanager.bat --licenses
+sdkmanager.bat "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+```
 
-**Nhược điểm**: 1,5 GB toolchain + Gradle lần đầu rất chậm; mixed-content phải
-nới hoặc vẫn cần HTTPS; hai đường phát hành (web + app) phải giữ khớp; WebView
-trên máy tàu không cập nhật Chrome có thể thiếu API (đã gặp: `AudioLines`,
-`structuredClone`).
+Bẫy: **`JAVA_HOME` của máy là JDK 19** → Gradle báo `error: invalid source release: 21`
+(vì Capacitor 7 build với Java 21). `env.sh` ghim `JAVA_HOME=/c/Program Files/Java/jdk-21.0.10`.
+
+### 2b. Cấu hình app
+
+`frontend/capacitor.config.json` (JSON, **không** phải `.ts` — xem bẫy bên dưới):
+
+```json
+{ "appId": "com.pytb.reader", "appName": "py-translate-book",
+  "webDir": "../webui/static/app",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": true } }
+```
+
+- `webDir` phải trỏ `../webui/static/app` vì `vite.config.ts` ghi build vào
+  `webui/static/app` (không phải `dist`); để mặc định thì `cap sync` báo
+  `Could not find the web assets directory: .\dist`.
+- `androidScheme: "https"` ⇒ origin `https://localhost` (secure context, service
+  worker chạy) — nếu để `http` thì `sw.js` không đăng ký được, mất offline.
+- `allowMixedContent: true` vì API LAN là `http://<ip>:5000`.
+
+Bẫy: `capacitor.config.ts` làm CLI chết `TypeError: Cannot read properties of
+undefined (reading 'CommonJS')` — loader TS của Capacitor 7 không hợp với
+TypeScript 7 (repo này dùng `typescript ^7.0.2`). Dùng file JSON là xong.
+
+### 2c. Server ở đâu — cấu hình lúc chạy, không nhúng vào bundle
+
+App đóng gói asset nên *cùng origin* không còn nghĩa gì: mọi request sẽ gọi vào
+chính điện thoại. Vì thế:
+
+- `frontend/src/lib/apiBase.mjs` (`apiBase`, `apiUrl`, `saveApiBase`) là **nơi duy
+  nhất** ghép base URL; `lib/api/http.ts`, `lib/api/tts.ts`, `lib/offline.ts`,
+  `lib/offlineUrls.mjs` và `EventSource` ở `JobPage` đều đi qua `apiUrl()`.
+  Không cấu hình ⇒ trả về path y như cũ, nên **bản web không đổi hành vi**.
+- Người dùng nhập địa chỉ ở **Cài đặt → Máy chủ** (`features/settings/ServerCard.tsx`),
+  lưu trong `localStorage["pytb.apiBase"]`; lần mở đầu tiên trong app,
+  `ServerGate` đưa thẳng tới Cài đặt thay vì một trang toàn request hỏng.
+- `webui/cors.py` trả `Access-Control-Allow-Origin` **chỉ** cho
+  `https://localhost` và `capacitor://localhost`, và trả lời preflight `OPTIONS`
+  204 *trước* `guards` (preflight không mang phiên nào nên nếu để guards xử lý sẽ
+  bị 403). Không đổi gì cho bản web (test `tests/test_webui_cors.py`).
+- Đừng nhúng `VITE_SERVER_URL` vào build chung: `webui/static/app` cũng là bản
+  web, nhúng IP LAN vào đó thì trình duyệt trên máy cũng gọi IP thay vì cùng origin.
+
+### 2d. Build
+
+```bash
+source /f/android/env.sh
+cd frontend
+npx vite build                 # → ../webui/static/app
+npx cap sync android           # copy asset vào android/app/src/main/assets/public
+cd android && ./gradlew.bat assembleDebug
+# → app/build/outputs/apk/debug/app-debug.apk   (đo: 7,4 MB, lần đầu ~2 phút,
+#    sau đó 42 s; gradle cache ở /f/android/gradle)
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Lần đầu mở app: nhập `192.168.1.x:5000` ở Cài đặt → Máy chủ → thư viện hiện ra.
+Muốn đọc offline thì vẫn phải bấm "Tải về offline" cho từng sách (asset đóng gói
+trong app chỉ là *shell*, sách và audio nằm ở cache của WebView).
+
+**Trạng thái**: build + cài đặt được; chưa thử trên máy thật (máy này không có
+điện thoại/emulator kết nối — `adb devices` rỗng, chỉ kiểm bằng `aapt dump badging`
+và 87/91 e2e của bản web). `android/` là thư mục **sinh ra** (`npx cap add android`),
+đã gitignore; muốn dựng lại thì chạy lại hai lệnh trên.
 
 ## 3. TWA/Bubblewrap (bọc PWA thành APK)
 
@@ -102,7 +160,7 @@ server Python — không phải mục tiêu hiện tại.
 | | Cần gì | Offline thật | Công sức | Bảo trì |
 |---|---|---|---|---|
 | **PWA + HTTPS LAN** | cert LAN, cài CA 1 lần | Có (sách đã tải, audio đã nghe) | ~0 (đã làm) | reload là xong |
-| **Capacitor APK** | SDK 1,5 GB, Gradle, mixed-content | Có | Vừa–lớn | build lại mỗi lần đổi UI |
+| **Capacitor APK** | SDK 1,5 GB trên F:, Gradle, mixed-content | Có | Vừa (đã dựng sẵn) | build lại mỗi lần đổi UI |
 | **TWA APK** | HTTPS + assetlinks + SDK | Có | Vừa | ký/assetlinks |
 | **Tauri/RN** | Rust/NDK hoặc RN | Có | Rất lớn | viết lại UI |
 

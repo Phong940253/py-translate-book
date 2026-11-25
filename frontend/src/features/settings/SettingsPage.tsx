@@ -7,6 +7,7 @@ import { useLanguage } from "../../lib/language";
 import { useTheme, type Theme } from "../../lib/theme";
 import { t } from "../../lib/i18n";
 import { AccountCard } from "../auth/AccountCard";
+import { ServerCard } from "./ServerCard";
 
 const themes: { id: Theme; label: string; swatch: string }[] = [
   { id: "light", label: t("Sáng"), swatch: "bg-[#f3f5f8]" },
@@ -31,6 +32,8 @@ export function SettingsPage() {
       </div>
 
       <AccountCard />
+
+      <ServerCard />
 
       <section className="card p-5 sm:p-6">
         <div className="flex items-center gap-3">

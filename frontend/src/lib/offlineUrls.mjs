@@ -3,21 +3,23 @@
    byte-match what the reader page requests (cache keys are exact strings).
    Dependency-free so node --test can exercise it directly. */
 
+import { apiUrl } from "./apiBase.mjs";
+
 const RES_RX = /\/api\/reader\/res\?[^"'<>\s)]+/g;
 
 /** Chapter document URL — must match ReaderPage's docUrl byte for byte. */
 export function docUrl(path, n) {
-  return `/api/reader/doc?${new URLSearchParams({ path, n: String(n) }).toString()}`;
+  return apiUrl(`/api/reader/doc?${new URLSearchParams({ path, n: String(n) }).toString()}`);
 }
 
 /** JSON endpoint built like api.ts's readerQuery(path, extra). */
 export function readerApiUrl(pathname, path, extra = {}) {
-  return `${pathname}?${new URLSearchParams({ path, ...extra }).toString()}`;
+  return apiUrl(`${pathname}?${new URLSearchParams({ path, ...extra }).toString()}`);
 }
 
 /** Cover URL built like LibraryPage's coverUrl (encodeURIComponent, not URLSearchParams). */
 export function coverUrl(path) {
-  return `/api/books/cover?path=${encodeURIComponent(path)}`;
+  return apiUrl(`/api/books/cover?path=${encodeURIComponent(path)}`);
 }
 
 /** Attribute/JS escapes inside served HTML: `&amp;` is a plain `&` once parsed. */
