@@ -1,7 +1,8 @@
 # Kế hoạch: tải audio TTS về máy để nghe offline (ưu tiên dung lượng)
 
-> Trạng thái: **kế hoạch**, chưa có code. Số đo trong tài liệu này lấy trên máy
-> dev ngày 2026-11-26 bằng script một lần (xem §3), không phải ước lượng.
+> Trạng thái: **đã làm (P1 + P2)**, commit cùng lượt với tài liệu này; §10 ghi
+> đúng những gì đã ship, số đo lại sau khi làm và 4 quyết định của user. Số đo
+> trong tài liệu lấy trên máy dev ngày 2026-11-26, không phải ước lượng.
 
 ## 0. Quyết định trước khi đọc tiếp
 
@@ -247,9 +248,63 @@ khi đã tải hàng trăm MB về điện thoại).
   file khác"; nếu P0 thấy seek không tất định thì quay lại sub-pack.
 - Đừng quên `webui/links.py` cho mọi route mới (`tests/test_links.py`).
 
-## 9. Việc cần user quyết
+## 9. Việc user đã quyết (2026-11-26)
 
-1. Chất lượng mặc định: **24 kbps** (khuyến nghị, nhỏ nhất) hay 32 kbps?
-2. Trần audio offline trên điện thoại: 2 GB (khuyến nghị) hay không giới hạn?
-3. Có cần "tải cả sách một nút" (build cả sách trên server, tải dần) ngay ở P2,
-   hay chỉ tải khoảng chương đang đọc?
+1. Chất lượng mặc định: **24 kbps**.
+2. Trần audio offline: **không giới hạn** (không có `max_bytes`, `evict_lru` là
+   no-op trừ khi ai đó truyền hạn mức).
+3. **Có** nút "tải cả sách" ngay, cộng thêm ô chọn khoảng chương.
+4. "Có luôn" — tức là panel đọc aloud phải có mục tải ngay, không nằm sau một
+   bước bật/tắt nào.
+
+## 10. Đã ship (khác gì kế hoạch)
+
+| phần | file | ghi chú |
+|---|---|---|
+| builder + inventory | `src/pytb/tts/offline.py` (class `OfflinePacks`) | `QUALITY_DEFAULT = 24`, `_DEFAULT_MAX_BYTES = 0` = không trần |
+| store | `paths.TTS_OFFLINE_DIR` = `cache/tts-offline/` | **ngoài** `cache/tts/`: store đó giả định `<sha>.mp3` + `.json`, pack là `.ogg` |
+| routes | `webui/api/tts_offline.py` | `manifest` · `chapter` (build on demand + `Range` + `?meta=1`) · `packs` · `build` (job nền) · `build/stop` · `status` · `clear` |
+| client store | `frontend/src/lib/offlineAudio.ts` + `offlineAudioUrls.mjs` | Cache API `pytb-tts-offline`, index `localStorage["v2.offline.audio"]`, `CONCURRENCY = 2` |
+| player | `audio/chapterSource.ts` + `useChapterBundle.playBundle(src)` | pack thắng bundle; pack phủ **cả chương** nên `covered = true` |
+| service worker | `frontend/public/sw.js` | cache-first `/api/tts/offline/chapter`; **`OFFLINE_AUDIO` phải nằm trong danh sách `activate()` giữ lại** |
+| UI | `panels/TtsPanel.tsx` mục "Audio offline" | dung lượng cả sách trước khi tải, khoảng chương, kbps, tiến độ, nút xoá |
+| test | `tests/test_tts_offline.py` (14) · `tests/test_webui_tts_offline.py` (9) · `frontend/tests/offline-audio.test.mjs` (11) · `frontend/tests/reader-offline-audio.e2e.mjs` (3) · `swOffline.test.mjs` (+1) | mỗi test đã được chứng minh fail khi bỏ bản vá (xem §10b) |
+
+### 10a. Số đo lại trên chương thật (ch464 của 重生之邻家双子初长成, 17,8 phút)
+
+| | bytes | tỉ lệ so với bundle | thời gian build |
+|---|---|---|---|
+| Opus 24 kbps (`-vbr constrained`) | **2,98 MB** | **0,211** | 25,4 s (1 core) |
+| MP3 fallback (level 0,75) | 5,93 MB | 0,419 | 12,4 s |
+| bundle gốc | 14,2 MB | 1,0 | — |
+
+Timeline: 192 đoạn, `start` tăng nghiêm ngặt, `Σ dur == total == 1068,7 s` (đúng
+thời lượng giải mã). Chromium: `canPlayType('audio/ogg; codecs="opus"')` =
+`"probably"`, seek 1/300/600/1060 s đều đúng.
+
+Một sách 363 chương ≈ **1 h encode** và **~580 MB** trên máy (2,69 GB → 0,58 GB).
+
+### 10b. Bốn chỗ đã sai và cách phát hiện
+
+1. **`-b:a 24k` một mình không phải trần.** Với Opus VBR mặc định, một tín hiệu
+   dễ (tone đều trong test) cho ra **43,3 kbps** — gấp 1,8× yêu cầu; chương thật
+   thì không (23,4 kbps) nên lỗi chỉ lộ ra ở test. Thêm `-vbr constrained` thì
+   đúng 25 kbps và test "pack ≤ ¼ bundle" mới có nghĩa. Bỏ cờ này = test đỏ.
+2. **`activate()` của SW xoá mọi cache không có trong danh sách** → thêm
+   `OFFLINE_AUDIO` vào danh sách, nếu không một lần cập nhật shell là xoá sạch
+   audio user đã tải. Test trong `swOffline.test.mjs` ghim điều này.
+3. **`build()` trúng cache thì không evict** — test LRU đầu tiên "không xoá gì"
+   vì cả 3 pack đã tồn tại từ bước đo dung lượng; phải `rmtree` trước khi test.
+   (Bài học chung: test eviction phải bắt đầu từ store rỗng.)
+4. **`cached_chapters()` trả `{"voice", "chapters"}`**, không phải list — route
+   manifest ban đầu index thẳng vào dict và nổ `TypeError`.
+
+### 10c. Việc còn lại (không chặn)
+
+- Seek trong pack là **ngoại lệ có chủ ý** của luật "`from=` là file khác": pack
+  phủ cả chương nên "đọc từ đây" là một `currentTime` write. P0 spike trên
+  emulator xác nhận seek chính xác ±0,3 s, nên ngoại lệ này an toàn — nhưng nếu
+  WebView của một máy nào đó nuốt seek thì card highlight vẫn đúng (byte table
+  không có, `exact` = true).
+- Chưa làm: xoá pack theo khoảng, hàng đợi nhiều sách, ước lượng dung lượng theo
+  giọng (mỗi giọng là một bộ pack riêng — `audioKey` đã tách theo `voice`).

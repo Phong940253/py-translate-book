@@ -89,6 +89,10 @@ def _prefer(explicit_env: str, new: str, legacy: str) -> str:
 # the disposable index.
 CACHE_DIR = _prefer("PYTB_CACHE_DIR", data_path("cache"), os.path.join(PROJECT_ROOT, "cache"))
 TTS_CACHE_DIR = os.path.join(CACHE_DIR, "tts")
+#: Size-first audio packs for offline listening (Opus, ~10 MB per hour). Kept
+#: outside ``TTS_CACHE_DIR`` on purpose: every scan and byte range of the 19 GB
+#: bundle store assumes the ``<sha>.mp3`` + ``<sha>.json`` layout.
+TTS_OFFLINE_DIR = os.path.join(CACHE_DIR, "tts-offline")
 LIBRARY_DB_PATH = os.path.join(CACHE_DIR, "library.sqlite3")
 READING_STATS_PATH = os.path.join(CACHE_DIR, "reading_stats.json")
 #: Accounts and sessions for the WebUI login (see pytb/users.py).

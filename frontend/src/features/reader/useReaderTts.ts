@@ -25,6 +25,7 @@ import {
   type BlockMap,
   type ReaderItem,
 } from "./readerDom";
+import { paragraphIndexFor, resolveChapterSource } from "./audio/chapterSource";
 import { watchRestarted } from "./audio/resumeSeek";
 import { useChapterBundle } from "./audio/useChapterBundle";
 import { useMediaSession } from "./audio/useMediaSession";
@@ -361,28 +362,20 @@ export function useReaderTts({
     setError("");
     setState("loading");
     try {
-      let index = paragraphAt(first);
-      if (index == null) {
-        // A selection in a trailing block (a quote or a footnote after the last
-        // paragraph) matched no paragraph, and `index ?? 0` then started the
-        // whole chapter from the top. Walk back to the nearest paragraph; if
-        // there is none, stay silent like the sentence path always did.
-        for (let back = Math.min(first, itemsNow.length - 1); back >= 0; back -= 1) {
-          const item = itemsNow[back];
-          if (item?.type === "p" && item.text?.trim()) {
-            index = back;
-            break;
-          }
-        }
-      }
+      let index = paragraphAt(first) ?? paragraphIndexFor(itemsNow, first);
       if (index == null) return;
 
       // Prefer the chapter's cached bundle: one continuous source that keeps
       // playing while the screen is off (see playBundle). A cold chapter, a
       // chapter rendered by an older voice or a decode error all resolve
       // "failed" and drop through to the sentence stream below.
-      const meta = await loadBundle(chapterNow, voiceRef.current, index);
+      // A downloaded pack wins over the server bundle: one 24 kbps file per
+      // chapter that plays from the Cache API, with no server in the path.
+      const source = await resolveChapterSource({
+        path, chapter: chapterNow, voice: voiceRef.current || "", index, loadBundle,
+      });
       if (token !== tokenRef.current) return;
+      const meta = source?.meta || null;
       // A bundle only answers for the paragraph it was asked from. When its
       // first item sits *after* the requested one, the cache does not hold that
       // paragraph: the pre-render stopped short of the chapter's end, or the
@@ -392,7 +385,7 @@ export function useReaderTts({
       // chapter and replayed the last paragraph. The sentence stream plays
       // exactly the paragraph that was asked for, and writes it through, so the
       // next attempt finds a bundle.
-      const covered = Boolean(meta && meta.items.length > 0 && meta.items[0].i === index);
+      const covered = Boolean(source?.covered);
       if (meta && !covered) {
         forgetBundle();
       }
@@ -406,7 +399,9 @@ export function useReaderTts({
         setCurrentItem(index);
         // Only the paragraph the request starts in can be entered mid-sentence:
         // the rest of the chapter plays from its beginning.
-        const result = await playBundle(chapterNow, meta, index, token, startPart);
+        const result = await playBundle(
+          chapterNow, meta, index, token, startPart, source?.url,
+        );
         if (token !== tokenRef.current) return;
         if (result === "ended") {
           setState("idle");

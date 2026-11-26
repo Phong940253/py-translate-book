@@ -43,6 +43,7 @@ import { ShortcutsDialog } from "./panels/ShortcutsDialog";
 import { TocPanel } from "./panels/TocPanel";
 import { TtsPanel } from "./panels/TtsPanel";
 import type { PanelName } from "./panels/PanelName";
+import { useOfflineAudio } from "./hooks/useOfflineAudio";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { apiUrl } from "../../lib/apiBase.mjs";
 import { loadDocHtml, withBase } from "../../lib/readerDoc.mjs";
@@ -304,6 +305,14 @@ export function ReaderPage() {
   }, []);
 
   const cache = useTtsCacheControls({ path, chapter, voice: tts.voice, open: ttsOpen });
+  const offlineAudio = useOfflineAudio({
+    path,
+    name: meta?.title || path.split(/[/\\]/).pop() || "Sách",
+    voice: tts.voice,
+    chapter,
+    chapters: total,
+    open: ttsOpen,
+  });
   // Height of the read-aloud bar, published for the same reason MusicPlayer
   // publishes `--bgm-bar-height`: the selection toolbar is fixed at the bottom
   // and used to be placed over these bars instead of above them.
@@ -1079,6 +1088,7 @@ export function ReaderPage() {
         autoScroll={autoScroll}
         setAutoScroll={setAutoScroll}
         cache={cache}
+        offlineAudio={offlineAudio}
         tts={tts}
         total={total}
         meta={meta}

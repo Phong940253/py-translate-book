@@ -18,7 +18,7 @@
 | `plan-tts-chapter-parallel.md` | TTS chapter pre-render design (parallel engines, disk cache) |
 | `chapter-logs.md` | per-chapter logs: why the job log cannot answer "what happened to chapter 371", where the files live, the route and its tests |
 | `tts-memory.md` | vì sao webui rảnh vẫn giữ ~10 GB: mỗi worker pre-render là một bản model (số đo), và bản vá `release_slots()` trả lại 1,9 GB RSS/worker khi job xong; §7–§8 là kế toán commit (`mem_report.py`, kể cả `--pid` cho app khác như SignalRGB) |
-| `tts-offline-plan.md` | kế hoạch tải audio TTS về máy để nghe offline, ưu tiên dung lượng: số đo 111 kbps hiện tại vs Opus 24/32/48 kbps, kiến trúc pack + Cache API, tiêu chí dung lượng (≤25 % bundle cũ), giai đoạn P0–P3 và các bẫy codec/muxer |
+| `tts-offline-plan.md` | tải audio TTS về máy để nghe offline, ưu tiên dung lượng: **đã làm** (Opus 24 kbps trong `.ogg`, `cache/tts-offline/`, 5 route, cache `pytb-tts-offline`, không trần dung lượng), kèm số đo 111 kbps vs 24 kbps (0,21× bundle), kiến trúc, giai đoạn và 4 bẫy codec/muxer/SW |
 | `tts-custom-voices.md` | giọng đọc tự tạo từ đoạn thu (voice cloning): API, nơi lưu, vì sao mã giọng chứa digest, test, và phần chưa kiểm được vì hết bộ nhớ |
 | `crawl-source-repair.md` | nguồn crawl trả đoạn **sai thứ tự** (data/511279, từ chương 363): cách đo bằng `order_score`, thay bằng 69shuba với `--match-by-number`, và những gì phải sửa cùng lượt (checkpoint, cache audio, EPUB nguồn) |
 | `tts-benchmark.md` | đo tốc độ TTS trên máy này: CPU fp32 vs DirectML (RX 6700 XT), vì sao "GPU batch 50–91×" là CUDA-only, và batch thật = nhiều worker process |

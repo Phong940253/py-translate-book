@@ -21,6 +21,9 @@
 const CACHE = "pytb-app-v2";
 const OFFLINE = "pytb-v2-offline";
 const AUDIO = "pytb-tts-v1";
+/** Offline packs: written by the downloader, read by the player, never evicted
+    here (the user chose to spend the space, and the server keeps a copy). */
+const OFFLINE_AUDIO = "pytb-tts-offline";
 const KEEP = 160;
 /* Every cached chapter bundle is an hour of speech: keep a handful, not all of
    them, so a long book cannot fill the phone's quota. */
@@ -77,7 +80,8 @@ self.addEventListener("activate", (event) => {
     caches.keys()
       .then((keys) => Promise.all(
         keys
-          .filter((key) => key !== CACHE && key !== OFFLINE && key !== AUDIO)
+          .filter((key) => key !== CACHE && key !== OFFLINE && key !== AUDIO
+            && key !== OFFLINE_AUDIO)
           .map((key) => caches.delete(key)),
       ))
       .then(() => self.clients.claim())
@@ -237,6 +241,17 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname === "/api/tts/chapter-audio") {
     event.respondWith(url.searchParams.get("meta") === "1" ? audioMeta(request) : audioResponse(request));
+    return;
+  }
+  // Downloaded offline packs answer from `pytb-tts-offline` with no network at
+  // all (the downloader wrote both the bytes and the timeline). A chapter that
+  // was never downloaded falls through to the server, which builds it on demand.
+  if (url.pathname === "/api/tts/offline/chapter") {
+    event.respondWith(
+      caches.open(OFFLINE_AUDIO).then((cache) =>
+        cache.match(request).then((hit) => hit || fetch(request))
+      )
+    );
     return;
   }
   if (url.pathname.startsWith("/api/tts") || url.pathname.startsWith("/api/music")) return;

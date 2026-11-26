@@ -38,6 +38,7 @@ src/pytb/                DOMAIN — tuyệt đối không import flask
   rules/                 text (thuần chữ) · store (file+tên) · prompt · analysis
   global_rules.py        shim tái xuất `rules/`
   tts/                   split · cache (bundle + SQLite manifest) · engine (Vieneu ONNX)
+                         offline = pack Opus 24 kbps/chương để tải về máy
                          voicestore + voices = giọng clone từ file người dùng
   segmenter.py           đánh số segment + parse output
   calque.py              bắt Hán-Việt "đọc theo âm" (sai nghĩa)
@@ -46,6 +47,7 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
   voices.py               blueprint /api/tts/voices/custom (giọng tự tạo)
   app.py                 170 dòng: create_app() + guard + register_all()
   api/                   blueprint: jobs library reader books config misc (+music)
+                         tts_offline.py = 5 route tải audio offline (manifest/build/status…)
   guards.py safepaths.py outbound.py runtime.py services.py links.py
   reader.py              shim: reader_page · reader_book · reader_state · reader_anns
   books.py library_db.py music.py lookup.py i18n.py config_schema.py
@@ -169,6 +171,7 @@ turn bằng mỗi kế hoạch.
 | Luật tên nhân vật / pinyin | `src/pytb/rules/*`, `src/pytb/calque.py` | `test_global_rules.py`, `test_hanviet_calque.py`, `test_rules_cleanup.py` |
 | Chia segment / parse output | `src/pytb/segmenter.py` | `test_segments.py`, `tools/qa/scan_segment_markers.py` |
 | TTS / cache audio | `src/pytb/tts/{split,cache,engine}.py` | `test_tts_cache_manifest.py`, `test_tts_prerender.py`, `test_webui_tts_*.py` |
+| Audio offline (tải về máy) | `src/pytb/tts/offline.py`, `webui/api/tts_offline.py`, `frontend/src/lib/offlineAudio.ts`, `frontend/src/features/reader/audio/chapterSource.ts`, `panels/TtsPanel.tsx` | `test_tts_offline.py`, `test_webui_tts_offline.py`, `offline-audio.test.mjs`, `reader-offline-audio.e2e.mjs`, `swOffline.test.mjs` |
 | Giọng đọc tự tạo (clone) | `src/pytb/tts/{voicestore,voices}.py`, `webui/voices.py`, `frontend/src/features/voices/` | `test_tts_voicestore.py`, `test_webui_tts_voices.py`, `voices-clip.test.mjs` |
 | Thêm/bớt font đọc | manifest trong `tools/fonts/build_fonts.py` → chạy lại script (sinh `frontend/src/fonts.css` + `frontend/public/fonts/reader.css`), rồi thêm tile trong `frontend/src/features/reader/fonts.mjs` | `reader-fonts.test.mjs`, `reader-font.e2e.mjs`, `test_the_chapter_document_links_its_own_font_stylesheet` |
 | Đọc EPUB, mục lục, chương | `webui/reader_{page,book}.py` | `test_webui_reader.py` |
@@ -816,6 +819,25 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `para` bằng sub-select để không chạm trần tham số của SQLite). Endpoint mới
   phải khai trong `webui/links.py` (`/api/tts/cache/delete-range`), không thì
   `tests/test_links.py` fail.
+- **Audio offline là một file Opus 24 kbps/chương, không phải bundle.** Bundle
+  là MP3 111 kbps gồm hàng trăm stream nối tiếp (đo: 2,69 GB cho sách 57,6 h);
+  pack nặng 0,21× bundle (2,98 MB cho chương 17,8 phút) và là **một** stream nên
+  seek được. Pack nằm ở `cache/tts-offline/` (`paths.TTS_OFFLINE_DIR`), **không**
+  trong `cache/tts/` — store đó giả định `<sha>.mp3` + `.json`, pack là `.ogg`.
+- **`-b:a 24k` của Opus không phải trần bitrate.** VBR mặc định vượt 1,8× trên
+  tín hiệu dễ (43,3 kbps cho một tone đều) và chỉ chương thật mới tình cờ nằm
+  dưới; phải có `-vbr constrained` thì lời hứa "≤ ¼ bundle" mới đúng. Test
+  `test_a_pack_is_a_quarter_of_the_bundle_or_less` đỏ ngay khi bỏ cờ này.
+- **`activate()` của service worker xoá mọi cache không có trong danh sách.**
+  Thêm cache mới (`pytb-tts-offline`) mà quên tên trong filter là một lần cập
+  nhật shell xoá sạch audio user đã tải — im lặng, không lỗi.
+- **Không có trần dung lượng cho pack** (`_DEFAULT_MAX_BYTES = 0`, `evict_lru` là
+  no-op): user chọn giữ audio của mình. Đừng "dọn hộ" bằng cách bật lại 10 GB.
+- **Pack phủ cả chương ⇒ `covered = true`.** Bundle chỉ trả lời cho đúng đoạn
+  được hỏi (`items[0].i === index`), pack thì chứa mọi đoạn, nên "đọc từ đây"
+  trên pack là một lần ghi `currentTime` (ngoại lệ có chủ ý của luật "`from=` là
+  file khác"); bỏ nhánh này thì reader tưởng pack không phủ đoạn đó và rơi về
+  stream từng câu dù audio đã nằm trên máy.
 - **Chỉ trừ `total` cho file mà manifest đã index.** Bundle nằm trên đĩa nhưng
   vắng row (index dựng lại từ walk thiếu) vẫn bị xoá — nhưng trừ `files/bytes`
   của nó làm cờ `disk` clamp về 0 dù store còn dữ liệu (đã xảy ra: ui báo cache
@@ -969,7 +991,14 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
 
 ## 11. Trạng thái hiện tại (cập nhật khi commit)
 
-- HEAD: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng
+- HEAD: **audio offline** — server tạo một file Opus **24 kbps**/chương
+  (`src/pytb/tts/offline.py`, `cache/tts-offline/`, 5 route trong
+  `webui/api/tts_offline.py`), client tải vào Cache API `pytb-tts-offline` với
+  index `v2.offline.audio` và phát thẳng từ đó; panel "Audio offline" báo dung
+  lượng cả sách trước khi tải, chọn khoảng chương/kbps, **không trần dung
+  lượng**. Pack = **0,21× bundle** (2,98 MB cho chương 17,8 phút) ⇒ sách 57,6 h
+  còn ~0,58 GB thay vì 2,69 GB (`docs/tts-offline-plan.md` §10).
+  Trước đó: **APK Android** (Capacitor) build + chạy trong emulator — asset đóng
   trong app, API trỏ tới server LAN qua Cài đặt → Máy chủ, chương render bằng
   `srcdoc` để giữ same-origin; kèm `docs/android-offline.md` §2.
   Trước đó: reader **nhớ chỗ trong chương** (P0/P1 của `docs/reader-experience-plan.md`:
@@ -978,25 +1007,32 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   **câu**). Trước đó: reader có **33 kiểu chữ** — 29 font nhúng sẵn (64 file `.woff2`,
   **885 kB**, chỉ subset latin+vietnamese) + 4 stack hệ thống; hai stylesheet do
   `tools/fonts/build_fonts.py` sinh ra.
-- Entry bundle: `index-*.js` **436,78 kB / gzip 140,34**, `index-*.css`
-  **88,87 / 13,76 gzip** (64 luật `@font-face`; file font nằm ngoài JS/CSS);
+- Entry bundle: `index-*.js` **443,53 kB / gzip 142,44**, `index-*.css`
+  **89,80 / 13,94 gzip** (64 luật `@font-face`; file font nằm ngoài JS/CSS);
   `VoicesPage-*.js`
   chỉ **10,06 / 3,88 gzip** vì route lazy; `motion-features-*.js` 101,03 /
   **34,35 gzip** (deferred).
-- Test: **746 OK, 1 skip**. Frontend: **148 unit OK**, `tsc` + `vite build` sạch,
-  e2e **91 test / 87 pass / 1 skip / 2 fail** (`AudioLines` trên Chromium headless
-  không có tiếng), chạy `--test-concurrency=4`.
+- Test: **780 OK, 1 skip**. Frontend: **172 unit OK**, `tsc` + `vite build` sạch,
+  e2e **94 test** (91 cũ + 3 của `reader-offline-audio.e2e.mjs`); lần chạy đầy đủ
+  gần nhất 87 pass / 1 skip / 2 fail (`AudioLines` trên Chromium headless không
+  có tiếng). Lượt này chạy riêng `reader-offline-audio` (3/3),
+  `reader-tts-resume` (6/6), `reader-chapter-pacing` (3/3), `reader-keys` (5/5);
+  `reader-tts-highlight-flicker` 1 fail khi chạy song song 3 file rồi pass lại
+  cả hai lần (flake theo tải, không phải regression).
 - Ratchet (`docs/hygiene-baseline.json`): `large_modules 0`, `long_functions 24`,
   `broad_except 76`, `silent_except 14`, `print_calls 9`, `undocumented 26`, `todo 0`,
   `frontend_big_modules 4` (>600 dòng), `frontend_god_files 0` (>1200 dòng) — hai chỉ
   số cuối quét `frontend/src`, vì `tsc` không quan tâm độ dài file. Trước khi dọn:
   6 và 1 (`ReaderPage.tsx` 2179 dòng, nay **1 105** — đã tách `panels/ReaderHeader.tsx`
   và `hooks/useReaderScroll.ts`; vẫn trên trần 600 nên `frontend_big_modules` = 4).
+  `useReaderTts.ts` từng bị đẩy lên 622 dòng khi thêm nhánh audio offline → tách
+  `audio/chapterSource.ts` (`resolveChapterSource` + `paragraphIndexFor`), nay
+  **592**; đừng thêm vào file đó mà không tách tiếp.
 - Nợ đã biết: file quá lớn — kế hoạch chia tách từng bước ở
   `docs/cleanup-large-files.md` (Python: `pytb/tts/engine.py` 1180 dòng, cách trần
   ratchet 1200 đúng 20 dòng; `job.run_translation` 461 dòng) và
   `docs/cleanup-frontend.md` (`ReaderPage.tsx` 2179 dòng/28 state/9 panel,
-  `LibraryPage.tsx` 1066, `lib/api.ts` 1058, `useReaderTts.ts` 1055 — **không có
+  `LibraryPage.tsx` 1066, `lib/api.ts` 1058, `useReaderTts.ts` 592 — **không có
   cổng nào canh kích thước frontend**, P0 của kế hoạch đó là thêm cổng); F7 rate limit; nửa `webui/` chưa chuyển sang `src/pytb_web`; shim
   tương thích chưa xoá; 2 test `AudioLines` trong
   `frontend/tests/background-audio.e2e.mjs` fail trên mọi revision (headless

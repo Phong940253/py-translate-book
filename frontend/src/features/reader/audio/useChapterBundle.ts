@@ -193,7 +193,15 @@ export function useChapterBundle({
    * start (no bundle, decode error) — the caller then streams as before.
    */
   const playBundle = useCallback(
-    (chapterNow: number, meta: ChapterAudioMeta, fromIndex: number, token: number, startPart = 0) =>
+    (
+      chapterNow: number,
+      meta: ChapterAudioMeta,
+      fromIndex: number,
+      token: number,
+      startPart = 0,
+      /** An offline pack: the whole chapter in one file, so `from` is a seek. */
+      src?: string,
+    ) =>
       new Promise<"ended" | "failed">((resolve) => {
         const audio = audioRef.current;
         if (!audio || !meta.items.length) {
@@ -388,14 +396,18 @@ export function useChapterBundle({
           // sentence. `start`/`dur` are frame-counted when the server says
           // `exact`, so the seek lands on the sentence the voice stopped at
           // instead of replaying the paragraph from its first word.
-          if (startPart > 0) {
-            const into = partSeconds(first, startPart);
-            if (into > 0.05) {
-              try {
-                audio.currentTime = first.start + into;
-              } catch {
-                // metadata refused the seek; the paragraph still plays whole
-              }
+          // Two sources of offset, one seek: a resumed sentence (`startPart`)
+          // and — for an offline pack, which holds the *whole* chapter — the
+          // paragraph the reader asked for. The server-path file starts at the
+          // requested paragraph, so `first.start` is 0 there and only the part
+          // offset applies.
+          const into = startPart > 0 ? partSeconds(first, startPart) : 0;
+          const seekTo = first.start + into;
+          if (seekTo > 0.05) {
+            try {
+              audio.currentTime = seekTo;
+            } catch {
+              // metadata refused the seek; the paragraph still plays whole
             }
           }
           void audio.play().catch(() => {
@@ -407,7 +419,7 @@ export function useChapterBundle({
         // The file *starts* at the requested paragraph (`from`), so there is no
         // seek to lose: the reader asked the server for a slice, not for a jump
         // inside the whole chapter.
-        audio.src = chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
+        audio.src = src || chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
       }),
     [blocksRef, frameRef, path, setCurrentItem, setCurrentPart, takeOverPainting],
   );

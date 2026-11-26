@@ -26,6 +26,15 @@ test("installing caches the hashed assets, not just the html", () => {
   assert.ok(/matchAll\(.*assets/.test(sw), "the precache does not look for built assets");
 });
 
+test("downloaded offline packs are never evicted by the worker", () => {
+  // activate() deletes every cache it does not list: forgetting this one wiped
+  // a user's whole downloaded audiobook on a shell update.
+  assert.match(sw, /const OFFLINE_AUDIO = "pytb-tts-offline"/);
+  assert.match(sw, /key !== OFFLINE_AUDIO/);
+  assert.ok(sw.includes("/api/tts/offline/chapter"), "packs are not served from cache");
+  assert.ok(!/OFFLINE_AUDIO[\s\S]{0,80}AUDIO_KEEP/.test(sw), "packs must not be trimmed");
+});
+
 test("chapter audio is cached, and only a bounded number of bundles", () => {
   assert.ok(sw.includes("/api/tts/chapter-audio"), "audio is skipped by the worker");
   assert.match(sw, /const AUDIO_KEEP = \d+/);

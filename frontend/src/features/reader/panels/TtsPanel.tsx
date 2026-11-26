@@ -2,7 +2,7 @@
  * Read-aloud and background music: the transport, the pre-render cache, and the
  * music list. The cache controls live in `useTtsCacheControls` so this file only
  * says what the reader sees. */
-import { AudioLines, ChevronLeft, ChevronRight, Headphones, Loader2, Music2, Pause, Play, Square, Trash2, X } from "lucide-react";
+import { AudioLines, ChevronLeft, ChevronRight, Download, Headphones, Loader2, Music2, Pause, Play, Square, Trash2, X } from "lucide-react";
 import { formatBytes } from "../../../lib/api";
 import { cn } from "../../../lib/cn";
 import { confirmAction } from "../../../lib/dialog";
@@ -11,6 +11,7 @@ import type { ReaderMeta, Track } from "../../../lib/api";
 import { clamp } from "../../../lib/num";
 import { chapterTitle } from "../chapterTitle";
 import { formatEta } from "../formatEta";
+import type { useOfflineAudio } from "../hooks/useOfflineAudio";
 import type { useTtsCacheControls } from "../hooks/useTtsCacheControls";
 import type { useReaderTts } from "../useReaderTts";
 import { ReaderPanel } from "../ReaderPanel";
@@ -32,6 +33,7 @@ export function TtsPanel({
   autoScroll,
   setAutoScroll,
   cache,
+  offlineAudio,
   tts,
   meta,
   total,
@@ -52,6 +54,7 @@ export function TtsPanel({
   autoScroll: boolean;
   setAutoScroll: (on: boolean) => void;
   cache: ReturnType<typeof useTtsCacheControls>;
+  offlineAudio: ReturnType<typeof useOfflineAudio>;
   tts: ReturnType<typeof useReaderTts>;
   meta?: ReaderMeta;
   total: number;
@@ -320,6 +323,110 @@ export function TtsPanel({
               <p className="mt-2 text-xs text-warning">Bỏ qua {cacheJob.skipped_chapters.length} chương chưa dịch xong: {cacheJob.skipped_chapters.join(", ")}</p>
             ) : null}
             {cache.startCache.isError ? <p className="mt-2 text-xs text-danger">{cache.startCache.error instanceof Error ? cache.startCache.error.message : "Không bắt đầu được cache."}</p> : null}
+          </section>
+
+          <section className="rounded-xl border border-line bg-surface-2/50 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><Download className="h-4 w-4 text-accent" /> {t("Audio offline")}</h3>
+              <span className="text-xs text-muted">
+                {offlineAudio.entry ? `${formatBytes(offlineAudio.entry.bytes)} · ${offlineAudio.entry.chapters.length} ch` : "—"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              {offlineAudio.manifestQuery.isLoading
+                ? t("Đang tính dung lượng…")
+                : offlineAudio.manifest
+                  ? t("Cả sách: {n} chương · khoảng {size}. Chất lượng {q} kbps.", {
+                    n: offlineAudio.manifest.total,
+                    size: formatBytes(offlineAudio.manifest.bytes),
+                    q: offlineAudio.q,
+                  })
+                  : t("Chưa lấy được dung lượng.")}
+            </p>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="min-w-16 flex-1 space-y-1">
+                <span className="text-xs uppercase tracking-wide text-faint">{t("Từ chương")}</span>
+                <input
+                  className="input min-h-8 py-1 text-xs"
+                  type="number"
+                  min={1}
+                  max={total}
+                  value={offlineAudio.lo}
+                  disabled={offlineAudio.busy}
+                  onChange={(event) => offlineAudio.setRangeLo(clamp(Number(event.target.value) || 1, 1, total))}
+                />
+              </label>
+              <label className="min-w-16 flex-1 space-y-1">
+                <span className="text-xs uppercase tracking-wide text-faint">{t("Đến chương")}</span>
+                <input
+                  className="input min-h-8 py-1 text-xs"
+                  type="number"
+                  min={1}
+                  max={total}
+                  value={offlineAudio.hi}
+                  disabled={offlineAudio.busy}
+                  onChange={(event) => offlineAudio.setRangeHi(clamp(Number(event.target.value) || 1, 1, total))}
+                />
+              </label>
+              <label className="min-w-16 space-y-1">
+                <span className="text-xs uppercase tracking-wide text-faint">kbps</span>
+                <select
+                  className="input min-h-8 py-1 text-xs"
+                  value={offlineAudio.q}
+                  disabled={offlineAudio.busy}
+                  onChange={(event) => offlineAudio.setQ(Number(event.target.value))}
+                >
+                  {offlineAudio.qualities.map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="mt-2 flex gap-2">
+              <button
+                className="btn btn-secondary min-h-8 flex-1 px-2 text-xs"
+                disabled={offlineAudio.busy || offlineAudio.manifestQuery.isLoading}
+                onClick={() => void offlineAudio.start(offlineAudio.lo, offlineAudio.hi)}
+              >
+                {offlineAudio.busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                {offlineAudio.busy ? t("Đang tải…") : t("Tải khoảng này")}
+              </button>
+              {offlineAudio.busy ? (
+                <button className="btn btn-ghost min-h-8 px-2 text-xs" onClick={offlineAudio.cancel}>{t("Dừng")}</button>
+              ) : (
+                <button
+                  className="btn btn-ghost min-h-8 px-2 text-xs text-danger"
+                  disabled={offlineAudio.manifestQuery.isLoading}
+                  onClick={() => void offlineAudio.start(1, total)}
+                >{t("Tải cả sách")}</button>
+              )}
+            </div>
+            {offlineAudio.running ? (
+              <div className="mt-2 space-y-1">
+                <div className="h-1.5 overflow-hidden rounded-full bg-surface-3">
+                  <div className="h-full bg-accent transition-all" style={{ width: `${offlineAudio.running.pct}%` }} />
+                </div>
+                <p className="text-xs text-muted tabular-nums">
+                  {offlineAudio.running.done}/{offlineAudio.running.total} chương · {formatBytes(offlineAudio.running.bytes)}
+                </p>
+              </div>
+            ) : null}
+            {offlineAudio.entry?.chapters.length ? (
+              <button
+                className="btn btn-ghost mt-2 min-h-8 w-full px-2 text-xs text-danger"
+                disabled={offlineAudio.busy}
+                onClick={async () => {
+                  const ok = await confirmAction({
+                    title: t("Xoá audio offline của sách này?"),
+                    description: t("Máy sẽ phải tải lại khi muốn nghe offline."),
+                    confirmLabel: t("Xoá"),
+                    danger: true,
+                  });
+                  if (ok) await offlineAudio.remove();
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> {t("Xoá audio đã tải")}
+              </button>
+            ) : null}
+            {offlineAudio.error ? <p className="mt-1 text-xs text-danger">{offlineAudio.error}</p> : null}
           </section>
 
           <section>
