@@ -27,6 +27,41 @@ cd android
 Bản release **nhỏ hơn debug** (5,6 MB so với 9,9 MB) vì không kèm dev server của
 Capacitor; hành vi giống hệt.
 
+## Tên hiển thị và icon
+
+Tên dưới icon là **Truyện Dịch** — hai chỗ phải cùng một giá trị:
+`res/values/strings.xml` (`app_name`, `title_activity_main`, dùng cho icon và
+danh sách app đang mở) và `frontend/capacitor.config.json` (`appName`). Đổi tên
+thì sửa cả hai rồi build lại; `npx cap sync` không ghi đè `strings.xml`.
+
+Icon sinh từ **một** ảnh gốc 1024×1024 (`images/app-icon-*.jpg`, nền phẳng, một
+glyph ở giữa) bằng script, không sửa tay từng file:
+
+```bash
+$PY tools/android/build_icons.py images/app-icon-book-translate-eac03e.jpg
+```
+
+Script ghi, cho từng mật độ (mdpi 48 → xxxhdpi 192):
+
+| File | Dùng cho |
+|---|---|
+| `mipmap-*/ic_launcher.png` | launcher cũ (API < 26) và vài launcher không dùng adaptive |
+| `mipmap-*/ic_launcher_round.png` | launcher xin icon tròn |
+| `mipmap-*/ic_launcher_foreground.png` | lớp trước của adaptive icon (108 dp, glyph trong safe zone ~68 %) |
+| `drawable*/splash.png` (11 file) | splash Capacitor, glyph 30 % cạnh ngắn, quantize 64 màu |
+| `values/ic_launcher_background.xml` | màu nền lấy **đúng** từ viền ảnh gốc |
+
+Vì sao lấy màu nền từ ảnh gốc thay vì hằng số: adaptive icon bị launcher cắt
+theo hình (tròn, squircle, giọt nước). Lớp foreground được đệm bằng chính màu nền
+của ảnh, nên chỗ bị cắt luôn cùng một màu — không có viền/vệt lạ. Đổi ảnh gốc thì
+chạy lại script, đừng chỉ thay `ic_launcher.png`.
+
+Kiểm nhanh sau khi build:
+
+```bash
+/f/android/sdk/build-tools/35.0.0/aapt2.exe dump badging     frontend/android/app/build/outputs/apk/release/py-translate-book-<ver>.apk   | grep -E "^package|application-label:"
+```
+
 ## Ký
 
 - Khoá: `frontend/android/keystore/pytb-release.jks`

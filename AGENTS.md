@@ -908,6 +908,14 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (đo: 14 s thật, 140 s khi pipe). `nohup … </dev/null >log 2>&1 & disown` rồi
   `grep` log. Và **đừng chạy hai lượt song song** — chúng bấm lên cùng một máy.
 
+- **Icon Android sinh bằng script, không sửa tay từng file.** `tools/android/
+  build_icons.py <ảnh 1024×1024>` ghi 5 mật độ `ic_launcher*.png` (vuông + tròn +
+  foreground adaptive) + 11 `splash.png` + `values/ic_launcher_background.xml`.
+  Màu nền lấy **từ viền ảnh gốc** để mask của launcher (tròn/squircle) cắt vào
+  đúng màu nền, không lộ viền. Tên hiển thị có **hai** chỗ phải cùng giá trị:
+  `res/values/strings.xml` (`app_name`) và `frontend/capacitor.config.json`
+  (`appName`); `npx cap sync` không ghi đè `strings.xml`. Chi tiết:
+  `docs/android-release.md` §"Tên hiển thị và icon".
 - **Khoá ký release của APK nằm ngoài git và không được mất.** `frontend/android/
   keystore/pytb-release.jks` + `keystore.properties` (git-ignored, `app/build.gradle`
   đọc nếu có). Mất khoá = lần cập nhật sau phải gỡ app, tức mất sách đã tải

@@ -1,6 +1,6 @@
 {
   "appId": "com.pytb.reader",
-  "appName": "py-translate-book",
+  "appName": "Truyện Dịch",
   "webDir": "../webui/static/app",
   "server": {
     "androidScheme": "https",
