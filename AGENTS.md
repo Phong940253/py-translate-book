@@ -18,6 +18,7 @@
 | `docs/refactor-plan.md` | cấu trúc đích, 5 giai đoạn (đã xong), nợ kỹ thuật còn lại |
 | `docs/security-review.md` | F1–F7: 6 lỗi đã đóng, F7 (rate limit) chưa làm |
 | `docs/ui-ux-proposals.md` | backlog UI/UX đã đo, P0/P1/P2 |
+| `docs/android-auto-update.md` | **kế hoạch** cập nhật APK ngay trong app; Android không cho app sideload cài im lặng, đích là 1 cú bấm + nút Cài |
 | `docs/ui-animations.md` | kế hoạch animation (thư viện `motion`, token, bề mặt, test) |
 | `README.md` / `README.vi.md` | cách chạy app |
 
