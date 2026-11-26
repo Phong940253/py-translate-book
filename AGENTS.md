@@ -45,6 +45,7 @@ src/pytb/                DOMAIN — tuyệt đối không import flask
   calque.py              bắt Hán-Việt "đọc theo âm" (sai nghĩa)
   engines/               adapter model (openai-compatible, gemini, webai…)
 webui/                   LỚP WEB (Flask) — nơi duy nhất được import flask
+  api/app_update.py      phát hành APK: /api/app/version + /api/app/apk/<name>
   voices.py               blueprint /api/tts/voices/custom (giọng tự tạo)
   app.py                 170 dòng: create_app() + guard + register_all()
   api/                   blueprint: jobs library reader books config misc (+music)
@@ -55,6 +56,7 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
   static/app/            build của frontend (git-ignored)
 crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
+  android/release_manifest.py   publish APK -> var/app + release.json (hook build)
 frontend/                React + Vite (UI duy nhất)
   src/fonts.css + public/fonts/  29 font đọc (`.woff2`, OFL) — **sinh ra** bởi
                          `tools/fonts/build_fonts.py`; cùng script đó ghi
@@ -122,6 +124,9 @@ $PY tools/qa/hygiene.py --write
 
 # toàn màn hình trên app: dải status bar có thật sự mất chỗ không (cần một chương đang mở)
 node tools/android/fullscreen_probe.mjs
+
+# publish APK cho app tự cập nhật (build hook đã tự chạy; đây là bản tay)
+$PY tools/android/release_manifest.py [--apk <path>] [--print]
 
 # QA bản dịch: marker rò + đoạn bị cắt (exit 1 = có lỗi)
 $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
@@ -311,6 +316,7 @@ var/books/                  sách nguồn + bản dịch + MỌI sidecar của c
 var/jobs/<job_id>.json      record job (atomic write) + .checkpoint.json
 var/jobs/<job_id>.log       log của job (cắt còn 4000 dòng mới nhất)
 var/jobs/<job_id>.ch/<nnnn>.log  log riêng từng chương (chaplog, xem docs/chapter-logs.md)
+var/app/                    APK phát hành + release.json (app tự cập nhật từ đây)
 var/cache/library.sqlite3   index thư viện (XOÁ ĐƯỢC, tự index lại)
 var/cache/reading_stats.json
 var/logs/translation-<ngày>.log      log CLI cũ đã lưu trữ (apps/translate.py ghi
@@ -470,6 +476,14 @@ walk store.
   từ). Đếm sai thì một câu có số bị coi là "model đọc lặp" → retry với cap quá nhỏ
   → **mất chữ** (chương 116 của 都重生了谁谈恋爱啊: nghe "sẽ tồn tại" thay vì "sẽ tồn
   tại mãi mãi"). Cap an toàn là ~0,2 s/âm tiết; quá 6 âm tiết thì không cap.
+- **`var/app/` + `release.json` là cái app đọc, không phải Dropbox.** Bản build
+  chỉ có trên máy này thì điện thoại không bao giờ thấy. `assembleRelease` chạy
+  `tools/android/release_manifest.py` trong `doLast` (cạnh `copyApkToDropbox`);
+  thiếu Python hoặc tool lỗi chỉ **warn**, build vẫn xanh — nên muốn chắc thì grep
+  log build tìm `published …`. `versionCode` **không** suy ra được từ tên APK:
+  chép tay APK vào `var/app/` thì route vẫn trả bản đó nhưng `versionCode: null`,
+  và client so số của `versionName`. Notes lấy từ mục `## <version>` trong
+  `frontend/android/changelog.md` — viết ở đó, đừng viết trong doc này.
 - **Trên app, ẩn thanh hệ thống ≠ trả lại chỗ.** `WindowInsetsControllerCompat.
   hide(systemBars())` (nhất là với `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) chỉ
   làm biểu tượng status bar biến mất: cửa sổ vẫn `fitsSystemWindows` nên dải

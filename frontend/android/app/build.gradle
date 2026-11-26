@@ -102,8 +102,49 @@ def copyApkToDropbox = {
     }
 }
 
+// Publish the release to the server that the app updates *from*: copy the APK
+// into var/app/ and write release.json (version code, sha256, notes) next to it.
+// Without this step a new build exists only on this PC, and every phone keeps
+// reading the old one — the in-app updater has nothing to offer.
+//
+// `-PapkSkipPublish` skips it; `-PpythonExe=<path>` points at the interpreter
+// (this repo's is a conda env, `python` on PATH is not guaranteed to be it). A
+// missing python or a failed run only warns: a released APK that is not yet
+// advertised is still a usable APK.
+def publishRelease = {
+    def outDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+    def apks = (outDir.listFiles({ f -> f.isFile() && f.name.endsWith(".apk") } as FileFilter) ?: []) as List
+    if (!apks) {
+        logger.warn("publishRelease: no APK in ${outDir}")
+        return
+    }
+    def python = (findProperty("pythonExe") ?: System.getenv("PYTB_PYTHON") ?: "python") as String
+    def script = new File(rootProject.projectDir, "../../tools/android/release_manifest.py").canonicalFile
+    apks.each { apk ->
+        try {
+            def result = providers.exec {
+                commandLine python, script.absolutePath, "--apk", apk.absolutePath
+                ignoreExitValue = true
+            }
+            def output = result.standardOutput.asText.get().trim()
+            if (result.result.get().exitValue == 0) {
+                logger.lifecycle(output)
+            } else {
+                logger.warn("publishRelease: ${script} failed for ${apk.name}")
+            }
+        } catch (Exception e) {
+            logger.warn("publishRelease skipped (${e.message}); copy the APK to var/app/ by hand")
+        }
+    }
+}
+
 tasks.matching { it.name == "assembleRelease" }.configureEach {
-    doLast { copyApkToDropbox() }
+    doLast {
+        copyApkToDropbox()
+        if (!project.hasProperty("apkSkipPublish")) {
+            publishRelease()
+        }
+    }
 }
 
 try {

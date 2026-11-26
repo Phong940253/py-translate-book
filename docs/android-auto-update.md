@@ -4,8 +4,8 @@
 > không phải mở Dropbox, không phải `adb install`, dữ liệu (sách, cache TTS, vị
 > trí đọc) giữ nguyên.
 >
-> Trạng thái: **kế hoạch**, chưa code. Ước lượng 1 ngày công + 1 vòng đo trên
-> máy thật.
+> Trạng thái: **T1 xong** (`88958e0` plan, `4f2b6db` server+tools). T2–T5 còn
+> lại. Ước lượng 1 ngày công + 1 vòng đo trên máy thật.
 
 ---
 
@@ -25,6 +25,28 @@ LAN nhà (~20–50 ms RTT, Wi-Fi 5) dự kiến 1–3 s — **cần đo lại** 
 thật, đừng lấy số này làm KPI.
 
 ---
+
+## 0a. Đã làm (T1) — số đo thật
+
+`webui/api/app_update.py` + `tools/android/release_manifest.py` + hook Gradle.
+
+| Việc | Kết quả đo |
+|---|---|
+| `GET /api/app/version` trên server thật (5062) | `200`, `Cache-Control: no-store`, `{"versionName":"1.5","versionCode":6,"size":6079169,...}` |
+| `GET /api/app/apk/py-translate-book-1.5.apk` | tải đủ **6 079 169 byte**, sha256 trùng `release.json` |
+| `Range: bytes=0-15` | `206`, `Content-Range: bytes 0-15/6079169`, 4 byte đầu `PK` |
+| tên file xấu (`release.json`, `..%2Fconfig.yaml`, `.apk2`) | `404` cả ba |
+| `assembleRelease` (1 lần, 43 s) | copy Dropbox **và** `published py-translate-book-1.5.apk -> var/app` + `release.json` |
+| `assembleRelease -PpythonExe=definitely-not-python` | chỉ warn `publishRelease skipped …`, `BUILD SUCCESSFUL` — tool hỏng không làm chết phát hành |
+
+Hai chỗ kế hoạch nói khác thực tế, đã chốt theo thực tế:
+
+* **`versionCode` không suy ra được từ tên file.** APK chép tay vào `var/app/`
+  vẫn được phục vụ nhưng `versionCode: null`; client so **số của versionName**
+  (`1.10 > 1.9`, không so chuỗi). Sidecar `release.json` chỉ là thông tin thêm.
+* **Notes nằm ở `frontend/android/changelog.md`**, không phải
+  `docs/android-release.md` — file release doc dài, đọc bằng mắt; changelog là
+  mục `## <version>` ngắn để hiện trên điện thoại.
 
 ## 1. Vì sao không thể "im lặng" tuyệt đối
 

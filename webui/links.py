@@ -26,6 +26,12 @@ API_PATHS: dict[str, tuple[str, ...]] = {
         "/api/admin/users/<user_id>",
     ),
     "shell": ("/api/bootstrap",),
+    # The updater: the app asks which build is published here and downloads it
+    # from the same server, so a sideloaded APK can update itself.
+    "app": (
+        "/api/app/apk/<name>",
+        "/api/app/version",
+    ),
     "jobs": (
         "/api/jobs",
         "/api/jobs/<job_id>",

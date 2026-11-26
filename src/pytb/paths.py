@@ -101,6 +101,12 @@ USERS_PATH = os.path.join(CACHE_DIR, "users.json")
 #: ``cache/tts``: clearing the rendered-audio cache must not delete the voices.
 VOICES_DIR = _prefer("PYTB_VOICES_DIR", data_path("voices"), None)
 
+#: Published APKs, newest wins: the in-app updater reads ``release.json`` here and
+#: downloads the file next to it. Written by ``tools/android/release_manifest.py``
+#: (run from the Gradle release hook), never by hand — an APK copied in by hand
+#: still works, it just carries no version code and no release notes.
+APP_DIR = _prefer("PYTB_APP_DIR", data_path("app"), None)
+
 MUSIC_DIR = _prefer("PYTB_MUSIC_DIR", data_path("music"), os.path.join(PROJECT_ROOT, "music"))
 ILLUSTRATION_DIR = _prefer(
     "PYTB_ILLUSTRATION_DIR",
@@ -178,7 +184,8 @@ def migrate_jobs() -> int:
 
 def ensure_runtime_dirs() -> None:
     """Create the folders a fresh checkout needs (never inside the package)."""
-    for path in (DATA_ROOT, CACHE_DIR, os.path.dirname(READING_STATS_PATH), os.path.dirname(USERS_PATH)):
+    for path in (DATA_ROOT, CACHE_DIR, os.path.dirname(READING_STATS_PATH),
+                 os.path.dirname(USERS_PATH), APP_DIR):
         try:
             os.makedirs(path, exist_ok=True)
         except OSError:

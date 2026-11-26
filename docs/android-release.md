@@ -97,6 +97,14 @@ adb install -r "$APK"
 adb uninstall com.pytb.reader && adb install "$APK"
 ```
 
+> `assembleRelease` không chỉ tạo file: `doLast` copy APK sang `F:/Dropbox` **và**
+> chạy `tools/android/release_manifest.py` để đặt APK + `release.json` vào
+> `var/app/`, chỗ `webui/api/app_update.py` phục vụ cho tính năng tự cập nhật
+> (`docs/android-auto-update.md`). Python mặc định lấy từ `PYTB_PYTHON` hoặc
+> `-PpythonExe=<đường dẫn>` (máy này là conda env, `python` trên PATH không chắc
+> đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
+> vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
+
 Bản mới nhất: **1.5** (`versionCode 6`) — **toàn màn hình thật**: trước đây bấm
 "Toàn màn hình" chỉ ẩn *biểu tượng* status bar, còn dải trống của nó vẫn bị giữ
 (xem §Toàn màn hình). Nâng cấp tại chỗ được vì cùng keystore; số đo: 6.079.169
