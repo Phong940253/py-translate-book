@@ -9,6 +9,13 @@ riêng, cài được lên điện thoại và cập nhật được về sau.
 frontend/android/app/build/outputs/apk/release/py-translate-book-1.0.apk
 ```
 
+**Sau mỗi lần build, APK tự được copy sang `F:/Dropbox`** (`doLast` của
+`assembleRelease` trong `app/build.gradle`) — đó là chỗ lấy file để cài lên điện
+thoại, không cần copy tay. `assembleRelease` luôn chạy nên lần build nào cũng
+copy; dùng `doLast` (không phải `finalizedBy`) để một build **thất bại** không
+copy APK cũ sang Dropbox. Bản cũ không bị xoá, nên lùi phiên bản được; đổi thư
+mục bằng `./gradlew assembleRelease -PapkDropboxDir=...`.
+
 Tên file do gradle sinh (`applicationVariants.all` → `py-translate-book-<versionName>.apk`),
 nên hai bản khác phiên bản không ghi đè nhau trong thư mục Download. Đổi phiên bản:
 `versionName` trong `frontend/android/app/build.gradle`.

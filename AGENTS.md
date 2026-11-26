@@ -142,6 +142,16 @@ $PY -m crawler.crawl --bid 546610 --from 1 --to 50 --title "Tên gốc"
 $PY -m crawler.crawl --bid 546610 --rebuild-only      # offline: dựng EPUB từ raw
 ```
 
+**Luật APK (bắt buộc):** build release xong là APK **tự copy sang
+`F:/Dropbox`** — chỗ user lấy file để cài lên điện thoại. Việc copy nằm trong
+`frontend/android/app/build.gradle` (`doLast` của `assembleRelease` gọi
+`copyApkToDropbox`), nên **không có lệnh tay nào** cần nhớ; đổi thư mục thì
+truyền `-PapkDropboxDir=<path>`. `assembleRelease` là task vòng đời (không có
+output) nên lần nào gọi cũng chạy ⇒ copy luôn xảy ra; **đừng** đổi sang
+`finalizedBy`, finalizer chạy cả khi build **thất bại** và sẽ copy APK cũ sang
+Dropbox y như bản mới. Copy không xoá bản cũ (`py-translate-book-*.apk` nằm song
+song để lùi phiên bản).
+
 Ghi chú môi trường: **không có pytest**, **không có ruff/mypy** → dùng `unittest`
 và `tools/qa/hygiene.py`. `python -c "import pytb"` cần `sys.path.insert(0, "src")`
 chỉ vì `-c` không bootstrap như `webui`/`tests`/`apps`.

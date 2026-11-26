@@ -76,6 +76,36 @@ dependencies {
 
 apply from: 'capacitor.build.gradle'
 
+// Rule (AGENTS.md §4): a release build is not done until the APK sits in the
+// Dropbox folder the phone installs from, so the copy is part of the build.
+// `assembleRelease` is a lifecycle task — it has no outputs, so it runs on every
+// invocation and this `doLast` always fires. A finalizer would also fire after a
+// *failed* build, which copies the previous APK forward and looks like a fresh
+// one; `doLast` only runs when the build succeeded.
+def apkDropboxDir = new File((findProperty("apkDropboxDir") ?: "F:/Dropbox") as String)
+
+def copyApkToDropbox = {
+    def outDir = layout.buildDirectory.dir("outputs/apk/release").get().asFile
+    def apks = (outDir.listFiles({ f -> f.isFile() && f.name.endsWith(".apk") } as FileFilter) ?: []) as List
+    if (!apks) {
+        logger.warn("copyApkToDropbox: no APK in ${outDir}")
+        return
+    }
+    if (!apkDropboxDir.isDirectory()) {
+        logger.warn("copyApkToDropbox: ${apkDropboxDir} does not exist")
+        return
+    }
+    apks.each { apk ->
+        def dest = new File(apkDropboxDir, apk.name)
+        ant.copy(file: apk, tofile: dest, overwrite: true)
+        logger.lifecycle("APK copied -> ${dest} (${apk.length()} bytes)")
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    doLast { copyApkToDropbox() }
+}
+
 try {
     def servicesJSON = file('google-services.json')
     if (servicesJSON.text) {
