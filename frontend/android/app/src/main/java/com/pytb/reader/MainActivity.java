@@ -45,6 +45,8 @@ public class MainActivity extends BridgeActivity {
     private boolean bridgeAdded;
     private int insetTop;
     private int insetBottom;
+    /** True between hide and show of the system bars (see enableFullscreen). */
+    private boolean fullscreen;
 
     @Override
     public void onStart() {
@@ -92,17 +94,62 @@ public class MainActivity extends BridgeActivity {
             WindowInsetsControllerCompat controller =
                     WindowCompat.getInsetsController(getWindow(), decor);
             if (controller == null) return;
+            fullscreen = on;
             if (on) {
+                // Hiding the bars is not enough on a window that "fits system
+                // windows": the decor keeps reserving the *reported* status bar
+                // height — a swipe-revealable bar keeps reporting it while it
+                // is hidden — so the icons vanished but the empty band stayed.
+                // Dropping the fit flag is what actually hands the space back.
+                decor.setFitsSystemWindows(false);
+                WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
                 controller.hide(WindowInsetsCompat.Type.systemBars());
                 controller.setSystemBarsBehavior(
                         WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                // Nothing is reserved while the bars are gone, whatever the
+                // framework still reports: the page's bottom bars must not sit
+                // above a navigation bar that is not there.
+                pushInsets(0, 0);
+                publishFullscreenFacts(decor, 320);
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars());
+                decor.setFitsSystemWindows(true);
+                WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+                reapplyInsets(decor);
+                publishFullscreenFacts(decor, 320);
             }
-            // Hiding the bars changes the insets: re-publish them so sticky
-            // bars drop their safe-area padding instead of leaving a gap.
-            ViewCompat.requestApplyInsets(decor);
+            decor.requestApplyInsets();
         });
+    }
+
+    /**
+     * Publish what only the shell can see: whether the window still "fits
+     * system windows" (the flag that used to keep the status bar's space) and
+     * how tall the WebView really is next to the display.
+     *
+     * <p>The page cannot measure either, and both are exactly what a probe needs
+     * to tell "the bars are hidden" (which looked right in a screenshot) from
+     * "the space came back" (the actual bug). Read it with
+     * {@code tools/android/fullscreen_probe.mjs} or by hand in devtools:
+     * {@code window.__pytbFullscreen} = "on,fits,webviewPx,displayPx".
+     */
+    private void publishFullscreenFacts(View decor, long delayMs) {
+        decor.postDelayed(() -> {
+            int displayH = getResources().getDisplayMetrics().heightPixels;
+            int webH = webView == null ? 0 : webView.getHeight();
+            runJs("(function(){window.__pytbFullscreen='"
+                    + (fullscreen ? 1 : 0) + "," + (decor.getFitsSystemWindows() ? 1 : 0)
+                    + "," + webH + "," + displayH + "';})();");
+        }, delayMs);
+    }
+
+    /** Re-read the real insets after the bars came back. */
+    private void reapplyInsets(View decor) {
+        WindowInsetsCompat now = ViewCompat.getRootWindowInsets(decor);
+        if (now == null) return;
+        Insets bars = now.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+        pushInsets(bars.top, bars.bottom);
     }
 
     // ----------------------------------------------------------------- webview
@@ -133,6 +180,12 @@ public class MainActivity extends BridgeActivity {
     private void installInsets() {
         final View root = getWindow().getDecorView();
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            // While fullscreen the bars are ours to ignore: a dispatch that
+            // still carries their height would resurrect the reserved band.
+            if (fullscreen) {
+                pushInsets(0, 0);
+                return windowInsets;
+            }
             Insets bars = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             pushInsets(bars.top, bars.bottom);

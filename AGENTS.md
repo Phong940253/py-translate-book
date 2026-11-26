@@ -119,6 +119,9 @@ $PY tools/qa/hygiene.py
 $PY tools/qa/mem_report.py --top 10
 $PY tools/qa/hygiene.py --write
 
+# toàn màn hình trên app: dải status bar có thật sự mất chỗ không (cần một chương đang mở)
+node tools/android/fullscreen_probe.mjs
+
 # QA bản dịch: marker rò + đoạn bị cắt (exit 1 = có lỗi)
 $PY tools/qa/scan_segment_markers.py out.epub [src.epub]
 
@@ -466,6 +469,20 @@ walk store.
   từ). Đếm sai thì một câu có số bị coi là "model đọc lặp" → retry với cap quá nhỏ
   → **mất chữ** (chương 116 của 都重生了谁谈恋爱啊: nghe "sẽ tồn tại" thay vì "sẽ tồn
   tại mãi mãi"). Cap an toàn là ~0,2 s/âm tiết; quá 6 âm tiết thì không cap.
+- **Trên app, ẩn thanh hệ thống ≠ trả lại chỗ.** `WindowInsetsControllerCompat.
+  hide(systemBars())` (nhất là với `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) chỉ
+  làm biểu tượng status bar biến mất: cửa sổ vẫn `fitsSystemWindows` nên dải
+  trên bị chừa, và framework **vẫn báo** inset trên dù `dumpsys` ghi
+  `visible=false` (đo trên emulator: `--safe-top` kẹt ở `49px`, `insets 49,0`).
+  Phải `WindowCompat.setDecorFitsSystemWindows(window, false)` (trả lại không
+  gian), `pushInsets(0,0)` + listener bỏ qua dispatch khi đang fullscreen (nếu
+  không thanh đọc dưới đáy né một thanh điều hướng không còn), và bật lại
+  `true` khi thoát. `publishFullscreenFacts` ghi
+  `window.__pytbFullscreen = "on,fits,webviewPx,displayPx"` để
+  `tools/android/fullscreen_probe.mjs` phân biệt được "thanh đã ẩn" với "chỗ đã
+  về" — **ảnh chụp màn hình không phân biệt được** (dải đó là nền của chính
+  trang), và trên emulator API 35 cửa sổ vốn đã edge-to-edge nên bug không tái
+  hiện ở đó.
 - **Đăng nhập: LAN = chủ, ngoài LAN = reader** (`docs/login-plan.md`). `guards.py`
   quyết định vai trò (`g.role`) **trước** mọi thứ khác; nó nhận LAN bằng
   `remote_addr` + dải viết tường minh `10/8, 172.16/12, 192.168/16, fc00::/7`

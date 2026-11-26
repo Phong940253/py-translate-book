@@ -91,15 +91,41 @@ Kiểm chữ ký:
 ## Cài
 
 ```bash
-APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.4.apk
+APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.5.apk
 adb install -r "$APK"
 # đổi từ bản debug sang release thì phải gỡ trước (khác chữ ký):
 adb uninstall com.pytb.reader && adb install "$APK"
 ```
 
-Bản mới nhất: **1.4** (`versionCode 5`) — thêm mục **Audio offline** trong panel
-đọc aloud (xem `docs/tts-offline-plan.md` §10). Nâng cấp tại chỗ được vì cùng
-keystore; số đo: 6.078.339 byte, cert SHA-256 `9564d486…`.
+Bản mới nhất: **1.5** (`versionCode 6`) — **toàn màn hình thật**: trước đây bấm
+"Toàn màn hình" chỉ ẩn *biểu tượng* status bar, còn dải trống của nó vẫn bị giữ
+(xem §Toàn màn hình). Nâng cấp tại chỗ được vì cùng keystore; số đo: 6.079.169
+byte, cert SHA-256 `9564d486…` (giữ nguyên từ 1.3).
+
+### Toàn màn hình (1.5)
+
+Trình duyệt desktop ẩn status bar là xong. Trên app thì **ẩn thanh ≠ trả lại
+chỗ**: `WindowInsetsController.hide(systemBars())` (nhất là với
+`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) làm biểu tượng biến mất nhưng cửa sổ
+vẫn `fitsSystemWindows`, nên dải trên vẫn bị chừa — và framework **vẫn báo**
+inset trên dù thanh đã ẩn (`dumpsys` cho `visible=false` mà `top=128`). Vì thế
+`MainActivity.enableFullscreen(true)` làm thêm hai việc:
+
+1. `WindowCompat.setDecorFitsSystemWindows(window, false)` (và
+   `decor.setFitsSystemWindows(false)`) — đây mới là thứ *trả lại* không gian;
+   thoát thì bật lại `true`.
+2. `pushInsets(0, 0)` và listener inset bỏ qua mọi dispatch khi đang fullscreen —
+   nếu không, thanh đọc dưới đáy vẫn né một thanh điều hướng không còn ở đó.
+
+Đo bằng `node tools/android/fullscreen_probe.mjs` (máy phải đang mở một chương):
+nó đọc `--safe-top/--safe-bottom`, `innerHeight` và
+`window.__pytbFullscreen = "on,fits,webviewPx,displayPx"` (do
+`publishFullscreenFacts` công bố) trước/sau khi bấm nút, rồi trả app về như cũ.
+Kỳ vọng: `safeTop 0px / safeBottom 0px / fits=0 / webviewPx == displayPx`; thoát
+ra thì về `49px / 24px / fits=1`. Trên emulator API 35 cửa sổ vốn đã
+edge-to-edge nên **trước bản vá cũng không thấy dải** — số `fits` mới là thứ
+phân biệt, và máy Android cũ hơn (nơi thanh thật sự bị chừa) mới thấy khác biệt
+bằng mắt.
 
 Trên điện thoại: copy APK sang máy, mở bằng trình quản lý file, cho phép "Cài từ
 nguồn không xác định" một lần.
