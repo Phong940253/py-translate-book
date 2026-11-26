@@ -143,3 +143,51 @@ $PY tools/qa/mem_report.py --top 20
 Lưu ý khi đọc: process được bảo vệ (System, một phần service/AV) không cho
 `PROCESS_VM_READ` nên không nằm trong danh sách và trong tổng — dòng
 "unattributed" vì thế luôn cao hơn phần kernel thật một chút.
+
+## 8. Một app khác trên máy cũng ăn commit: SignalRGB 2.5.86
+
+Câu hỏi "vì sao một app quản lý RGB lại ngốn commit" có câu trả lời đo được, và nó
+**không phải** do webui của repo này:
+
+```bash
+$PY tools/qa/mem_report.py --top 3 --pid 25484
+```
+
+| chỉ số của `SignalRgb.exe` (pid 25484, 2.5.86) | giá trị |
+|---|---|
+| commit (private bytes) | **13 817 MB** |
+| working set (thực sự nằm trong RAM) | **880 MB** — tức **6 %** của commit |
+| private region | 13 743 MB / 23 278 vùng, **6 379 cấp phát** rời (lớn nhất 199 MB) |
+| mapped / image | 790 MB / 764 MB |
+| pagefile toàn máy đang dùng | 1 164 MB (4 %) — trong khi commit 56,9 GB |
+| uptime process | **30,7 h** (start 2026-11-25 04:07) |
+
+Đọc ra ba điều:
+
+1. **Đây là commit, không phải RAM.** 13,8 GB được *đặt chỗ*; 12,9 GB trong đó
+   chưa từng bị ghi (pagefile chỉ 4 %, working set 880 MB). Nhưng Windows vẫn
+   tính nó vào trần `RAM + pagefile` = 65,3 GB trên máy này, nên **hệ thống hết
+   commit trước khi hết RAM** — đúng lúc RAM còn 11 GB trống.
+2. **Nó tăng dần, không phải một pool cố định.** Lấy 6 mẫu cách nhau 60 s:
+   14 513 → 14 546 MB ⇒ **~7 MB/phút** (0,4 GB/giờ, từng mẫu dao động 6–11
+   MB/phút); 13,8 GB sau 30,7 h khớp đúng mức đó. Đây là **rò rỉ đã được báo cho
+   đúng bản 2.5.86** (`Private Bytes` tăng ~6–7 MB/phút, working set phẳng,
+   restart trả lại hết — forum.signalrgb.com thread 10388; bản 2.5.72 thread 9937
+   từng lên 48 GB và làm `dwm.exe` chết với `STATUS_COMMITMENT_LIMIT`).
+3. **Vì thế nó là ứng viên số một khi ONNX ném `bad allocation`** dù RAM còn
+   nhiều: `SignalRgb.exe` (13,8 GB) + `python.exe` webui (10,4 GB) đã là 24 GB
+   trong 56,9 GB commit; thêm một worker pre-render nữa là chạm trần.
+
+Cách xử lý, theo thứ tự đã kiểm:
+
+- **Restart SignalRGB** (menu tray → Quit → mở lại): trả lại toàn bộ phần đã rò,
+  giữ được vài chục giờ (cả hai thread đều xác nhận restart là cách duy nhất
+  lấy lại; **chưa restart trong lượt đo này** vì app đang chạy trên máy user).
+- Trước khi chạy job pre-render nặng thì thoát nó — rẻ hơn tăng pagefile.
+- Nếu cần chạy lâu: tăng pagefile (F: còn 304 GB) hoặc cập nhật bản mới/báo lỗi
+  kèm log ở `%localappdata%/VortxEngine/app-<ver>/Signal-x64/Logs/`.
+- **Đừng** kết luận "webui rò rỉ" từ con số commit: so working set (880 MB) với
+  commit (13,8 GB) trước, rồi mới tới `--pid`.
+
+`--pid` in thêm phần "untouched"; ngưỡng im lặng là 256 MB để process nhỏ không
+bị một dòng thừa.

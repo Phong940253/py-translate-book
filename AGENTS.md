@@ -561,6 +561,12 @@ walk store.
   15/669 chương có dấu vết). Dùng `var/jobs/<id>.ch/<nnnn>.log`
   (`docs/chapter-logs.md`); job cũ hơn tính năng này thì không có log chương —
   khi đó kiểm bằng bản dịch (CJK sót, marker, calque), đừng kết luận từ log job.
+- **`commit` không phải RAM, và phần lớn commit trên máy này không phải của
+  repo này.** `SignalRgb.exe` 2.5.86 giữ **13,8 GB commit với working set 880 MB**
+  (6 %) — rò rỉ đã biết của bản đó, tăng ~7–11 MB/phút, restart trả lại hết
+  (`docs/tts-memory.md` §8). Vì thế trước khi nói "webui rò rỉ" hay giải thích
+  `bad allocation` của ONNX: `$PY tools/qa/mem_report.py --pid <pid>` — nó tách
+  private/mapped/image và in luôn phần commit **chưa từng bị ghi**.
 
 ---
 
