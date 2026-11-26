@@ -84,10 +84,15 @@ Kiểm chữ ký:
 ## Cài
 
 ```bash
-adb install -r frontend/android/app/build/outputs/apk/release/app-release.apk
+APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.4.apk
+adb install -r "$APK"
 # đổi từ bản debug sang release thì phải gỡ trước (khác chữ ký):
-adb uninstall com.pytb.reader && adb install frontend/android/app/build/outputs/apk/release/app-release.apk
+adb uninstall com.pytb.reader && adb install "$APK"
 ```
+
+Bản mới nhất: **1.4** (`versionCode 5`) — thêm mục **Audio offline** trong panel
+đọc aloud (xem `docs/tts-offline-plan.md` §10). Nâng cấp tại chỗ được vì cùng
+keystore; số đo: 6.078.339 byte, cert SHA-256 `9564d486…`.
 
 Trên điện thoại: copy APK sang máy, mở bằng trình quản lý file, cho phép "Cài từ
 nguồn không xác định" một lần.
@@ -100,6 +105,11 @@ nguồn không xác định" một lần.
    (đọc aloud im tiếng) — khởi động lại server sau khi cập nhật.
 3. Kiểm nhanh đọc aloud + nhạc nền bằng `tools/android/media_probe.mjs`
    (xem `docs/android-media-tests.md`).
+4. **Audio offline cần server đã restart**: bản server cũ trả 404 cho
+   `/api/tts/offline/*`, nên panel hiện "Chưa lấy được dung lượng." và không có
+   nút tải. Sau khi restart: mở đọc aloud → mục **Audio offline** → "Tải cả
+   sách" (hoặc chọn khoảng chương) → tắt Wi-Fi và bấm "Đọc chương" để kiểm
+   offline thật.
 
 ## Đã kiểm trên bản release (emulator, Android 15)
 
