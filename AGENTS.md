@@ -703,12 +703,22 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   dấu câu biến mất cho tới đoạn kế tiếp (triệu chứng "background lúc hiện lúc
   không"). `highlightSentence` cũng từng thế với `rangeForSpan` trả null. Cả hai
   nay: không dựng được đích thì **giữ nguyên dấu cũ**, không xoá.
-- **Chỉ một bộ vẽ tô sáng sống tại một thời điểm.** `playBlob` gắn `timeupdate`
-  lên element; blob bị bỏ rơi (đổi phiên, element mất `src` trước `ended`) không
-  bao giờ nhận `ended` nên listener ở lại mãi. `useChapterBundle` giữ
-  `painterRef`: phiên mới `takeOverPainting(detach)` trước khi vẽ, `onTime` bỏ
-  qua khi `pausedRef` hoặc khi `run !== tokenRef.current`
-  (`frontend/tests/reader-tts-highlight-flicker.e2e.mjs`).
+- **Chỉ một bộ vẽ tô sáng sống tại một thời điểm, và *quyền vẽ phải kiểm ở mỗi
+  tick*.** `playBlob` gắn `timeupdate` lên element; blob bị bỏ rơi (đổi phiên,
+  element mất `src` trước `ended`) không bao giờ nhận `ended` nên listener ở lại
+  mãi. `useChapterBundle` giữ `painterRef`: phiên mới `takeOverPainting(detach)`
+  trước khi vẽ, `onTime` bỏ qua khi `pausedRef`, khi `run !== tokenRef.current`,
+  và khi `painterRef.current !== cleanup`. Bài học đo được trên emulator
+  (chương 399 của 都重生了谁谈恋爱啊): một pump của bundle sống sót sau khi phiên
+  đó thua đường stream — nó vẫn vẽ `i=2` trong khi thẻ chạy 1→4, thẻ nhảy lùi
+  43→41, dấu câu trong cùng đoạn nhảy qua lại. Chỉ kiểm quyền lúc *đăng ký* là
+  không đủ.
+- **`stopPump` phải chặn cả việc *lên lịch lại*.** `pump()` cũ là
+  `onTime(); frame = rAF(pump)` — nếu `onTime` kết thúc phiên (state update gọi
+  `stop`, đổi token), `stopPump` huỷ một id đã chạy xong rồi, sau đó `frame` được
+  gán id mới ⇒ chuỗi rAF sống tiếp vô hạn. Nay có cờ `stopped` + kiểm trước khi
+  `requestAnimationFrame`: `pump` tự chết, `startPump` không hồi sinh phiên đã
+  dừng. Test ghim hợp đồng: `frontend/tests/reader-tts-highlight-flicker.e2e.mjs`.
 - **"Khung hình không còn tô sáng" trong probe Playwright có thể là *audio dừng*,
   không phải blink**: `route.fulfill` không phục vụ Range request nên element
   chết sau vài giây buffer đầu. Kiểm `st=playing` trong dòng `?ttsdebug=1` trước

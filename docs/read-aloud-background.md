@@ -388,3 +388,19 @@ sống tại một thời điểm** (`painterRef` + `takeOverPainting` trong
 Đo trên emulator (`sample` mỗi frame, 24 s): 0 khung mất dấu, 0 lần band đổi
 trạng thái, 11 câu đi đúng thứ tự. Test giữ luật:
 `frontend/tests/reader-tts-highlight-flicker.e2e.mjs`.
+
+### Vì sao thẻ nhảy lùi / dấu câu nhảy qua lại (đo trên emulator)
+
+Đo bằng `?ttsdebug=1` (dòng `from= i= t= dur meta scale rate st`) + lấy mẫu DOM
+mỗi 180 ms trên chương 399 của `都重生了谁谈恋爱啊`:
+
+| | trước | sau |
+|---|---|---|
+| thẻ lùi bước | 2 (43 → 41) | 0 |
+| dấu câu quay lại câu cũ | 2 | 0 |
+| dòng debug còn cập nhật khi đã stream | có (`i=2` trong khi thẻ ở 1…4) | không (đứng yên = phiên chết) |
+
+Nguyên nhân: pump của bundle sống sót qua phiên, và `pump()` tự lên lịch lại sau
+khi `onTime()` đã kết thúc phiên (`stopPump` huỷ id cũ, `frame` được gán id mới).
+Sửa: quyền vẽ kiểm ở **mỗi tick** (`painterRef.current === cleanup`) và cờ
+`stopped` chặn việc lên lịch lại; `startPump` không hồi sinh phiên đã dừng.

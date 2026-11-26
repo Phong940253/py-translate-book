@@ -226,6 +226,12 @@ export function useChapterBundle({
         let lastIndex = -1;
         const onTime = () => {
           if (token !== tokenRef.current) return;
+          // Ownership is checked on every tick, not only when the pump starts:
+          // a session that lost the highlight (the reader fell back to the
+          // sentence-per-blob path, a new press took over) must stop painting
+          // *its* idea of the position, or two players move the card back and
+          // forth between two paragraphs.
+          if (painterRef.current !== cleanup) return;
           // Paused: the element may be sitting on a released resource whose
           // `currentTime` is 0, which would walk the card back to the top of the
           // chapter and make "tiếp tục" resume from there.
@@ -291,20 +297,39 @@ export function useChapterBundle({
         // event stays as the ticker for a hidden page, where the browser stops
         // animation frames entirely (see docs/read-aloud-background.md).
         let frame = 0;
+        // `stopped` and the check before rescheduling: `onTime` can end the
+        // session (a state update that stops reading, an error), and the old
+        // loop scheduled its next frame *after* that ran, so `stopPump` had
+        // already cancelled a stale id and the chain survived the session —
+        // a zombie pump that kept painting at the old position.
+        let stopped = false;
         const pump = () => {
+          frame = 0;
+          if (stopped || token !== tokenRef.current) return;
           onTime();
+          if (stopped || token !== tokenRef.current) return;
           frame = requestAnimationFrame(pump);
         };
         const startPump = () => {
-          if (!frame && document.visibilityState === "visible") frame = requestAnimationFrame(pump);
+          if (stopped || frame || document.visibilityState !== "visible") return;
+          frame = requestAnimationFrame(pump);
         };
         const stopPump = () => {
+          stopped = true;
           if (frame) cancelAnimationFrame(frame);
           frame = 0;
         };
         const onVisibility = () => {
-          if (document.visibilityState === "visible") startPump();
-          else stopPump();
+          // Pausing the pump for a hidden page must not kill the session: the
+          // reader keeps listening with the screen off and the card has to be
+          // right when it comes back.
+          if (document.visibilityState === "visible") {
+            stopped = false;
+            startPump();
+          } else if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
         };
         document.addEventListener("visibilitychange", onVisibility);
         const cleanup = () => {
