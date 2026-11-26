@@ -4,8 +4,8 @@
 > không phải mở Dropbox, không phải `adb install`, dữ liệu (sách, cache TTS, vị
 > trí đọc) giữ nguyên.
 >
-> Trạng thái: **T1 xong** (`88958e0` plan, `4f2b6db` server+tools). T2–T5 còn
-> lại. Ước lượng 1 ngày công + 1 vòng đo trên máy thật.
+> Trạng thái: **T1 + T2 xong** (server, tools, bridge native — đã cập nhật thật
+> trên emulator). T3 (sheet trong UI) + T5 (tài liệu) còn lại.
 
 ---
 
@@ -47,6 +47,31 @@ Hai chỗ kế hoạch nói khác thực tế, đã chốt theo thực tế:
 * **Notes nằm ở `frontend/android/changelog.md`**, không phải
   `docs/android-release.md` — file release doc dài, đọc bằng mắt; changelog là
   mục `## <version>` ngắn để hiện trên điện thoại.
+
+## 0b. Đã làm (T2) — bridge native, đo trên emulator
+
+`UpdateBridge.java` + quyền `REQUEST_INSTALL_PACKAGES`, đăng ký ở
+`MainActivity.onStart` cạnh `PytbMedia`.
+
+| Việc | Kết quả đo (emulator API 35, server 5062 qua `10.0.2.2`) |
+|---|---|
+| `PytbUpdate.info()` | `{"versionCode":7,"versionName":"1.6","canInstall":false,...}` |
+| `download(url, sha256, name)` | 6 083 684 byte trong **2 111 ms**, sha256 khớp ⇒ state `ready` |
+| tải tiếp sau khi huỷ | lần 1 server trả **200**, lần 2 trả **206** (`Range: bytes=<.part>-`) ⇒ resume thật |
+| `install(name)` khi chưa có quyền | state `permission` + mở `ACTION_MANAGE_UNKNOWN_APP_SOURCES` |
+| `appops set … REQUEST_INSTALL_PACKAGES allow` | `canInstall` thành `true` |
+| `install(name)` khi đã có quyền | state `installing` → `confirm` → hộp thoại hệ thống "Do you want to update this app?" |
+| bấm **Update** (`input tap 888 1368`) | `versionCode` **7 → 8**, rồi **8 → 9** ở lượt sau; sách/vị trí đọc còn nguyên |
+
+Ba thứ đã phải làm đúng ngay từ đầu (đừng "tối giản" lại):
+
+* sha256 kiểm **trong native**, trước khi file được đưa cho `PackageInstaller` —
+  tải thiếu hay bị chèn giữa đường trên LAN HTTP thành lỗi sạch, không thành lần
+  cài hỏng;
+* `PendingIntent` phải `FLAG_MUTABLE` (Android 12+), không thì `commit()` ném;
+* file dở giữ lại dưới `.part` và lần sau xin `Range` — đã đo đúng 200 → 206.
+
+Chưa có UI: hiện phải gọi `window.PytbUpdate` từ devtools. Đó là T3.
 
 ## 1. Vì sao không thể "im lặng" tuyệt đối
 

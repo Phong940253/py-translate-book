@@ -46,7 +46,7 @@ import type { PanelName } from "./panels/PanelName";
 import { useOfflineAudio } from "./hooks/useOfflineAudio";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { apiUrl } from "../../lib/apiBase.mjs";
-import { loadDocHtml, withBase } from "../../lib/readerDoc.mjs";
+import { loadDocHtml, withBase, withLocalFonts } from "../../lib/readerDoc.mjs";
 import { t } from "../../lib/i18n";
 import { useToast } from "../../lib/toast";
 
@@ -498,7 +498,11 @@ export function ReaderPage() {
     let cancelled = false;
     setDocHtml("");
     loadDocHtml(docUrl).then((html) => {
-      if (!cancelled) setDocHtml(withBase(html, docOrigin));
+      if (cancelled) return;
+      // Fonts come from the app itself (see withLocalFonts): the base origin is
+      // http on the phone, and an http stylesheet is blocked on the https page.
+      const local = typeof window === "undefined" ? "" : window.location.origin;
+      setDocHtml(withLocalFonts(withBase(html, docOrigin), local));
     });
     return () => {
       cancelled = true;

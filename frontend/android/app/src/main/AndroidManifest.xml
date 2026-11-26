@@ -43,4 +43,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The in-app updater downloads the next release APK and hands it to the
+         system installer (see UpdateBridge). The user still confirms once: no
+         sideloaded app can install silently. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

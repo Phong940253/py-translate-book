@@ -91,7 +91,7 @@ Kiểm chữ ký:
 ## Cài
 
 ```bash
-APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.5.apk
+APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.8.apk
 adb install -r "$APK"
 # đổi từ bản debug sang release thì phải gỡ trước (khác chữ ký):
 adb uninstall com.pytb.reader && adb install "$APK"
@@ -105,10 +105,11 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.5** (`versionCode 6`) — **toàn màn hình thật**: trước đây bấm
-"Toàn màn hình" chỉ ẩn *biểu tượng* status bar, còn dải trống của nó vẫn bị giữ
-(xem §Toàn màn hình). Nâng cấp tại chỗ được vì cùng keystore; số đo: 6.079.169
-byte, cert SHA-256 `9564d486…` (giữ nguyên từ 1.3).
+Bản mới nhất: **1.8** (`versionCode 9`) — **font chữ đọc đổi được trên app**
+(app nạp `reader.css` qua `http` nên Chromium chặn vì mixed content; nay lấy từ
+chính app) và **app tự tải + cài bản mới** từ máy chủ (`UpdateBridge`, xem
+`docs/android-auto-update.md` §0b). Nâng cấp tại chỗ được vì cùng keystore; số
+đo: 6.084.345 byte.
 
 ### Toàn màn hình (1.5)
 

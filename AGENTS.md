@@ -694,6 +694,17 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   **do cùng một script sinh ra** (`tools/fonts/build_fonts.py`); test so tập
   family ở hai bên theo **cả hai chiều** (thiếu trong iframe, hoặc ship mà không
   ai chọn được) + kiểm mọi `.woff2` có thật.
+- **Trong app, `reader.css` phải lấy từ *chính app*, không phải qua `<base>`.**
+  Reader render chương bằng `srcdoc` + `<base href="<server>/">`, nên
+  `href="/fonts/reader.css"` trỏ về `http://<lan>:5000/...` — mà trang app là
+  `https://localhost`, nên Chromium **chặn vì mixed content**: iframe có
+  `document.fonts.size === 0`, `document.fonts.check("16px Literata")` vẫn trả
+  `true` (nó rơi về font hệ thống!) nên bug im lặng, và picker "không làm gì"
+  đúng như người dùng báo. `withLocalFonts()` (`lib/readerDoc.mjs`) viết lại
+  `/fonts/…` sang origin của trang; trên web thì origin đó chính là server nên
+  rewrite là no-op. Đo trên emulator: `faces` 0 → **64**, `check("Be Vietnam Pro")`
+  `false` → **true** sau khi load. Cùng lý do, CSS/ảnh của sách vẫn đi qua server
+  (`http`) nên ảnh bìa chương nhiều khả năng cũng bị chặn — xem §11.
 - **Chỉ bundle font có subset `vietnamese`.** Font thiếu glyph Việt sẽ mượn dấu
   từ font khác, chữ "đến" hiện lệch hẳn. Script tự lọc và in ra family bị loại
   (PT Serif/Sans, Libre Baskerville, Lato, Karla…).

@@ -43,6 +43,7 @@ public class MainActivity extends BridgeActivity {
     private MediaSessionCompat mediaSession;
     private WebView webView;
     private boolean bridgeAdded;
+    private UpdateBridge updateBridge;
     private int insetTop;
     private int insetBottom;
     /** True between hide and show of the system bars (see enableFullscreen). */
@@ -55,6 +56,10 @@ public class MainActivity extends BridgeActivity {
         webView = this.bridge.getWebView();
         if (webView != null && !bridgeAdded) {
             webView.addJavascriptInterface(new MediaBridge(), "PytbMedia");
+            // The updater needs the WebView as well: it reports progress back
+            // through window.__pytbUpdateState, which survives a reload.
+            updateBridge = new UpdateBridge(this, webView, this::runJs);
+            webView.addJavascriptInterface(updateBridge, "PytbUpdate");
             bridgeAdded = true;
         }
         tuneWebView();
@@ -64,6 +69,11 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onStop() {
+        if (updateBridge != null) {
+            updateBridge.release();
+            updateBridge = null;
+            bridgeAdded = false;
+        }
         if (mediaSession != null) {
             mediaSession.setActive(false);
         }

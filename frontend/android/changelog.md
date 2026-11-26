@@ -6,6 +6,16 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.8
+
+- Font chữ đọc đổi được trên app (trước đây app nạp font qua `http` nên
+  trình duyệt chặn, chỉ hiện font hệ thống).
+- App tự tải và cài bản mới từ máy chủ (chưa có nút trên giao diện).
+
+## 1.7
+
+- Thử nghiệm: app tự tải và cài bản mới (chưa có nút trên giao diện).
+
 ## 1.6
 
 - Toàn màn hình giờ trả lại cả dải status bar, không chỉ ẩn biểu tượng.

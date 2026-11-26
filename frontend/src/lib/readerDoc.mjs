@@ -19,6 +19,24 @@ export function withBase(html, origin) {
   return base + text;
 }
 
+/** Point the document's font URLs at the app's own origin.
+ *
+ *  <base> sends everything to the API server, which is right for the chapter's
+ *  images and its own CSS — they only exist there. Fonts are different: the same
+ *  `reader.css` and the same `.woff2` files are shipped inside the app bundle,
+ *  and inside the app the page is `https://localhost` while the server is plain
+ *  `http://<lan>:5000`. An `http://` stylesheet on an `https://` page is blocked
+ *  as mixed content, so the font picker silently did nothing on the phone while
+ *  it worked in the browser — the iframe simply had no `@font-face` rules.
+ *
+ *  In the browser build `localOrigin` equals the server origin, so this is a
+ *  no-op rewrite that produces the identical URL. */
+export function withLocalFonts(html, localOrigin) {
+  const origin = String(localOrigin || "").replace(/\/+$/, "");
+  if (!origin) return String(html || "");
+  return String(html || "").replace(/(\s(?:href|src)=["'])\/fonts\//gi, `$1${origin}/fonts/`);
+}
+
 /** The document itself, or the copy a "tải về offline" run left in the cache.
     Never throws: an empty string renders an empty chapter, not a broken reader. */
 export async function loadDocHtml(url) {
