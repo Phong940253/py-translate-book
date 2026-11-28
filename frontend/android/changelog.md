@@ -6,6 +6,12 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.12
+
+- Sửa lỗi bấm "Chương sau" liên tục bị chồng tiếng (nhiều giọng đọc cùng lúc):
+  chỉ một engine phát tại một thời điểm, và một lượt tải xong muộn không còn
+  khởi động thêm trình phát cho chương đã bỏ.
+
 ## 1.11
 
 - Chương chưa có audio: app **chờ máy chủ tạo audio** (có dòng tiến độ) rồi phát

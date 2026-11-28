@@ -11,6 +11,7 @@
  */
 import { useEffect } from "react";
 
+import { catchUpChapter } from "../audio/chapterNav.mjs";
 import { nativeState, nativeStop } from "../audio/nativeAudio";
 
 export function useNativeChapterCatchUp(options: {
@@ -24,13 +25,14 @@ export function useNativeChapterCatchUp(options: {
     const catchUp = () => {
       if (document.visibilityState !== "visible") return;
       const state = nativeState();
-      const now = chapterRef.current || 0;
-      const total = totalRef.current || 0;
-      if (!state?.active || !now || !state.chapter || state.chapter <= now) return;
-      if (total && state.chapter > total) return;
+      if (!state?.active) return;
+      // The rule (only forward, never past the book) is `chapterNav.mjs`, where
+      // the edges are unit tested instead of discovered on a phone.
+      const target = catchUpChapter(state.chapter, chapterRef.current, totalRef.current);
+      if (target == null) return;
       nativeStop();
       autoPlayRef.current = true;
-      setChapter(state.chapter);
+      setChapter(target);
     };
     document.addEventListener("visibilitychange", catchUp);
     return () => document.removeEventListener("visibilitychange", catchUp);

@@ -46,6 +46,7 @@ import type { PanelName } from "./panels/PanelName";
 import { useOfflineAudio } from "./hooks/useOfflineAudio";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { apiUrl } from "../../lib/apiBase.mjs";
+import { stepChapter } from "./audio/chapterNav.mjs";
 import { useNativeChapterCatchUp } from "./hooks/useNativeChapterCatchUp";
 import { loadDocHtml, withBase, withLocalFonts } from "../../lib/readerDoc.mjs";
 
@@ -193,7 +194,7 @@ export function ReaderPage() {
     const ch = chapterRef.current;
     const tot = totalRef.current;
     if (!ch || !tot) return;
-    const target = clamp(ch + delta, 1, tot);
+    const target = stepChapter(ch, tot, delta);
     if (target === ch) return;
     autoPlayRef.current = true;
     // goChapter is stable (useCallback), but we can't call it here directly

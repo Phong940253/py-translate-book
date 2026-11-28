@@ -59,6 +59,7 @@ tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ wa
   android/release_manifest.py   publish APK -> var/app + release.json (hook build)
   android/screenoff_probe.mjs    tắt màn hình rồi đo playhead native có tiến không
   android/update_probe.mjs       chạy thử PytbUpdate: tải + cài bản mới
+  android/tts_nav_probe.mjs      next/previous liên tiếp: chỉ một giọng đọc
 frontend/                React + Vite (UI duy nhất)
   src/fonts.css + public/fonts/  29 font đọc (`.woff2`, OFL) — **sinh ra** bởi
                          `tools/fonts/build_fonts.py`; cùng script đó ghi
@@ -123,6 +124,9 @@ $PY tools/qa/hygiene.py
 # "máy hết RAM dù không mở gì": commit vs private của process vs kernel
 $PY tools/qa/mem_report.py --top 10
 $PY tools/qa/hygiene.py --write
+
+# đọc aloud: bấm next/previous liên tiếp, đòi đúng một giọng (trần 90 s)
+node tools/android/tts_nav_probe.mjs --chapter 673 --presses 4
 
 # đọc aloud khi tắt màn hình: playhead native có tiến trong lúc ngủ (cần app + server)
 node tools/android/screenoff_probe.mjs --seconds 60
@@ -1028,6 +1032,18 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   đó phát được khi gọi tay, nhưng đây là *virtual file* ghép hàng chục MP3 và
   NuPlayer không nuốt nổi khi mở qua HTTP. Chữa: `PlaybackService` tải về
   `cacheDir/chapters/<hash>.mp3` rồi `setDataSource(path)` (giữ 2 file LRU).
+- **Chỉ một engine phát tại một thời điểm, và engine không được chọn phải *dừng*.**
+  `planPlayback()` (`audio/playEngine.mjs`) quyết định native (`PytbAudio`) hay
+  thẻ `<audio>` của trang; quên `nativeStop()`/`pause()` khi chuyển đường là
+  "nhiều người cùng đọc" — đúng lỗi bấm next liên tục. Luật có unit test
+  `frontend/tests/playback-engine.test.mjs` (79 ms) để không phải phát hiện bằng
+  tai trên điện thoại.
+- **`PlaybackService` phải có `sessionToken`.** `open()` tải chương rồi mới
+  `prepare`; bấm next giữa lúc tải thì luồng cũ `prepare` một `MediaPlayer` thứ
+  hai cho chương đã bỏ → hai giọng. Mọi `prepare`/download kiểm số phiên của mình.
+- **Probe mobile phải có watchdog.** Một trang WebView bị freeze không trả lời
+  CDP, nên vòng chờ không trần treo cả tiếng (đã xảy ra). `tts_nav_probe.mjs`
+  đặt trần 90 s cho toàn bộ case và thoát kể cả khi fail.
 - **Chương chưa cache thì *chờ render*, đừng rơi về stream từng câu.**
   `ensureChapterSource()` gọi `POST /api/tts/cache/start` rồi poll meta; route đó
   trả **503 `tts not ready (state=loading)`** khi model chưa nạp (đúng lúc server

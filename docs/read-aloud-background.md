@@ -391,6 +391,25 @@ Ba lỗi đã phải sửa, mỗi cái đều "trông như đang chạy":
    Sửa: `release()` detach listener trước khi release, mọi callback kiểm
    `mp != player`, và `open()` bỏ qua khi URL trùng với phiên đang chuẩn bị.
 
+### 7e. Bấm "Chương sau" liên tục bị **chồng tiếng** (APK 1.12)
+
+Triệu chứng: đang đọc, bấm next vài lần thì có **nhiều giọng đọc cùng lúc**. Hai
+con đường dẫn tới đó, cả hai đều là "một engine không được tắt":
+
+1. **Trang và service cùng phát.** `playBundle` chọn engine theo URL, nhưng khi
+   chuyển từ đường stream (`<audio>` của trang, hoặc pack `blob:`) sang đường
+   native, thẻ `<audio>` cũ **không** bị pause — nó tiếp tục blob của chương
+   trước. Luật giờ nằm ở `audio/playEngine.mjs` (`planPlayback`): engine không
+   được chọn **phải bị dừng**, và `blob:` luôn thuộc về trang.
+2. **Một lượt tải xong muộn mở thêm trình phát.** `PlaybackService.open()` tải
+   chương rồi mới `prepare`; bấm next giữa lúc tải thì luồng cũ vẫn chạy tiếp và
+   `prepare` một `MediaPlayer` **thứ hai** cho chương đã bỏ. Thêm `sessionToken`:
+   mỗi `open()` tăng số, luồng tải/`prepare` cầm số của mình và bỏ qua khi đã cũ.
+
+Đo (`node tools/android/tts_nav_probe.mjs --chapter 673 --presses 4`, trần 90 s,
+chạy ~45 s): bấm next 4 lần + previous 2 lần → `service chapter` 673 → 674 → 673,
+**page players 0** ở mọi điểm đo, `dumpsys audio` chỉ một player started.
+
 ### 7d. Chương chưa có audio: **chờ render**, không đọc từng câu (APK 1.11)
 
 Đường stream từng câu (`/api/tts/stream`, một blob mỗi câu) là thứ *đã bị thay*

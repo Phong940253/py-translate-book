@@ -142,6 +142,39 @@ so vị trí phát của native. Kỳ vọng: playhead tiến ~N giây, hoặc c
 (`ended: true`) — cả hai đều là "vẫn phát khi màn hình tắt". Cờ `playing` một mình
 không nói gì: một trang bị freeze vẫn báo `playing`.
 
+## 5c. Case chuyển chương khi đang đọc: `tools/android/tts_nav_probe.mjs`
+
+```bash
+node tools/android/tts_nav_probe.mjs --chapter 673 --presses 4   # ~45 s, trần 90 s
+```
+
+Mở chương, dừng phiên cũ, bấm "Đọc chương", rồi **bấm "Chương sau" liên tiếp**
+(250 ms một lần) và "Chương trước"; sau đó khẳng định:
+
+* chương của service tiến/lùi đúng, không nhảy qua chương trống;
+* **chỉ một giọng đọc**: số phần tử `<audio>` của trang đang phát ≤ 1 (spy gắn
+  vào `window.Audio` trước khi trang nạp — phần tử của reader không nằm trong DOM
+  nên `querySelector` không thấy) và `dumpsys audio` chỉ có một player started.
+
+Bài học về thời gian chạy: probe **phải có watchdog** (ở đây 90 s cho toàn bộ
+case) và mọi vòng chờ đều có trần. Lượt test mobile trước đó chạy cả tiếng rồi
+treo GUI, vì vòng chờ không có trần: một trang bị freeze không bao giờ trả lời.
+Đừng dùng Playwright cho việc này — CDP qua `webview_devtools_remote` nhanh hơn
+và không cần browser.
+
+### Mobile MCP (điều khiển máy thật/emulator bằng tool)
+
+Đã thêm vào `~/.free-pi/agent/mcp.json`:
+
+```json
+{ "mcpServers": { "mobile": { "command": "npx", "args": ["-y", "@mobilenext/mobile-mcp@1.0.20"] } } }
+```
+
+`/reload` trong phiên (hoặc khởi động lại free-pi) rồi `/mcp` để thấy các tool
+`mcp__mobile__*` (liệt kê thiết bị, tap, swipe, gõ, chụp màn hình, đọc cây view).
+Vẫn giữ nguyên luật cũ: không chạy hai lượt song song trên cùng một máy, và mọi
+thao tác phải có timeout.
+
 ## 6. Nếu fail thì đọc ở đâu
 
 ```bash

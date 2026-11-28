@@ -15,7 +15,8 @@ import { useCallback, useRef } from "react";
 import { chapterAudioUrl, getChapterAudioMeta, type ChapterAudioMeta } from "../../../lib/api";
 import { cardIndex, firstItemAt, hasByteTable, itemProgress, partAt, partSeconds, secondPosition, timelineTotal, bytePosition } from "../../../lib/ttsTimeline.mjs";
 import { highlightParagraph, highlightSentence, type BlockMap } from "../readerDom";
-import { hasNativeAudio, nativeChapterAudio } from "./nativeAudio";
+import { hasNativeAudio, nativeChapterAudio, nativeStop } from "./nativeAudio";
+import { planPlayback } from "./playEngine.mjs";
 import type { TtsState } from "./ttsTypes";
 
 type DebugRef = { at: number };
@@ -208,9 +209,14 @@ export function useChapterBundle({
         // frozen once the screen goes off, and a frozen page cannot load the next
         // chapter. `blob:` URLs (offline packs) cannot be handed to MediaPlayer,
         // so those keep the element.
-        const native = hasNativeAudio() && (src === undefined || /^https?:/i.test(src))
-          ? nativeChapterAudio()
-          : null;
+        // One engine at a time (see playEngine.mjs): switching paths used to
+        // leave the other one running — a chapter that fell back to the
+        // sentence stream kept playing its blob while the next chapter started
+        // natively, and pressing "next" a few times stacked those voices.
+        const plan = planPlayback({ hasNative: hasNativeAudio(), src });
+        if (plan.stopElement) audioRef.current?.pause();
+        if (plan.stopNative) nativeStop();
+        const native = plan.engine === "native" ? nativeChapterAudio() : null;
         if (native) {
           native.setMeta({ title: `Chương ${chapterNow}`, subtitle: document.title, chapter: chapterNow });
           native.setPlaybackRate(rateRef.current);

@@ -96,6 +96,9 @@ public class PlaybackService extends Service {
     private float rate = 1f;
     private long durationMs;
     private int seekToMs = -1;
+    /** Bumped on every `open()`: a download or prepare that finishes late must
+     *  not start a player for a chapter the reader has already left. */
+    private int sessionToken;
 
     /** What the page asks for after a wake: position, length, and whether the
      *  native side is the one playing. */
@@ -277,9 +280,10 @@ public class PlaybackService extends Service {
         // re-request), at the cost of one download per chapter — a couple of
         // seconds on the LAN, during which the notification is already up.
         final String source = this.url;
+        final int token = ++sessionToken;
         final File target = cacheFileFor(source);
         if (target.isFile() && target.length() > 0) {
-            prepare(target);
+            prepare(target, token);
             return;
         }
         new Thread(() -> {
@@ -291,7 +295,7 @@ public class PlaybackService extends Service {
                 }
                 final File ready = target;
                 android.os.Handler main = new android.os.Handler(getMainLooper());
-                main.post(() -> prepare(ready));
+                main.post(() -> prepare(ready, token));
             } catch (Exception e) {
                 lastError = "download failed: " + e + " @" + source;
                 android.util.Log.e("PlaybackService", lastError);
@@ -340,7 +344,14 @@ public class PlaybackService extends Service {
         return new File(dir, name);
     }
 
-    private void prepare(File file) {
+    private void prepare(File file, int token) {
+        // Pressing "next" several times starts several opens; the download of the
+        // abandoned one can land after the new chapter is already playing, and an
+        // unguarded `prepare` then started a *second* MediaPlayer — two readers
+        // talking at once, which is exactly what a rapid next/next sounds like.
+        if (token != sessionToken) {
+            return;
+        }
         try {
             player = new MediaPlayer();
             player.setAudioAttributes(new AudioAttributes.Builder()
