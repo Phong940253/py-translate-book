@@ -450,6 +450,43 @@ tiếp. Probe ghi chú chứ không fail (`--strict-continuity` để bắt bu�
 không phải "hai giọng" mà là "một giọng bị tắt". Chi tiết + stack: logcat
 `Capacitor/Console` `[tts] stop`.
 
+### 7h. Bản 1.14 "theo" xong thì **mất tiếng** — đừng dừng cái đang chạy (APK 1.15)
+
+Người dùng thử 1.14 trên máy: hết chương thì giọng đọc tiếp sang chương mới được
+vài từ, ~1 s sau giao diện nhảy sang chương đó, **rồi âm thanh tắt hẳn**.
+
+Nguyên nhân: bản 1.14 "theo" bằng cách `nativeStop()` rồi `playFrom(đoạn)` —
+tức là giết phiên đang đọc đúng chỗ, để rồi chờ server trả lại file. Trên máy
+thật bước đó không về kịp (và nếu chương chưa render thì không về luôn). Giọng
+đang đọc đúng chỗ rồi thì **không được dừng nó**: chỉ cần đưa chữ, thẻ và
+highlight xuống dưới nó.
+
+Cách làm hiện tại (`audio/useServiceAdopt.ts`): không `nativeStop`, không phát
+lại. Một pump 250 ms đọc `nativeState().position`, đổi ra đoạn bằng `adoptIndex`
+trên manifest của chương đó, rồi tự tô (`highlightParagraph`) và cập nhật thẻ;
+quyền tô kiểm mỗi tick (`run !== tokenRef.current` thì thôi), `stop()`/`pause()`
+thì `stopPainting()`.
+
+Đo trên emulator, **đúng bản release 1.15** đang ở Dropbox
+(`node tools/android/follow_probe.mjs`, service bị đẩy sang chương kế bằng
+`PytbAudio.play` để mô phỏng queue advance):
+
+| | 1.14 | 1.15 |
+|---|---|---|
+| trang theo sang chương kế | có | có (`n=674`) |
+| highlight | chương cũ | đúng đoạn, **và chạy theo** (`band` đổi theo giây) |
+| playhead sau khi theo | 0 (dừng) | **1,3 → 9,3 s** (vẫn đọc) |
+| số player started | – | 1 |
+
+Cạm bẫy khi đo (đã mất cả buổi vì nó): `gradlew assembleDebug` **không copy lại
+asset** khi chỉ đổi file trong `frontend/` (mergeAssets thấy "up-to-date"), nên
+APK mới vẫn chứa bundle cũ — trang báo hash `ReaderPage-whaniFHt.js` trong khi
+bản build là `ReaderPage-CoZpeth8.js`, và mọi kết luận về code mới là sai. Phải
+`./gradlew clean assembleDebug`. Ngoài ra Android **restore dữ liệu app khi cài
+lại** (`allowBackup`) nên WebView có thể quay lại với shell cũ trong cache của
+service worker — xem log `[follow]` (tạm thời) hoặc hash asset để biết mình đang
+đo bản nào.
+
 ### 7g. Giọng đọc sang chương sau mà **chữ và highlight vẫn ở chương cũ** (APK 1.14)
 
 Triệu chứng người dùng báo: "read aloud đã đọc qua chương tiếp theo nhưng giao

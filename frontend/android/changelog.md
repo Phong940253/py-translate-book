@@ -6,6 +6,11 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.15
+
+- Đọc to sang chương mới thì **không còn bị mất tiếng**: trang chỉ chuyển chữ và
+  highlight theo giọng đọc, không dừng rồi phát lại chương nữa.
+
 ## 1.14
 
 - Khi đọc to tự chuyển sang chương sau, màn hình giờ đi theo giọng đọc: đúng

@@ -216,6 +216,7 @@ export function useReaderTts({
 
   const stop = useCallback(() => {
     setNotice("");
+    stopPainting();
     // Keep the paragraph that was being read: the lock screen can send `stop`
     // during a pause (or the OS reclaims the session), and the next press of
     // play must continue there instead of at the paragraph the session opened
@@ -483,17 +484,11 @@ export function useReaderTts({
   }, [blocksRef, chapter, clearLook, frameRef, forgetBundle, loadBundle, paragraphAt,
       paragraphAudio, playBlob, playBundle, primeCache, setCurrentItem]);
 
-  // The voice can be a chapter ahead of the text (the service carries a queue
-  // of the next chapters); adopting it keeps the card and the highlight on the
-  // paragraph being read instead of on the chapter the user left.
-  const adopt = useServiceAdopt({
-    chapter,
-    path,
-    voiceRef,
-    loadBundle,
-    forgetBundle,
-    setNotice,
-    playFrom,
+  // The voice can be a chapter ahead of the text: adopting it moves the text,
+  // the card and the highlight under that voice *without* touching the audio.
+  const { adopt, stopPainting } = useServiceAdopt({
+    chapter, path, voiceRef, loadBundle, forgetBundle, setNotice, frameRef,
+    blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem,
   });
 
   const play = useCallback(() => {

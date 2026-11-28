@@ -175,10 +175,44 @@ test("the page follows the service into the next chapter", async (t) => {
   assert.equal(await shownChapter(page), 2);
 });
 
-test("following keeps the voice where it was, not at the chapter's first line", async (t) => {
+test("following does not stop the voice it is following", async (t) => {
+  // The phone report that shipped 1.14: the chapter appeared on screen and the
+  // audio died right after it. Following used to stop the service and replay
+  // the chapter from the paragraph, which on a real device meant silence while
+  // the new render loaded — and, when that render was refused, silence for good.
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const { page, audioRequests } = await openReader(browser, t);
+  const { page } = await openReader(browser, t);
+  await page.waitForFunction(
+    () => /Chương 1/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 6000 },
+  );
+
+  // Whatever the reader did at load is not the question; the question is what
+  // it does *to the running session* when it follows it.
+  const before = await page.evaluate(() => ({ stop: window.__svcCalls.stop, plays: window.__svcCalls.play.length }));
+  await page.evaluate(() => {
+    window.__svc = { active: true, playing: true, chapter: 2, position: 6.5, duration: 9 };
+  });
+  await page.waitForFunction(
+    () => /Chương 2/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForTimeout(1500);
+
+  const calls = await page.evaluate(() => window.__svcCalls);
+  assert.equal(calls.stop - before.stop, 0,
+    `the service was stopped while following it: ${JSON.stringify(calls)}`);
+  assert.equal(calls.play.length - before.plays, 0,
+    `a second player was started: ${JSON.stringify(calls.play)}`);
+});
+
+test("the card and the highlight move to the paragraph being read", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
   await page.waitForFunction(
     () => /Chương 1/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
     null,
@@ -191,15 +225,29 @@ test("following keeps the voice where it was, not at the chapter's first line", 
     window.__svc = { active: true, playing: true, chapter: 2, position: 6.5, duration: 9 };
   });
 
-  await page.waitForTimeout(2500);
+  await page.waitForFunction(
+    () => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      const band = doc?.querySelector(".rd-tts-active");
+      return Boolean(band) && /Đoạn ba/.test(band.textContent || "");
+    },
+    null,
+    { timeout: 10000 },
+  );
+  const lit = await page.evaluate(() => {
+    const doc = document.querySelector("iframe")?.contentDocument;
+    return doc?.querySelector(".rd-tts-active")?.textContent || "";
+  });
+  assert.match(lit, /chương 2/, `the band is in the chapter being read (got "${lit}")`);
 
-  const adopted = audioRequests.filter((url) => new URL(url).searchParams.get("n") === "2");
-  assert.ok(adopted.length >= 1, `chapter 2 audio was requested (got ${JSON.stringify(audioRequests)})`);
-  // `from=` is the paragraph the voice was on. Asking for the chapter without
-  // it — or from its first paragraph — is the bug this test exists for.
-  assert.ok(
-    adopted.some((url) => new URL(url).searchParams.get("from") === "3"),
-    `adopted at the paragraph being read (got ${JSON.stringify(adopted)})`,
+  // The voice keeps going: the pump follows the playhead, not a frozen sample.
+  await page.evaluate(() => {
+    window.__svc = { active: true, playing: true, chapter: 2, position: 0.2, duration: 9 };
+  });
+  await page.waitForFunction(
+    () => /Đoạn một/.test(document.querySelector("iframe")?.contentDocument?.querySelector(".rd-tts-active")?.textContent || ""),
+    null,
+    { timeout: 5000 },
   );
 });
 

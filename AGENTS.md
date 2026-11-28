@@ -1099,6 +1099,21 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   (`audio/useServiceAdopt.ts`), và đặt `autoPlayRef` để effect `[chapter]` không
   gọi `tts.stop()`. Test: `frontend/tests/reader-follows-service.e2e.mjs` (giả
   lập service bằng `window.PytbAudio`, đòi request `n=2&from=3`).
+- **Theo giọng đọc thì *không được dừng* cái đang đọc.** Bản 1.14 "theo" bằng
+  `nativeStop()` + phát lại từ đoạn ⇒ trên máy thật: giọng đọc sang chương mới
+  được vài từ, giao diện nhảy theo, rồi **mất tiếng** (phiên bị giết, chờ server
+  trả file không kịp / chương chưa render thì không bao giờ). Nay
+  `audio/useServiceAdopt.ts` chỉ *tô*: pump 250 ms đọc `nativeState().position`
+  → `adoptIndex` → `highlightParagraph` + `setCurrentItem`, không đụng audio.
+  Test: `frontend/tests/reader-follows-service.e2e.mjs` (đòi `stop` và `play`
+  **không tăng**) và `tools/android/follow_probe.mjs` trên emulator.
+- **`gradlew assembleDebug` không copy lại asset frontend** khi chỉ đổi file
+  trong `frontend/` (mergeAssets coi là up-to-date) ⇒ APK mới vẫn chạy bundle
+  cũ, và mọi kết luận "vẫn chưa fix" là về code cũ. Kiểm bằng hash
+  `ReaderPage-*.js` trong WebView so với `frontend/android/app/src/main/assets/
+  public/assets/`; sửa bằng `./gradlew clean assembleDebug`. Thêm nữa, Android
+  **restore dữ liệu app khi cài lại** (`allowBackup`) nên WebView có thể quay lại
+  với shell cũ trong cache service worker.
 - **`playableNatively` chỉ nhận URL tuyệt đối**, nên e2e nào muốn kiểm đường
   native phải đặt `localStorage["pytb.apiBase"]` — và **không** dùng
   `window.location.origin` trong `addInitScript` (script đó chạy cả trên

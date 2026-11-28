@@ -105,7 +105,14 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.13** (`versionCode 14`) — sửa lỗi **chồng tiếng khi bấm
+Bản mới nhất: **1.15** (`versionCode 16`, 6.107.733 byte) — đọc to sang chương
+mới thì **trang đi theo giọng đọc mà không dừng nó**: `audio/useServiceAdopt.ts`
+chỉ tô lại chữ/thẻ/highlight theo `nativeState().position` (bản 1.14 dừng phiên
+rồi phát lại ⇒ trên máy thật mất tiếng sau ~1 s). Đo trên emulator với đúng bản
+này: trang sang `n=674`, highlight chạy theo, playhead 1,3 → 9,3 s, một player.
+Chi tiết: `docs/read-aloud-background.md` §7h.
+
+Bản trước: **1.13** (`versionCode 14`) — sửa lỗi **chồng tiếng khi bấm
 "Đoạn sau"/"Đoạn trước" liên tục** (ca nặng hơn 1.12, đo được 4 `MediaPlayer`
 cùng started): danh sách `LIVE` **static** trong `PlaybackService` để `prepare()`
 tắt hết player khác trước khi `start()`, `startForegroundCompat()` chạy **trước

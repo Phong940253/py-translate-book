@@ -1,37 +1,64 @@
 /**
- * Take over a session the reading service already moved on from.
+ * Take over a chapter the reading service already moved into.
  *
- * `PlaybackService` carries a queue of the next chapters so reading survives a
- * frozen WebView, which means it can cross into the next chapter while the page
- * is watching. Showing that chapter is half the job; the voice is already a few
- * paragraphs in, so the page looks the paragraph up in the chapter's own bundle
- * timeline (`adoptIndex`) and continues from there instead of restarting the
- * chapter — and instead of leaving the card on the previous chapter while the
- * voice reads a different one.
+ * `PlaybackService` queues the next chapters so reading survives a frozen
+ * WebView, and that queue crosses the boundary on its own. The page then has to
+ * put the *right text* under a voice that is already talking — which is not a
+ * new session:
+ *
+ *  - the audio is fine where it is, so nothing here stops or restarts it. The
+ *    first version did (`nativeStop()` + replay), and on a phone the chapter
+ *    went silent: the service was killed, then the new render was still loading.
+ *  - the card and the sentence highlight cannot come from `playBundle` (that
+ *    painter belongs to a session the page started), so a small pump of its own
+ *    reads the service's playhead every 250 ms and paints the paragraph it maps
+ *    to (`adoptIndex` over the chapter's own manifest).
+ *  - ownership is checked every tick: a real press ("Đoạn sau", pause, stop)
+ *    bumps the token and this pump lets go instead of fighting the new session.
  */
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import { adoptIndex } from "./followService.mjs";
 import { ensureChapterSource } from "./chapterSource";
-import { nativeStop } from "./nativeAudio";
+import { nativeState } from "./nativeAudio";
+import { highlightParagraph, type BlockMap } from "../readerDom";
+
+/** Same cadence as the native adapter's own polling. */
+const PAINT_MS = 250;
 
 export function useServiceAdopt(options: {
   chapter: number | null;
   path: string;
   voiceRef: React.RefObject<string>;
-  /** `useChapterBundle`'s loader: chapter, voice, from → the bundle's metadata. */
   loadBundle: (chapter: number, voice: string, from?: number) => Promise<unknown>;
   forgetBundle: () => void;
   setNotice: (text: string) => void;
-  playFrom: (index: number) => Promise<void>;
+  frameRef: React.RefObject<HTMLIFrameElement | null>;
+  blocksRef: React.RefObject<BlockMap>;
+  autoScrollRef: React.RefObject<boolean>;
+  tokenRef: React.RefObject<number>;
+  setState: (state: "idle" | "loading" | "playing" | "paused") => void;
+  setCurrentItem: (item: number | null) => void;
 }) {
-  const { chapter, path, voiceRef, loadBundle, forgetBundle, setNotice, playFrom } = options;
-  return useCallback(async (position: number) => {
-    let index = 0;
+  const {
+    chapter, path, voiceRef, loadBundle, forgetBundle, setNotice,
+    frameRef, blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem,
+  } = options;
+  const timerRef = useRef(0);
+
+  /** Stop the pump without touching the voice. */
+  const stopPainting = useCallback(() => {
+    if (timerRef.current) window.clearInterval(timerRef.current);
+    timerRef.current = 0;
+  }, []);
+
+  const adopt = useCallback(async (position: number) => {
+    const chapterNow = chapter ?? 1;
+    let items: Array<{ i: number; start: number; dur: number }> = [];
     try {
       const source = await ensureChapterSource({
         path,
-        chapter: chapter ?? 1,
+        chapter: chapterNow,
         voice: voiceRef.current || "",
         index: 0,
         loadBundle: loadBundle as never,
@@ -39,13 +66,44 @@ export function useServiceAdopt(options: {
         cancelled: () => false,
         reload: forgetBundle,
       });
-      index = adoptIndex(source?.meta?.items, position);
+      items = source?.meta?.items || [];
     } catch {
-      // No manifest for this chapter: start it from the top rather than stay
-      // silent. The card is still on the right chapter, which is the point.
-      index = 0;
+      // No manifest yet: the chapter is right, the card just cannot follow.
+      items = [];
     }
-    nativeStop();
-    await playFrom(index);
-  }, [chapter, forgetBundle, loadBundle, path, playFrom, setNotice, voiceRef]);
+
+    // Take the painter slot from whatever session was painting before (the
+    // chapter it belonged to is not on screen any more).
+    const run = tokenRef.current + 1;
+    tokenRef.current = run;
+    stopPainting();
+    setState("playing");
+    setCurrentItem(adoptIndex(items, position));
+
+    let last = -1;
+    const tick = () => {
+      if (run !== tokenRef.current) {
+        stopPainting();
+        return;
+      }
+      const state = nativeState();
+      if (!state || !state.active) {
+        stopPainting();
+        setState("idle");
+        return;
+      }
+      if (items.length === 0) return;
+      const item = adoptIndex(items, Number(state.position) || 0);
+      if (item === last) return;
+      last = item;
+      setCurrentItem(item);
+      const doc = frameRef.current?.contentDocument || null;
+      highlightParagraph(doc, blocksRef.current?.byItem?.get(item) || null, autoScrollRef.current);
+    };
+    tick();
+    timerRef.current = window.setInterval(tick, PAINT_MS);
+  }, [autoScrollRef, blocksRef, chapter, forgetBundle, frameRef, loadBundle,
+      setCurrentItem, setNotice, setState, stopPainting, tokenRef, voiceRef, path]);
+
+  return { adopt, stopPainting };
 }
