@@ -131,6 +131,17 @@ nút của nhau và case pause/resume fail giả.
 Còn lại phải làm tay: khoá màn hình (case 7), tua/nhảy đoạn, tự sang chương,
 thông báo hệ thống — vì WebView đóng băng khi tắt màn hình nên CDP không trả lời.
 
+## 5b. Case tắt màn hình: `tools/android/screenoff_probe.mjs`
+
+```bash
+node tools/android/screenoff_probe.mjs --seconds 60
+```
+
+Bấm "Đọc chương" **qua giao diện**, tắt màn hình bằng phím nguồn, chờ, mở lại và
+so vị trí phát của native. Kỳ vọng: playhead tiến ~N giây, hoặc chương kết thúc
+(`ended: true`) — cả hai đều là "vẫn phát khi màn hình tắt". Cờ `playing` một mình
+không nói gì: một trang bị freeze vẫn báo `playing`.
+
 ## 6. Nếu fail thì đọc ở đâu
 
 ```bash

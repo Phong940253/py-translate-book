@@ -91,7 +91,7 @@ Kiểm chữ ký:
 ## Cài
 
 ```bash
-APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.8.apk
+APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.9.apk
 adb install -r "$APK"
 # đổi từ bản debug sang release thì phải gỡ trước (khác chữ ký):
 adb uninstall com.pytb.reader && adb install "$APK"
@@ -105,11 +105,11 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.8** (`versionCode 9`) — **font chữ đọc đổi được trên app**
-(app nạp `reader.css` qua `http` nên Chromium chặn vì mixed content; nay lấy từ
-chính app) và **app tự tải + cài bản mới** từ máy chủ (`UpdateBridge`, xem
-`docs/android-auto-update.md` §0b). Nâng cấp tại chỗ được vì cùng keystore; số
-đo: 6.084.345 byte.
+Bản mới nhất: **1.9** (`versionCode 10`) — **đọc aloud vẫn chạy khi tắt màn
+hình**: `PlaybackService` (foreground service `mediaPlayback`) phát chương bằng
+`MediaPlayer` với partial wake lock, notification + `MediaSession` trên màn hình
+khoá (xem `docs/read-aloud-background.md` §7b). Số đo: 6.095.410 byte; đo trên
+emulator: playhead 2,5 s → 67,1 s sau 60 s màn hình tắt.
 
 ### Toàn màn hình (1.5)
 

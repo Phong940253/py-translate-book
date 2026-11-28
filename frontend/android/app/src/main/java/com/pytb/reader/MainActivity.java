@@ -60,6 +60,10 @@ public class MainActivity extends BridgeActivity {
             // through window.__pytbUpdateState, which survives a reload.
             updateBridge = new UpdateBridge(this, webView, this::runJs);
             webView.addJavascriptInterface(updateBridge, "PytbUpdate");
+            // Read-aloud with the screen off: the page hands the same chapter
+            // URL to a foreground service, which is what keeps decoding while
+            // the WebView is frozen.
+            webView.addJavascriptInterface(new PlayerBridge(this), "PytbAudio");
             bridgeAdded = true;
         }
         tuneWebView();

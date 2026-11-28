@@ -29,6 +29,14 @@
 
         </activity>
 
+        <!-- Read-aloud that survives the screen going off: the WebView is frozen
+             when the display is dark, so playback runs in a media-playback
+             foreground service instead (see PlaybackService). -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -47,4 +55,10 @@
          system installer (see UpdateBridge). The user still confirms once: no
          sideloaded app can install silently. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Playback in a foreground service, with the CPU awake while the screen is
+         off (the partial wake lock comes from MediaPlayer.setWakeMode). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

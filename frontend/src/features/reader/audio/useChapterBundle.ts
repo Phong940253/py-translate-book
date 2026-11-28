@@ -15,6 +15,7 @@ import { useCallback, useRef } from "react";
 import { chapterAudioUrl, getChapterAudioMeta, type ChapterAudioMeta } from "../../../lib/api";
 import { cardIndex, firstItemAt, hasByteTable, itemProgress, partAt, partSeconds, secondPosition, timelineTotal, bytePosition } from "../../../lib/ttsTimeline.mjs";
 import { highlightParagraph, highlightSentence, type BlockMap } from "../readerDom";
+import { hasNativeAudio, nativeChapterAudio } from "./nativeAudio";
 import type { TtsState } from "./ttsTypes";
 
 type DebugRef = { at: number };
@@ -203,7 +204,18 @@ export function useChapterBundle({
       src?: string,
     ) =>
       new Promise<"ended" | "failed">((resolve) => {
-        const audio = audioRef.current;
+        // In the app the sound has to come from the platform player: the page is
+        // frozen once the screen goes off, and a frozen page cannot load the next
+        // chapter. `blob:` URLs (offline packs) cannot be handed to MediaPlayer,
+        // so those keep the element.
+        const native = hasNativeAudio() && (src === undefined || /^https?:/i.test(src))
+          ? nativeChapterAudio()
+          : null;
+        if (native) {
+          native.setMeta({ title: `Chương ${chapterNow}`, subtitle: document.title, chapter: chapterNow });
+          native.setPlaybackRate(rateRef.current);
+        }
+        const audio = (native ?? audioRef.current) as unknown as HTMLAudioElement;
         if (!audio || !meta.items.length) {
           resolve("failed");
           return;
@@ -419,7 +431,12 @@ export function useChapterBundle({
         // The file *starts* at the requested paragraph (`from`), so there is no
         // seek to lose: the reader asked the server for a slice, not for a jump
         // inside the whole chapter.
-        audio.src = src || chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
+        const wanted = src || chapterAudioUrl(path, chapterNow, voiceRef.current || null, first.i);
+        if (native) {
+          native.source = wanted;
+        } else {
+          audio.src = wanted;
+        }
       }),
     [blocksRef, frameRef, path, setCurrentItem, setCurrentPart, takeOverPainting],
   );

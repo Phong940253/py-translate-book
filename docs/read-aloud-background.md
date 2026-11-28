@@ -347,6 +347,54 @@ Mỗi phase = một commit xanh: `tsc`, `npm run build`, unit, e2e (mức bình 
 hình trên máy thật (Android Chrome/Firefox) — vẫn cần checklist thủ công §5, và
 P2–P4 mới là phần chống freeze.
 
+## 7b. Trong app Android: phát bằng service của hệ thống (**xong**, APK 1.9)
+
+Trình duyệt giữ tab sống vì audio đang phát; **WebView trong app thì không** — màn
+hình tắt là trang bị freeze, timer đứng, và code "hết chương → nạp chương sau"
+không bao giờ chạy. Đó là lý do "đọc aloud tắt màn hình" chỉ hỏng trên APK.
+
+Cách sửa giống app nghe nhạc: **phát bằng `MediaPlayer` trong một foreground
+service**, không phát bằng thẻ `<audio>` của trang.
+
+| Thành phần | Vai trò |
+|---|---|
+| `PlaybackService.java` | `MediaPlayer` + `setWakeMode(PARTIAL_WAKE_LOCK)` + `startForeground(…FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)` + `MediaSessionCompat` + notification (Trước / Tạm dừng / Dừng) |
+| `PlayerBridge.java` (`window.PytbAudio`) | `play(url,title,sub,ch,rate,start)`, `pause/resume/stop/seek/setRate`, `state()` trả JSON |
+| `frontend/src/features/reader/audio/nativeAudio.ts` | Adapter **thay thế `<audio>`**: cùng API mà `playBundle` đang dùng (`src`, `currentTime`, `duration`, `addEventListener("loadedmetadata"/"timeupdate"/"ended")`), nên card, "đọc từ đây", resume giữa câu vẫn chạy nguyên |
+| `useReaderTts.ts` | `pause/resume/stop/setRate` gọi thêm native (`pauseNativeAt` / `resumeNative` / `nativeStop` / `nativeSetRate`) |
+
+Đo trên emulator (API 35, chương 673 của `重生之邻家双子初长成`, giọng Ngọc Huyền):
+
+| | |
+|---|---|
+| trước khi tắt màn hình | `position 2,489 s`, `playing true` |
+| sau **60 s** `mWakefulness=Asleep` | `position 67,134 s`, `playing true` |
+| lượt khác (chương 674, ngắn) | hết chương khi đang ngủ → `ended true` |
+| `dumpsys audio` khi đang ngủ | có player `state:started` |
+| `node tools/android/screenoff_probe.mjs --seconds 35` | `ok: playback continued with the screen off` |
+
+Ba lỗi đã phải sửa, mỗi cái đều "trông như đang chạy":
+
+1. **`typeof bridge.state === "function"` sai trong WebView.** Object từ
+   `addJavascriptInterface` có method, nhưng engine báo `typeof` là `object`, nên
+   phép dò tắt luôn đường native — app vẫn đọc (bằng thẻ `<audio>`), chỉ hỏng khi
+   tắt màn hình. Phải **gọi thử** rồi bắt lỗi.
+2. **`MediaPlayer` trả `Error (-38,0)` với chính URL của `/api/tts/chapter-audio`.**
+   Cùng URL đó gọi tay thì phát được, mà đi qua `play()` của trang thì không —
+   file là **một virtual file ghép hàng chục MP3**, và NuPlayer không nuốt nổi
+   kiểu đó khi mở qua HTTP. Cách chữa: service **tải về file trong
+   `cacheDir/chapters/`** rồi `setDataSource(path)`; giữ 2 file LRU. Đổi lại thêm
+   ~1–3 s tải trước khi nghe (thông báo đã hiện trong lúc tải).
+3. **Callback của player đã bị thay vẫn bắn.** Trang gọi `play()` hai lần cho cùng
+   chương (re-render, bấm lần hai) → `open()` release player cũ giữa lúc
+   `prepareAsync` → `onError` của player cũ gọi `stopSelf()`, giết luôn phiên mới.
+   Sửa: `release()` detach listener trước khi release, mọi callback kiểm
+   `mp != player`, và `open()` bỏ qua khi URL trùng với phiên đang chuẩn bị.
+
+Còn lại: `resume()`/`pause()` đi qua native chỉ khi `nativeActive()` đúng; đường
+**stream từng câu** (chương chưa cache) vẫn là thẻ `<audio>` — chương lạnh vẫn
+dừng khi tắt màn hình, đúng giới hạn đã biết (đường bundle/pack mới sống).
+
 ## 8. Pin: cái gì tốn, cái gì không
 
 - **MediaSession (metadata + handler)**: ~0. Không poll, không timer; chỉ là

@@ -1,0 +1,575 @@
+package com.pytb.reader;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.IBinder;
+import android.os.PowerManager;
+
+import java.io.File;
+
+/**
+ * Read-aloud that keeps playing with the screen off.
+ *
+ * <p>The WebView can do this on its own in a browser tab (see
+ * {@code docs/read-aloud-background.md}), but inside the app the page is frozen
+ * the moment the screen goes dark: rendering stops, timers stop, and with them
+ * the code that loads the next chapter. A music app does not have that problem
+ * because its playback lives in a foreground service and the audio is decoded by
+ * the platform, not by a page.
+ *
+ * <p>So the same thing is done here: one {@link MediaPlayer} fed with the very
+ * same chapter URL the page would have used ({@code /api/tts/chapter-audio},
+ * including its {@code ?from=} slices and offline packs), a foreground service
+ * with {@code mediaPlayback} type, a {@link MediaSession} with metadata and a
+ * notification. Three details are what actually keep it alive with the screen
+ * off:
+ *
+ * <ul>
+ *   <li>{@code setWakeMode(PARTIAL_WAKE_LOCK)} — the CPU keeps running while the
+ *       display is off, which is the difference between "music app" and "stops
+ *       after a minute";</li>
+ *   <li>a foreground service of type {@code mediaPlayback} — otherwise the
+ *       process is a background app and gets frozen by the platform;</li>
+ *   <li>the media session — Android keeps audio focus and shows the controls on
+ *       the lock screen instead of treating playback as an accident.</li>
+ * </ul>
+ *
+ * <p>State is polled by the page (`PlayerBridge.state()`), not pushed: when the
+ * screen is off nobody is listening, and a frozen page that missed pushes would
+ * show the wrong paragraph when it comes back. Polling after the wake gives the
+ * truth. The service keeps a static {@link #snapshot()} for exactly that.
+ */
+public class PlaybackService extends Service {
+
+    public static final String ACTION_PLAY = "com.pytb.reader.PLAY";
+    public static final String ACTION_PAUSE = "com.pytb.reader.PAUSE";
+    public static final String ACTION_RESUME = "com.pytb.reader.RESUME";
+    public static final String ACTION_STOP = "com.pytb.reader.STOP";
+    public static final String ACTION_SEEK = "com.pytb.reader.SEEK";
+    public static final String ACTION_RATE = "com.pytb.reader.RATE";
+
+    private static final String CHANNEL = "pytb-read-aloud";
+    private static final int NOTIFICATION_ID = 4711;
+
+    /** The running service, kept so the bridge can answer without binding. */
+    private static volatile PlaybackService current;
+    private static volatile boolean playing;
+    private static volatile boolean prepared;
+    private static volatile boolean ended;
+    private static volatile String lastError;
+    static { lastError = ""; }
+    /** Survives the service going away, so the page still learns "it finished". */
+    private static volatile boolean lastEnded;
+
+    private MediaPlayer player;
+    private MediaSession session;
+    private String url = "";
+    private String title = "";
+    private String subtitle = "";
+    private int chapter;
+    private float rate = 1f;
+    private long durationMs;
+    private int seekToMs = -1;
+
+    /** What the page asks for after a wake: position, length, and whether the
+     *  native side is the one playing. */
+    static String snapshot() {
+        PlaybackService service = current;
+        if (service == null) {
+            return "{\"active\":false,\"playing\":false,\"ended\":" + lastEnded
+                    + ",\"position\":0,\"duration\":0,\"chapter\":0,\"error\":\""
+                    + lastError + "\"}";
+        }
+        long position = 0;
+        long duration = service.durationMs;
+        try {
+            if (service.player != null) {
+                position = service.player.getCurrentPosition();
+                duration = service.player.getDuration();
+                if (duration > 0) {
+                    service.durationMs = duration;
+                }
+            }
+        } catch (IllegalStateException ignored) {
+            // Between tracks: report the last known values rather than a hard 0,
+            // which would make "continue" restart the chapter.
+        }
+        return "{\"active\":true,\"playing\":" + playing
+                + ",\"ended\":" + ended
+                + ",\"position\":" + (position / 1000.0)
+                + ",\"duration\":" + (duration / 1000.0)
+                + ",\"chapter\":" + service.chapter
+                + ",\"rate\":" + service.rate
+                + ",\"error\":\"" + lastError + "\"}";
+    }
+
+    static void start(Context context, String url, String title, String subtitle,
+                      int chapter, float rate, double startSeconds) {
+        Intent intent = new Intent(context, PlaybackService.class);
+        intent.setAction(ACTION_PLAY);
+        intent.putExtra("url", url);
+        intent.putExtra("title", title);
+        intent.putExtra("subtitle", subtitle);
+        intent.putExtra("chapter", chapter);
+        intent.putExtra("rate", rate);
+        intent.putExtra("start", startSeconds);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent);
+        } else {
+            context.startService(intent);
+        }
+    }
+
+    static void send(Context context, String action) {
+        Intent intent = new Intent(context, PlaybackService.class);
+        intent.setAction(action);
+        try {
+            context.startService(intent);
+        } catch (IllegalStateException ignored) {
+            // App in the background on Android 12+: nothing to resume anyway.
+        }
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        current = this;
+        createChannel();
+        session = new MediaSession(this, "pytb-read-aloud");
+        session.setActive(true);
+        // The page polls for position instead of receiving pushes, so the media
+        // session only has to exist: it is what makes Android treat this as
+        // playback (audio focus, lock-screen controls) rather than a stray
+        // stream of sound.
+        session.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPlay() {
+                onStartCommand(new Intent(PlaybackService.this, PlaybackService.class)
+                        .setAction(ACTION_RESUME), 0, 0);
+            }
+
+            @Override
+            public void onPause() {
+                onStartCommand(new Intent(PlaybackService.this, PlaybackService.class)
+                        .setAction(ACTION_PAUSE), 0, 0);
+            }
+
+            @Override
+            public void onStop() {
+                onStartCommand(new Intent(PlaybackService.this, PlaybackService.class)
+                        .setAction(ACTION_STOP), 0, 0);
+            }
+        });
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null || intent.getAction() == null ? "" : intent.getAction();
+        switch (action) {
+            case ACTION_PLAY:
+                open(intent.getStringExtra("url"),
+                        intent.getStringExtra("title"),
+                        intent.getStringExtra("subtitle"),
+                        intent.getIntExtra("chapter", 0),
+                        intent.getFloatExtra("rate", 1f),
+                        intent.getDoubleExtra("start", 0));
+                break;
+            case ACTION_PAUSE:
+                pause();
+                break;
+            case ACTION_RESUME:
+                resume();
+                break;
+            case ACTION_STOP:
+                stopPlayback();
+                break;
+            case ACTION_SEEK:
+                seekToMs = (int) (intent.getDoubleExtra("position", 0) * 1000);
+                if (player != null) {
+                    applySeek();
+                }
+                break;
+            case ACTION_RATE:
+                setRate(intent.getFloatExtra("rate", 1f));
+                break;
+            default:
+                break;
+        }
+        return START_STICKY;
+    }
+
+    // ---------------------------------------------------------------- playback
+
+    private void open(String url, String title, String subtitle, int chapter,
+                      float rate, double startSeconds) {
+        // The page can ask for the same chapter twice in a row (a re-render, a
+        // second press while the first is still preparing). Restarting would
+        // release the player mid-prepare, and the platform reports that as a
+        // media error from the *new* player.
+        if (player != null && !ended && url != null && url.equals(this.url)) {
+            this.rate = rate <= 0 ? 1f : rate;
+            this.title = title == null ? "" : title;
+            this.subtitle = subtitle == null ? "" : subtitle;
+            resume();
+            return;
+        }
+        this.url = url == null ? "" : url;
+        this.title = title == null ? "" : title;
+        this.subtitle = subtitle == null ? "" : subtitle;
+        this.chapter = chapter;
+        this.rate = rate <= 0 ? 1f : rate;
+        this.seekToMs = (int) Math.max(0, startSeconds * 1000);
+        this.ended = false;
+        lastError = "";
+        prepared = false;
+        playing = false;
+        release();
+        if (this.url.isEmpty()) {
+            lastError = "no url";
+            stopSelf();
+            return;
+        }
+        startForegroundCompat();
+        updateSession();
+        notifyState();
+        // Download, then play from the app's own storage.
+        //
+        // Playing the URL directly through MediaPlayer looked right and was not:
+        // this endpoint is one virtual file stitched from dozens of MP3s, and
+        // NuPlayer answered `Error (-38,0)` for most chapters while the very
+        // same URL played fine when requested by hand. A local file removes
+        // that whole class of failure (and makes seeking a file rather than a
+        // re-request), at the cost of one download per chapter — a couple of
+        // seconds on the LAN, during which the notification is already up.
+        final String source = this.url;
+        final File target = cacheFileFor(source);
+        if (target.isFile() && target.length() > 0) {
+            prepare(target);
+            return;
+        }
+        new Thread(() -> {
+            File partial = new File(target.getAbsolutePath() + ".part");
+            try {
+                download(source, partial);
+                if (!partial.renameTo(target)) {
+                    throw new java.io.IOException("cannot rename download");
+                }
+                final File ready = target;
+                android.os.Handler main = new android.os.Handler(getMainLooper());
+                main.post(() -> prepare(ready));
+            } catch (Exception e) {
+                lastError = "download failed: " + e;
+                android.util.Log.e("PlaybackService", lastError);
+                stopSelf();
+            }
+        }, "pytb-chapter-download").start();
+    }
+
+    private void download(String url, File partial) throws java.io.IOException {
+        java.net.HttpURLConnection http =
+                (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        http.setConnectTimeout(15000);
+        http.setReadTimeout(30000);
+        int code = http.getResponseCode();
+        if (code != java.net.HttpURLConnection.HTTP_OK) {
+            throw new java.io.IOException("server said " + code);
+        }
+        try (java.io.InputStream in = http.getInputStream();
+             java.io.OutputStream out = new java.io.FileOutputStream(partial, false)) {
+            byte[] buffer = new byte[128 * 1024];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+        } finally {
+            http.disconnect();
+        }
+    }
+
+    /** Cached chapter file for a URL; a tiny LRU keeps the last two. */
+    private File cacheFileFor(String url) {
+        File dir = new File(getCacheDir(), "chapters");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            dir = getCacheDir();
+        }
+        String name = Integer.toHexString(url.hashCode()) + "-" + Math.abs(url.length()) + ".mp3";
+        File[] existing = dir.listFiles((d, n) -> n.endsWith(".mp3"));
+        if (existing != null && existing.length > 2) {
+            java.util.Arrays.sort(existing, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            for (int i = 0; i < existing.length - 2; i += 1) {
+                if (!existing[i].getName().equals(name)) {
+                    existing[i].delete();
+                }
+            }
+        }
+        return new File(dir, name);
+    }
+
+    private void prepare(File file) {
+        try {
+            player = new MediaPlayer();
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            player.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
+            player.setDataSource(file.getAbsolutePath());
+            player.setOnPreparedListener(mp -> {
+                if (mp != player) return;
+                prepared = true;
+                durationMs = mp.getDuration();
+                if (seekToMs > 0) {
+                    mp.seekTo(seekToMs);
+                    seekToMs = -1;
+                }
+                mp.start();
+                playing = true;
+                applyRate();
+                updateSession();
+                notifyState();
+            });
+            player.setOnCompletionListener(mp -> {
+                if (mp != player) return;
+                ended = true;
+                lastEnded = true;
+                playing = false;
+                updateSession();
+                stopSelf();
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                if (mp != player) return true;
+                lastError = "media error " + what + "/" + extra;
+                android.util.Log.e("PlaybackService", lastError);
+                playing = false;
+                updateSession();
+                stopSelf();
+                return true;
+            });
+            player.prepareAsync();
+        } catch (Exception e) {
+            lastError = "open failed: " + e;
+            android.util.Log.e("PlaybackService", lastError);
+            stopSelf();
+        }
+    }
+
+    private void pause() {
+        if (player != null && prepared && player.isPlaying()) {
+            player.pause();
+        }
+        playing = false;
+        updateSession();
+        notifyState();
+    }
+
+    private void resume() {
+        if (player != null && prepared) {
+            if (ended) {
+                ended = false;
+                player.seekTo(0);
+            }
+            player.start();
+            playing = true;
+            updateSession();
+            notifyState();
+        }
+    }
+
+    private void applySeek() {
+        if (player != null && prepared) {
+            player.seekTo(Math.max(0, seekToMs));
+            seekToMs = -1;
+        }
+    }
+
+    private void setRate(float value) {
+        rate = value <= 0 ? 1f : value;
+        applyRate();
+        updateSession();
+    }
+
+    private void applyRate() {
+        // Only while actually playing: the platform refuses a speed change on a
+        // preparing/prepared player and reports it as a media error.
+        if (player == null || !prepared || !playing || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        try {
+            PlaybackParams params = player.getPlaybackParams();
+            // Pitch is corrected by the platform below 2.2×; above that it is
+            // asked to preserve pitch explicitly, because read-aloud at 2× with
+            // chipmunk voices is unusable.
+            params.setSpeed(rate).setPitch(1f);
+            player.setPlaybackParams(params);
+        } catch (Exception ignored) {
+            // Some decoders reject a speed change; playing at 1× beats crashing.
+        }
+    }
+
+    private void stopPlayback() {
+        release();
+        playing = false;
+        prepared = false;
+        ended = false;
+        stopForegroundCompat();
+        stopSelf();
+    }
+
+    private void release() {
+        MediaPlayer old = player;
+        // Detach before releasing: a callback that is still in flight would
+        // otherwise see `mp == player` (the field is cleared a moment later) and
+        // report an error for the session that is about to replace it.
+        player = null;
+        prepared = false;
+        playing = false;
+        if (old == null) return;
+        old.setOnPreparedListener(null);
+        old.setOnCompletionListener(null);
+        old.setOnErrorListener(null);
+        try {
+            old.reset();
+            old.release();
+        } catch (Exception ignored) {
+            // A player in a broken state has nothing left to release.
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        release();
+        if (session != null) {
+            session.setActive(false);
+            session.release();
+            session = null;
+        }
+        current = null;
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ notification
+
+    private void createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, "Đọc truyện",
+                NotificationManager.IMPORTANCE_LOW);
+        channel.setShowBadge(false);
+        channel.setSound(null, null);
+        manager.createNotificationChannel(channel);
+    }
+
+    private PendingIntent contentIntent() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        if (launch == null) {
+            return null;
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(this, 0, launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private PendingIntent actionIntent(String action, int requestCode) {
+        Intent intent = new Intent(this, PlaybackService.class).setAction(action);
+        return PendingIntent.getService(this, requestCode, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification build() {
+        Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL)
+                : new Notification.Builder(this);
+        builder.setContentTitle(title)
+                .setContentText(subtitle)
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setOngoing(playing)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .addAction(new Notification.Action.Builder(
+                        android.R.drawable.ic_media_previous, "Trước",
+                        actionIntent(ACTION_PLAY, 11)).build());
+        if (playing) {
+            builder.addAction(new Notification.Action.Builder(
+                    android.R.drawable.ic_media_pause, "Tạm dừng",
+                    actionIntent(ACTION_PAUSE, 12)).build());
+        } else {
+            builder.addAction(new Notification.Action.Builder(
+                    android.R.drawable.ic_media_play, "Tiếp tục",
+                    actionIntent(ACTION_RESUME, 13)).build());
+        }
+        builder.addAction(new Notification.Action.Builder(
+                android.R.drawable.ic_menu_close_clear_cancel, "Dừng",
+                actionIntent(ACTION_STOP, 14)).build());
+        PendingIntent content = contentIntent();
+        if (content != null) {
+            builder.setContentIntent(content);
+        }
+        return builder.build();
+    }
+
+    private void notifyState() {
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        try {
+            manager.notify(NOTIFICATION_ID, build());
+        } catch (Exception ignored) {
+            // Notification permission denied on Android 13+: the service still
+            // plays, and the lock-screen controls come from the media session.
+        }
+    }
+
+    private void startForegroundCompat() {
+        Notification notification = build();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+
+    private void stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+    }
+
+    private void updateSession() {
+        if (session == null) {
+            return;
+        }
+        MediaSession playback = session;
+        playback.setMetadata(new android.media.MediaMetadata.Builder()
+                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+                .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, durationMs)
+                .build());
+        playback.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
+                        | PlaybackState.ACTION_SEEK_TO)
+                .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                        player == null ? 0 : player.getCurrentPosition(), rate)
+                .build());
+    }
+}

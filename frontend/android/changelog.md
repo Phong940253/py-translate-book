@@ -6,6 +6,11 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.9
+
+- Đọc aloud vẫn chạy khi tắt màn hình (foreground service, như app nghe nhạc):
+  có thông báo và nút tạm dừng/tiếp tục trên màn hình khoá.
+
 ## 1.8
 
 - Font chữ đọc đổi được trên app (trước đây app nạp font qua `http` nên

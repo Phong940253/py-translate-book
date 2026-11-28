@@ -26,36 +26,18 @@ import {
   type ReaderItem,
 } from "./readerDom";
 import { paragraphIndexFor, resolveChapterSource } from "./audio/chapterSource";
+import { nativeSetRate, nativeStop, pauseNativeAt, resumeNative } from "./audio/nativeAudio";
 import { watchRestarted } from "./audio/resumeSeek";
 import { useChapterBundle } from "./audio/useChapterBundle";
 import { useMediaSession } from "./audio/useMediaSession";
 import { useParagraphAudio } from "./audio/useParagraphAudio";
+import { RATE_KEY, VOICE_KEY, storedRate, storedVoice } from "./audio/ttsPrefs";
 
 import type { TtsState } from "./audio/ttsTypes";
-
-const VOICE_KEY = "v2.tts.voice";
-const RATE_KEY = "v2.tts.rate";
 
 /** Paragraphs buffered around the playing one so playback never waits on the
  *  network mid-chapter (the whole point of preloading the stream). */
 const PREFETCH_AHEAD = 3;
-function storedVoice() {
-  try {
-    return localStorage.getItem(VOICE_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-function storedRate() {
-  try {
-    const value = Number(localStorage.getItem(RATE_KEY));
-    if (Number.isFinite(value) && value >= 0.6 && value <= 2) return value;
-  } catch {
-    // ignore
-  }
-  return 1;
-}
 
 export function useReaderTts({
   path = "",
@@ -245,6 +227,9 @@ export function useReaderTts({
       audio.removeAttribute("src");
       audio.load();
     }
+    // The screen-off path lives in a foreground service; stopping the reading
+    // session has to silence it too, or the voice keeps going with a dead UI.
+    nativeStop();
     setState("idle");
     setCurrentItem(null);
     clearLook();
@@ -253,6 +238,16 @@ export function useReaderTts({
   const pause = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || state !== "playing") return;
+    // Screen-off playback lives in the platform service; pausing it remembers
+    // the paragraph so "tiếp tục" resumes there, not at the session's start.
+    const rested = pauseNativeAt(currentItemRef.current ?? resumeItemRef.current);
+    if (rested) {
+      pausedRef.current = true;
+      droppedRef.current = false;
+      pausedAtRef.current = rested;
+      setState("paused");
+      return;
+    }
     pausedRef.current = true;
     droppedRef.current = false;
     pausedAtRef.current = {
@@ -267,6 +262,14 @@ export function useReaderTts({
   const resume = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    if (resumeNative()) {
+      // The platform player kept its own position across the pause.
+      pausedRef.current = false;
+      pausedAtRef.current = null;
+      droppedRef.current = false;
+      setState("playing");
+      return;
+    }
     pausedRef.current = false;
     setState("playing");
     const saved = pausedAtRef.current;
@@ -537,6 +540,7 @@ export function useReaderTts({
     const clamped = Math.min(2, Math.max(0.6, next));
     setRateState(clamped);
     try { localStorage.setItem(RATE_KEY, String(clamped)); } catch { /* ignore */ }
+    nativeSetRate(clamped);
     if (audioRef.current) {
       audioRef.current.defaultPlaybackRate = clamped;
       audioRef.current.playbackRate = clamped;

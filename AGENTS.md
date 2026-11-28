@@ -57,6 +57,8 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
 crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
   android/release_manifest.py   publish APK -> var/app + release.json (hook build)
+  android/screenoff_probe.mjs    tắt màn hình rồi đo playhead native có tiến không
+  android/update_probe.mjs       chạy thử PytbUpdate: tải + cài bản mới
 frontend/                React + Vite (UI duy nhất)
   src/fonts.css + public/fonts/  29 font đọc (`.woff2`, OFL) — **sinh ra** bởi
                          `tools/fonts/build_fonts.py`; cùng script đó ghi
@@ -121,6 +123,9 @@ $PY tools/qa/hygiene.py
 # "máy hết RAM dù không mở gì": commit vs private của process vs kernel
 $PY tools/qa/mem_report.py --top 10
 $PY tools/qa/hygiene.py --write
+
+# đọc aloud khi tắt màn hình: playhead native có tiến trong lúc ngủ (cần app + server)
+node tools/android/screenoff_probe.mjs --seconds 60
 
 # toàn màn hình trên app: dải status bar có thật sự mất chỗ không (cần một chương đang mở)
 node tools/android/fullscreen_probe.mjs
@@ -1008,6 +1013,27 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   `test_a_cold_engine_is_waited_for_instead_of_refused` canh điều này — nó patch
   `webui.api.reader.tts.ENGINE`, không phải `reader.ENGINE` của shim.
 
+- **Trong app, đọc aloud phải phát bằng `MediaPlayer` trong foreground service,
+  không bằng thẻ `<audio>` của trang.** Màn hình tắt là WebView bị freeze: timer
+  đứng, `requestAnimationFrame` đứng, nên "hết chương → nạp chương sau" không bao
+  giờ chạy — trình duyệt desktop thì khác (tab có audio đang phát được miễn
+  freeze). `PlaybackService` (`mediaPlayback` + `setWakeMode(PARTIAL_WAKE_LOCK)` +
+  `MediaSession`) và `nativeAudio.ts` (adapter thay thế `<audio>`) là đường đó;
+  đo được playhead 2,5 s → 67,1 s sau 60 s `mWakefulness=Asleep`.
+- **`typeof window.PytbXxx.method === "function"` KHÔNG dùng được để dò
+  `addJavascriptInterface`.** Engine báo `typeof` là `object` dù method có thật,
+  nên phép dò tắt cả đường native trong im lặng (app vẫn đọc bằng `<audio>`, chỉ
+  hỏng khi tắt màn hình). Phải **gọi thử** trong `try/catch`.
+- **`MediaPlayer` trả `Error (-38,0)` với URL `/api/tts/chapter-audio`.** Cùng URL
+  đó phát được khi gọi tay, nhưng đây là *virtual file* ghép hàng chục MP3 và
+  NuPlayer không nuốt nổi khi mở qua HTTP. Chữa: `PlaybackService` tải về
+  `cacheDir/chapters/<hash>.mp3` rồi `setDataSource(path)` (giữ 2 file LRU).
+- **Callback của `MediaPlayer` cũ vẫn bắn sau khi đã thay player.** Trang gọi
+  `play()` hai lần cho cùng chương → `open()` release player đang `prepareAsync`
+  → `onError` của nó gọi `stopSelf()` và giết phiên mới (triệu chứng: native
+  "chết ngay sau khi bắt đầu", lỗi -38 dù URL tốt). `release()` phải detach
+  listener trước, callback phải kiểm `mp != player`, và `open()` bỏ qua khi URL
+  trùng phiên đang chuẩn bị.
 - **WebView Android không có Fullscreen API.** `document.documentElement
   .requestFullscreen()` là `undefined` trong app, nên nút toàn màn hình
   "không làm gì" chứ không báo lỗi. Toàn màn hình ở đó = ẩn system bars, và chỉ
