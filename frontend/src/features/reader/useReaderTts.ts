@@ -25,12 +25,13 @@ import {
   type BlockMap,
   type ReaderItem,
 } from "./readerDom";
-import { paragraphIndexFor, resolveChapterSource } from "./audio/chapterSource";
+import { ensureChapterSource, paragraphIndexFor } from "./audio/chapterSource";
 import { nativeSetRate, nativeStop, pauseNativeAt, resumeNative } from "./audio/nativeAudio";
 import { watchRestarted } from "./audio/resumeSeek";
 import { useChapterBundle } from "./audio/useChapterBundle";
 import { useMediaSession } from "./audio/useMediaSession";
 import { useParagraphAudio } from "./audio/useParagraphAudio";
+import { useVoicePreview } from "./audio/useVoicePreview";
 import { RATE_KEY, VOICE_KEY, storedRate, storedVoice } from "./audio/ttsPrefs";
 
 import type { TtsState } from "./audio/ttsTypes";
@@ -75,6 +76,8 @@ export function useReaderTts({
   const prevChapterRef = useRef<(() => void) | undefined>(onPrevChapter);
   stateRef.current = state;
   const [error, setError] = useState("");
+  /** "Đang tạo audio…" — shown while the server renders a chapter. */
+  const [notice, setNotice] = useState("");
   const [currentItem, setCurrentItemState] = useState<number | null>(null);
   /** Sentence inside the current paragraph (see `partSeconds`): the reading
    *  position is saved at this granularity, so "tiếp tục" starts on the line
@@ -86,13 +89,13 @@ export function useReaderTts({
   const [voice, setVoiceState] = useState(storedVoice);
   const [rate, setRateState] = useState(storedRate);
   const [debugText, setDebugText] = useState("");
-  const [testing, setTesting] = useState(false);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const tokenRef = useRef(0);
   const itemsRef = useRef(items);
   const voiceRef = useRef(voice);
   const rateRef = useRef(rate);
+  const testAudioRef = useRef<HTMLAudioElement | null>(null);
   const debugRef = useRef<{ at: number }>({ at: 0 });
   const pausedRef = useRef(false);
   const autoScrollRef = useRef(autoScroll);
@@ -166,6 +169,7 @@ export function useReaderTts({
     staleTime: 5_000,
   });
   const status = statusQuery.data;
+  const preview = useVoicePreview({ status, voiceRef, rateRef, testAudioRef });
   const voices = status?.voices || [];
 
   useEffect(() => {
@@ -210,6 +214,7 @@ export function useReaderTts({
   }, [frameRef]);
 
   const stop = useCallback(() => {
+    setNotice("");
     // Keep the paragraph that was being read: the lock screen can send `stop`
     // during a pause (or the OS reclaims the session), and the next press of
     // play must continue there instead of at the paragraph the session opened
@@ -374,8 +379,18 @@ export function useReaderTts({
       // "failed" and drop through to the sentence stream below.
       // A downloaded pack wins over the server bundle: one 24 kbps file per
       // chapter that plays from the Cache API, with no server in the path.
-      const source = await resolveChapterSource({
-        path, chapter: chapterNow, voice: voiceRef.current || "", index, loadBundle,
+      // A cached pack or bundle answers now; a chapter with no audio yet is
+      // rendered by the server (with a progress line) instead of being streamed
+      // sentence by sentence — that path dies with the screen off.
+      const source = await ensureChapterSource({
+        path,
+        chapter: chapterNow,
+        voice: voiceRef.current || "",
+        index,
+        loadBundle,
+        onNotice: setNotice,
+        cancelled: () => token !== tokenRef.current,
+        reload: forgetBundle,
       });
       if (token !== tokenRef.current) return;
       const meta = source?.meta || null;
@@ -500,36 +515,6 @@ export function useReaderTts({
     }
   }, [playFrom, stop]);
 
-  const test = useCallback(async () => {
-    if (testing) return;
-    setTesting(true);
-    setError("");
-    let audio: HTMLAudioElement | null = null;
-    let url = "";
-    try {
-      const selected = status?.voices?.find((item) => item.id === voiceRef.current);
-      const name = selected?.label || selected?.id || "tiếng Việt";
-      const result = await synthesizeTts(`Xin chào, đây là giọng đọc ${name}.`, voiceRef.current || null);
-      url = URL.createObjectURL(result.blob);
-      audio = new Audio(url);
-      testAudioRef.current = audio;
-      audio.playbackRate = rateRef.current;
-      audio.preservesPitch = true;
-      await new Promise<void>((resolve, reject) => {
-        audio!.onended = () => resolve();
-        audio!.onerror = () => reject(new Error("Không phát được audio nghe thử."));
-        void audio!.play().catch(reject);
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Nghe thử thất bại.");
-    } finally {
-      audio?.pause();
-      if (url) URL.revokeObjectURL(url);
-      if (testAudioRef.current === audio) testAudioRef.current = null;
-      setTesting(false);
-    }
-  }, [status?.voices, testing]);
-
   const setVoice = useCallback((next: string) => {
     setVoiceState(next);
     try { localStorage.setItem(VOICE_KEY, next); } catch { /* ignore */ }
@@ -571,7 +556,8 @@ export function useReaderTts({
 
   return {
     state,
-    error,
+    error: error || preview.error,
+    notice,
     debugText,
     currentItem,
     resumeItem,
@@ -588,8 +574,8 @@ export function useReaderTts({
     toggle,
     stop,
     seek,
-    test,
-    testing,
+    test: preview.test,
+    testing: preview.testing,
     currentPart,
     speakFrom: (index: number, part = 0) => void playFrom(index, part),
   };

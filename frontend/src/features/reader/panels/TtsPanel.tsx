@@ -115,6 +115,7 @@ export function TtsPanel({
                 </option>
               ))}
             </select>
+            {tts.notice ? <p className="text-xs text-muted">{tts.notice}</p> : null}
             {tts.error ? <p className="text-xs text-danger">{tts.error}</p> : null}
             {tts.status?.error ? <p className="text-xs text-danger">{tts.status.error}</p> : null}
             <div className="flex flex-wrap gap-2">

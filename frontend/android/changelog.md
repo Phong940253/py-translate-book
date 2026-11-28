@@ -6,6 +6,11 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.11
+
+- Chương chưa có audio: app **chờ máy chủ tạo audio** (có dòng tiến độ) rồi phát
+  một file liền mạch, thay vì đọc từng câu rời rạc.
+
 ## 1.10
 
 - Đọc aloud tự sang chương kế cả khi màn hình tắt, và về đúng chương khi mở lại.

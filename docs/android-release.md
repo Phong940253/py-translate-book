@@ -91,7 +91,7 @@ Kiểm chữ ký:
 ## Cài
 
 ```bash
-APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.10.apk
+APK=frontend/android/app/build/outputs/apk/release/py-translate-book-1.11.apk
 adb install -r "$APK"
 # đổi từ bản debug sang release thì phải gỡ trước (khác chữ ký):
 adb uninstall com.pytb.reader && adb install "$APK"
@@ -105,10 +105,10 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.10** (`versionCode 11`) — sửa hai lỗi sau khi bật phát native:
-**tô sáng + tự cuộn chạy lại** (adapter không treo khi service chết, `ended` được
-xét trước `error`) và **tự sang chương kế khi màn hình tắt** (service nhận trước
-2 chương, trang đuổi kịp khi mở lại). Số đo: 6.097.187 byte.
+Bản mới nhất: **1.11** (`versionCode 12`) — chương chưa có audio thì app **chờ
+máy chủ render** (có dòng tiến độ) rồi phát một file liền mạch, thay vì đọc từng
+câu; đây là điều kiện để "tắt màn hình vẫn đọc" đúng cho mọi chương, không chỉ
+chương đã cache. Số đo: 6.100.361 byte.
 
 ### Toàn màn hình (1.5)
 

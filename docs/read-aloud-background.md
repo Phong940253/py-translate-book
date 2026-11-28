@@ -391,6 +391,33 @@ Ba lỗi đã phải sửa, mỗi cái đều "trông như đang chạy":
    Sửa: `release()` detach listener trước khi release, mọi callback kiểm
    `mp != player`, và `open()` bỏ qua khi URL trùng với phiên đang chuẩn bị.
 
+### 7d. Chương chưa có audio: **chờ render**, không đọc từng câu (APK 1.11)
+
+Đường stream từng câu (`/api/tts/stream`, một blob mỗi câu) là thứ *đã bị thay*
+bởi bundle từ P2b, nhưng nó vẫn là **mặc định cho mọi chương chưa cache** — tức
+mọi chương lần đầu được đọc. Nó hỏng khi tắt màn hình (cần JS giữa các câu) và cần
+một fetch cho mỗi câu. Nay:
+
+* `ensureChapterSource()` (`audio/chapterSource.ts`): pack/bundle có sẵn ⇒ trả
+  ngay; chưa có ⇒ **báo máy chủ render chương đó** rồi chờ, hiện dòng
+  "Đang tạo audio cho chương này… N%" trong panel;
+* `POST /api/tts/cache/start` bị **503 "tts not ready (state=loading)"** khi model
+  chưa nạp — đúng trạng thái của một server vừa bật. Vòng retry 2 s (kèm một lần
+  gọi status để kích warm-up) biến từ chối thành *chờ*, tối đa 90 s;
+* mỗi lần poll phải `reload()` cache meta, nếu không 409 đầu tiên bị nhớ và vòng
+  chờ hết giờ trong khi server đang render.
+
+Đo trên server thật (chương 5 của `重生之邻家双子初长成`, 2 866 ký tự):
+
+| bước | kết quả |
+|---|---|
+| `cache/start` khi model đang load | 503 sau 0 s, 503 sau 7 s, **200 sau 11 s** |
+| meta 409 → 200 | **34 s** (11 đoạn, `exact: true`) |
+| sau đó | phát **một** file bundle — không có request `/api/tts/stream` nào |
+
+Stream từng câu giờ chỉ còn là đường cuối: chương không render được (không có
+chữ, model lỗi) hoặc bấm "Đoạn sau" ở đoạn mà bundle không phủ.
+
 ### 7c. Hai lỗi sau khi bật native (APK 1.10)
 
 **"Không tự cuộn, không tô sáng khi đang đọc"** — adapter native không báo gì khi

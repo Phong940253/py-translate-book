@@ -1028,6 +1028,14 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   đó phát được khi gọi tay, nhưng đây là *virtual file* ghép hàng chục MP3 và
   NuPlayer không nuốt nổi khi mở qua HTTP. Chữa: `PlaybackService` tải về
   `cacheDir/chapters/<hash>.mp3` rồi `setDataSource(path)` (giữ 2 file LRU).
+- **Chương chưa cache thì *chờ render*, đừng rơi về stream từng câu.**
+  `ensureChapterSource()` gọi `POST /api/tts/cache/start` rồi poll meta; route đó
+  trả **503 `tts not ready (state=loading)`** khi model chưa nạp (đúng lúc server
+  vừa bật) nên phải retry ~2 s kèm một lần gọi status để kích warm-up (đo: 200
+  Sau 11 s). Và **mỗi vòng poll phải `forgetBundle()`** — `loadBundle` nhớ câu trả
+  lời 409 đầu tiên, không xoá thì vòng chờ hết 180 s trong khi server đang render.
+  Đo: chương 5 sách `重生之邻家双子初长成` sẵn sàng sau **34 s**, 11 đoạn, không
+  có request stream nào.
 - **Adapter native phải có watchdog, và `ended` xét trước `error`.** Không có
   `duration` (service chết giữa download/prepare) thì `playBundle` treo và **không
   có bộ vẽ nào chạy** — đúng triệu chứng "đang đọc mà không tô sáng, không tự
