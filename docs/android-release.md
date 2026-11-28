@@ -105,10 +105,17 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.12** (`versionCode 13`) — sửa lỗi **chồng tiếng khi bấm
-"Chương sau" liên tục**: chỉ một engine phát tại một thời điểm
-(`audio/playEngine.mjs`), và một lượt tải xong muộn không khởi động thêm trình
-phát (`sessionToken` trong `PlaybackService`). Số đo: 6.102.158 byte.
+Bản mới nhất: **1.13** (`versionCode 14`) — sửa lỗi **chồng tiếng khi bấm
+"Đoạn sau"/"Đoạn trước" liên tục** (ca nặng hơn 1.12, đo được 4 `MediaPlayer`
+cùng started): danh sách `LIVE` **static** trong `PlaybackService` để `prepare()`
+tắt hết player khác trước khi `start()`, `startForegroundCompat()` chạy **trước
+mọi action** (trước đó tải chương lâu quá 5 s ⇒ `ForegroundServiceDidNotStart-
+InTimeException` giết cả app), và `playBlob` gọi `nativeStop()` trước khi phát
+bằng thẻ của trang. Số đo: 6.102.824 byte; probe "1 player started" ở mọi điểm
+đo (trước: 2 rồi 4). Chi tiết: `docs/read-aloud-background.md` §7f.
+
+Bản trước: **1.12** (`versionCode 13`, 6.102.158 byte) — một engine phát tại một
+thời điểm (`audio/playEngine.mjs`) + `sessionToken`.
 
 ### Toàn màn hình (1.5)
 

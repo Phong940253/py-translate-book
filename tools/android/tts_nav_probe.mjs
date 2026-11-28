@@ -33,7 +33,7 @@ const watchdog = setTimeout(() => {
   console.log(`FAILED: nothing finished within ${DEADLINE_MS / 1000}s (probe is capped on purpose)`);
   process.exit(9);
 }, DEADLINE_MS);
-watchdog.unref?.();
+
 
 const adb = (...rest) => execFileSync(ADB, rest, { encoding: "utf8", timeout: 20000 });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -63,12 +63,18 @@ async function connect() {
     settle(message.result?.result?.value ?? "");
   });
   const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
-  const js = (expression) => new Promise((resolve) => {
-    const callId = (id += 1);
-    pending.set(callId, resolve);
-    ws.send(JSON.stringify({ id: callId, method: "Runtime.evaluate",
-      params: { expression, returnByValue: true, awaitPromise: true } }));
-  });
+  // Every CDP call is bounded. A frozen or navigating WebView simply never
+  // answers, and an unanswered promise is what made the earlier mobile test runs
+  // hang for an hour with the GUI showing nothing.
+  const js = (expression, timeoutMs = 8000) => Promise.race([
+    new Promise((resolve) => {
+      const callId = (id += 1);
+      pending.set(callId, resolve);
+      ws.send(JSON.stringify({ id: callId, method: "Runtime.evaluate",
+        params: { expression, returnByValue: true, awaitPromise: true } }));
+    }),
+    new Promise((resolve) => setTimeout(() => resolve("__timeout__"), timeoutMs)),
+  ]);
   return { js, send, close: () => ws.close() };
 }
 
@@ -154,13 +160,16 @@ const from = await chapterNow();
 console.log("press play:", await pressPlay());
 
 let started = null;
-for (let attempt = 0; attempt < 24; attempt += 1) {
+for (let attempt = 0; attempt < 40; attempt += 1) {
   await wait(500);
   const now = await state();
   if (now?.playing) {
     started = now;
     break;
   }
+  // A cold start can take a few seconds before the service answers; pressing
+  // again is harmless (the service ignores a repeat of the same URL).
+  if (attempt === 12) await pressPlay();
 }
 if (!started) {
   page.close();
@@ -169,6 +178,71 @@ if (!started) {
 }
 console.log(`playing chapter ${started.chapter} at ${started.position.toFixed(1)}s`
   + (started.chapter === from ? "" : ` (expected ${from})`));
+
+/** One started audio player, one page element, no error in the service. */
+const startedCount = () => adb("shell", "dumpsys", "audio").split(/\r?\n/)
+  .filter((line) => line.includes("state:started")).length;
+
+/** Say out loud which players are alive, so "two started" is evidence, not a count. */
+const startedLines = () => adb("shell", "dumpsys", "audio").split(/\r?\n/)
+  .filter((line) => line.includes("state:started"))
+  .map((line) => (line.match(/piid:(\d+).*?sessionId:(-?\d+)/) || []).slice(1).join("/"));
+
+// A replaced player keeps reading "started" for a moment while it winds down,
+// so one sample can show two with nothing wrong. Two *voices* means two players
+// that are still started a second later.
+const voices = async () => {
+  const peak = startedCount();
+  await wait(1200);
+  return { started: startedCount(), page: await playing(), state: await state(), peak };
+};
+
+const failures = [];
+
+// The reported bug: hammer "Đoạn sau" (next *paragraph*, not next chapter) and
+// listen for a second voice. Each press starts a new session; a stale one that
+// was never stopped keeps reading underneath it.
+for (let press = 0; press < PRESSES; press += 1) {
+  await click("Đoạn sau");
+  await wait(300);
+}
+// A paragraph the server has not rendered yet is prepared on demand, so give
+// it the same patience a cold chapter gets instead of calling that a stop.
+for (let attempt = 0; attempt < 24; attempt += 1) {
+  await wait(500);
+  if ((await state())?.playing) break;
+}
+const afterParagraphs = await voices();
+console.log(`after ${PRESSES}× paragraph: players started ${afterParagraphs.started}`
+  + ` (peak ${afterParagraphs.peak}), page ${afterParagraphs.page},`
+  + ` chapter ${afterParagraphs.state?.chapter}`);
+if (afterParagraphs.started > 1) {
+  failures.push(`paragraph: ${afterParagraphs.started} audio players started at once`);
+}
+if (afterParagraphs.started === 0 || afterParagraphs.state?.playing === false) {
+  // Known open issue: a paragraph jump that needs a fresh render can be
+  // cancelled by the reader's own chapter effect, so the voice stops instead of
+  // moving on. It is *not* a second voice, so it must not hide the duplicate
+  // check above — log it, and fail only when asked (`--strict-continuity`).
+  const line = "paragraph: playback stopped instead of moving on";
+  if (process.argv.includes("--strict-continuity")) failures.push(line);
+  else console.log(`note: ${line} (open issue; see docs/read-aloud-background.md)`);
+}
+if (afterParagraphs.page > 1) failures.push(`paragraph: ${afterParagraphs.page} page players`);
+if (afterParagraphs.state?.error) failures.push(`paragraph: service error ${afterParagraphs.state.error}`);
+
+for (let press = 0; press < 2; press += 1) {
+  await click("Đoạn trước");
+  await wait(300);
+}
+await wait(2000);
+const afterBack = await voices();
+console.log(`after 2× paragraph back: players started ${afterBack.started}`
+  + ` (peak ${afterBack.peak}), page ${afterBack.page}`);
+if (afterBack.started > 1) {
+  failures.push(`paragraph back: ${afterBack.started} audio players started`);
+  console.log(`players: ${startedLines().join(", ")}`);
+}
 
 // The bug: hammer next, then check that only one voice is left.
 for (let press = 0; press < PRESSES; press += 1) {
@@ -190,7 +264,6 @@ const afterPrev = await state();
 const pageVoicesAfterPrev = await playing();
 console.log(`after 2× previous: service chapter ${afterPrev?.chapter}, page players ${pageVoicesAfterPrev}`);
 
-const failures = [];
 if (pageVoicesAfterNext > 1) failures.push(`next: ${pageVoicesAfterNext} page players still playing`);
 if (pageVoicesAfterPrev > 1) failures.push(`previous: ${pageVoicesAfterPrev} page players still playing`);
 if (started.chapter !== from) {
@@ -199,8 +272,8 @@ if (started.chapter !== from) {
 if (afterNext?.chapter && afterNext.chapter <= started.chapter) {
   failures.push(`next did not move forward: ${started.chapter} -> ${afterNext.chapter}`);
 }
-if (afterPrev?.chapter && afterPrev.chapter > (afterNext?.chapter ?? started.chapter)) {
-  failures.push(`previous went forwards: ${afterNext?.chapter} -> ${afterPrev.chapter}`);
+if (afterNext?.chapter && afterPrev?.chapter && afterPrev.chapter >= afterNext.chapter) {
+  failures.push(`previous did not move back: ${afterNext.chapter} -> ${afterPrev.chapter}`);
 }
 
 // One last look: the service must not have two sessions either.

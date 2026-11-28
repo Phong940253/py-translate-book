@@ -6,6 +6,14 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.13
+
+- Sửa lỗi bấm "Đoạn sau"/"Đoạn trước" liên tục bị chồng tiếng: mỗi lần đổi
+  đoạn không còn để lại một trình phát cũ đang đọc dưới giọng mới (trước đây
+  bấm 4 lần là 4 luồng âm thanh cùng lúc).
+- App không còn tự tắt đột ngột khi chương phải tải lâu (dịch vụ phát nhạc
+  không kịp lên foreground trong 5 giây).
+
 ## 1.12
 
 - Sửa lỗi bấm "Chương sau" liên tục bị chồng tiếng (nhiều giọng đọc cùng lúc):

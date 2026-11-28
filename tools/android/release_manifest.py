@@ -82,7 +82,16 @@ def notes_for(version: str, path: str = CHANGELOG) -> str:
         stripped = line.strip()
         if not stripped:
             continue
-        collected.append(stripped if stripped.startswith("- ") else "- " + stripped)
+        # A bullet wrapped over several lines is one bullet: the changelog is
+        # written to fit a text editor column, not a sheet. Prefixing every
+        # physical line with "- " turned one sentence into three bullets that
+        # each ended mid-word on the phone.
+        if stripped.startswith("- "):
+            collected.append(stripped)
+        elif collected:
+            collected[-1] += " " + stripped
+        else:
+            collected.append("- " + stripped)
     return "\n".join(collected)
 
 

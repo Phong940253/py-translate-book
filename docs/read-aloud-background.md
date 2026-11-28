@@ -410,6 +410,46 @@ con đường dẫn tới đó, cả hai đều là "một engine không đượ
 chạy ~45 s): bấm next 4 lần + previous 2 lần → `service chapter` 673 → 674 → 673,
 **page players 0** ở mọi điểm đo, `dumpsys audio` chỉ một player started.
 
+### 7f. Bấm "Đoạn sau"/"Đoạn trước" liên tục mới là ca nặng nhất (APK 1.13)
+
+Người dùng báo lại chính xác hơn 7e: không phải "Chương sau" mà **"Đoạn sau"**,
+bấm vài lần liền thì tiếng chồng lên nhau "một lúc nhiều luồng". Đo được 4
+`MediaPlayer` cùng `state:started` trong **cùng một process** sau 4 lần bấm.
+
+Ba nguyên nhân, cả ba đều là "không ai tắt cái đang chạy":
+
+1. **`release()` chỉ tắt `player` của *instance* đang giữ nó.** Bấm đổi đoạn thì
+   trang gửi STOP rồi PLAY; STOP đến muộn hơn (hoặc rơi vào một instance mới
+   vừa được `startService` tạo ra, `player == null`) nên nó `release()` **không
+   gì cả**, còn player cũ vẫn phát. Sửa: `LIVE` — một danh sách **static** giữ
+   mọi `MediaPlayer` chưa release; `prepare()` đưa player mới vào rồi **tắt hết
+   những cái khác** trước khi `start()`, và `release()` tắt cả danh sách. Như
+   vậy "chỉ một giọng" đúng theo cấu trúc, không phụ thuộc instance/token nào.
+2. **`startForeground()` gọi quá muộn ⇒ app tự chết.** `open()` chỉ lên
+   foreground *sau khi tải xong* chương (LAN ~2 s, nhưng chương lạnh thì lâu
+   hơn 5 s). Quá hạn 5 s, Android ném
+   `ForegroundServiceDidNotStartInTimeException` và **giết cả process** — mất vị
+   trí đọc, và lần bấm sau lại tạo player mới. Sửa: `onStartCommand` gọi
+   `startForegroundCompat()` **trước mọi action**. Đo sau khi sửa: `FATAL
+   EXCEPTION` 0 trong logcat của cả lượt.
+3. **Đường stream từng câu không tắt service.** `playBlob` gán `audio.src` và
+   phát bằng thẻ của trang, không đụng tới service, nên khi một lần bấm rơi vào
+   đường stream thì chương vẫn đọc dưới dạng native + blob cùng lúc. Sửa:
+   `playBlob` gọi `nativeStop()` + `audio.pause()` trước khi gán `src`.
+
+Đo (`node tools/android/tts_nav_probe.mjs --chapter 673 --presses 4`): trước khi
+sửa **2 rồi 4** player started; sau khi sửa **1** ở mọi điểm đo, và 0 player còn
+lại sau khi dừng. Probe giờ bấm cả "Đoạn sau" (4 lần) và "Đoạn trước" (2 lần)
+trước khi bấm chương, đo **hai lần** cách nhau 1,2 s (một player đang wind-down
+vẫn báo `started` một nhịp, nên đếm một lần là báo động giả).
+
+**Nợ còn lại (biết, chưa sửa):** khi chương/đoạn vừa được render xong, thỉnh
+thoảng một `tts.stop()` từ effect của reader (`ReaderPage` `[chapter]` →
+`tts.stop()`) đến *sau* khi phiên mới đã `start()`, nên giọng tắt thay vì đọc
+tiếp. Probe ghi chú chứ không fail (`--strict-continuity` để bắt buộc), vì nó
+không phải "hai giọng" mà là "một giọng bị tắt". Chi tiết + stack: logcat
+`Capacitor/Console` `[tts] stop`.
+
 ### 7d. Chương chưa có audio: **chờ render**, không đọc từng câu (APK 1.11)
 
 Đường stream từng câu (`/api/tts/stream`, một blob mỗi câu) là thứ *đã bị thay*

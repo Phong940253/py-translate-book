@@ -145,6 +145,12 @@ export function useChapterBundle({
           if (playResolveRef.current === fail) playResolveRef.current = null;
           reject(new Error("Không phát được đoạn TTS."));
         };
+        // One voice, always: a sentence blob is played by the element, so the
+        // service must be silent before this element starts — "Đoạn sau" pressed
+        // a few times used to leave the chapter playing natively underneath
+        // every blob it started.
+        nativeStop();
+        audio.pause();
         audio.src = url;
         audio.playbackRate = rateRef.current;
         audio.preservesPitch = true;

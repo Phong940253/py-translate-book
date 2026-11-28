@@ -148,19 +148,36 @@ không nói gì: một trang bị freeze vẫn báo `playing`.
 node tools/android/tts_nav_probe.mjs --chapter 673 --presses 4   # ~45 s, trần 90 s
 ```
 
-Mở chương, dừng phiên cũ, bấm "Đọc chương", rồi **bấm "Chương sau" liên tiếp**
-(250 ms một lần) và "Chương trước"; sau đó khẳng định:
+Mở chương, dừng phiên cũ, bấm "Đọc chương", **bấm "Đoạn sau" 4 lần** (300 ms
+một lần) rồi "Đoạn trước" 2 lần, sau đó **bấm "Chương sau" liên tiếp** (250 ms
+một lần) và "Chương trước"; sau đó khẳng định:
 
 * chương của service tiến/lùi đúng, không nhảy qua chương trống;
 * **chỉ một giọng đọc**: số phần tử `<audio>` của trang đang phát ≤ 1 (spy gắn
   vào `window.Audio` trước khi trang nạp — phần tử của reader không nằm trong DOM
   nên `querySelector` không thấy) và `dumpsys audio` chỉ có một player started.
 
+Đếm player phải **lấy hai mẫu cách nhau 1,2 s** và chỉ tin mẫu thứ hai: một
+player vừa bị thay vẫn báo `state:started` thêm một nhịp, nên đếm một lần cho ra
+"2 giọng" trong khi thực tế chỉ có một (báo động giả đã gặp). Ca "bấm đoạn" là ca
+nặng nhất — trước bản 1.13, 4 lần bấm "Đoạn sau" để lại **4 player** cùng
+`started`; xem `docs/read-aloud-background.md` §7f.
+
+Cờ `--strict-continuity` biến ghi chú "giọng bị tắt thay vì đọc tiếp" (nợ đã
+biết, do effect `[chapter]` của reader gửi `tts.stop()` muộn) thành lỗi. Mặc
+định nó chỉ là ghi chú, vì lỗi đó không phải "hai giọng".
+
 Bài học về thời gian chạy: probe **phải có watchdog** (ở đây 90 s cho toàn bộ
 case) và mọi vòng chờ đều có trần. Lượt test mobile trước đó chạy cả tiếng rồi
 treo GUI, vì vòng chờ không có trần: một trang bị freeze không bao giờ trả lời.
 Đừng dùng Playwright cho việc này — CDP qua `webview_devtools_remote` nhanh hơn
 và không cần browser.
+
+Mỗi lệnh CDP có **timeout riêng** (`Promise.race`, 8 s): một `Runtime.evaluate`
+vào WebView đang điều hướng không bao giờ trả lời, và promise treo chính là thứ
+làm lượt chạy trước treo cả tiếng. Watchdog của probe **không được `unref()`** —
+unref rồi thì process thoát trước khi watchdog kịp bắn, và triệu chứng là
+`Detected unsettled top-level await` thay vì một dòng FAILED rõ ràng.
 
 ### Mobile MCP (điều khiển máy thật/emulator bằng tool)
 

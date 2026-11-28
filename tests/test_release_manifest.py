@@ -72,6 +72,19 @@ class ReleaseManifestTest(unittest.TestCase):
 
         self.assertEqual(release.notes_for("1.6", path), "- một\n- hai")
 
+    def test_a_wrapped_bullet_is_still_one_bullet(self):
+        # The changelog is wrapped to fit a text editor, and the sheet on the
+        # phone showed the tail of each sentence as a bullet of its own.
+        path = self.write_changelog(
+            "## 1.6\n\n- Sửa lỗi bấm liên tục bị chồng tiếng:\n  chỉ một engine phát\n- Việc khác\n"
+        )
+
+        notes = release.notes_for("1.6", path)
+
+        self.assertEqual(notes.splitlines()[0],
+                         "- Sửa lỗi bấm liên tục bị chồng tiếng: chỉ một engine phát")
+        self.assertEqual(len(notes.splitlines()), 2)
+
     def test_an_unknown_version_has_no_notes(self):
         path = self.write_changelog("## 1.6\n\n- một\n")
         self.assertEqual(release.notes_for("3.0", path), "")

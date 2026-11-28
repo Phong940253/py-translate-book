@@ -71,6 +71,15 @@ public class PlaybackService extends Service {
     static { lastError = ""; }
     /** Survives the service going away, so the page still learns "it finished". */
     private static volatile boolean lastEnded;
+    /** Every MediaPlayer this process created and did not release yet.
+     *
+     *  One service instance owns one player, but a session can be replaced in
+     *  several ways (a new chapter, a paragraph jump, a stop arriving while a
+     *  download is in flight) and any missed release leaves a voice playing
+     *  under the next one. The list makes "there is exactly one player" true by
+     *  construction: `prepare()` adds, `release()` stops *all* of them. */
+    private static final java.util.List<MediaPlayer> LIVE =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
     private MediaPlayer player;
     private MediaSession session;
@@ -98,7 +107,10 @@ public class PlaybackService extends Service {
     private int seekToMs = -1;
     /** Bumped on every `open()`: a download or prepare that finishes late must
      *  not start a player for a chapter the reader has already left. */
-    private int sessionToken;
+    private static int sessionToken;
+    /** URL currently being fetched, so two identical opens do not race on the
+     *  same `.part` file (the loser used to fail with "cannot rename"). */
+    private String downloadingUrl = "";
 
     /** What the page asks for after a wake: position, length, and whether the
      *  native side is the one playing. */
@@ -200,6 +212,14 @@ public class PlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null || intent.getAction() == null ? "" : intent.getAction();
+        // Go foreground before doing anything else, for *every* action. The
+        // platform gives a service that was started for a foreground purpose
+        // five seconds to call startForeground(); a chapter download is slower
+        // than that, and the miss does not degrade — it kills the whole app
+        // (`ForegroundServiceDidNotStartInTimeException`), which also throws away
+        // the reader's position. The notification is cheap and already worded
+        // for exactly this moment.
+        startForegroundCompat();
         switch (action) {
             case ACTION_PLAY:
                 open(intent.getStringExtra("url"),
@@ -280,12 +300,16 @@ public class PlaybackService extends Service {
         // re-request), at the cost of one download per chapter — a couple of
         // seconds on the LAN, during which the notification is already up.
         final String source = this.url;
+        if (player == null && source.equals(downloadingUrl)) {
+            return;
+        }
         final int token = ++sessionToken;
         final File target = cacheFileFor(source);
         if (target.isFile() && target.length() > 0) {
             prepare(target, token);
             return;
         }
+        downloadingUrl = source;
         new Thread(() -> {
             File partial = new File(target.getAbsolutePath() + ".part");
             try {
@@ -300,6 +324,8 @@ public class PlaybackService extends Service {
                 lastError = "download failed: " + e + " @" + source;
                 android.util.Log.e("PlaybackService", lastError);
                 skipOrStop();
+            } finally {
+                if (source.equals(downloadingUrl)) downloadingUrl = "";
             }
         }, "pytb-chapter-download").start();
     }
@@ -354,6 +380,30 @@ public class PlaybackService extends Service {
         }
         try {
             player = new MediaPlayer();
+            LIVE.add(player);
+            // Only one voice: whatever else this process still holds goes quiet
+            // before the new player starts. Guarding releases with an instance
+            // token was not enough — two service instances can each think they
+            // are the current one.
+            for (MediaPlayer other : new java.util.ArrayList<>(LIVE)) {
+                if (other == player) continue;
+                LIVE.remove(other);
+                try {
+                    other.stop();
+                } catch (Exception ignored) {
+                    // Not started: nothing to stop.
+                }
+                try {
+                    other.reset();
+                } catch (Exception ignored) {
+                    // Already torn down.
+                }
+                try {
+                    other.release();
+                } catch (Exception ignored) {
+                    // Already released.
+                }
+            }
             player.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -500,21 +550,36 @@ public class PlaybackService extends Service {
 
     private void release() {
         MediaPlayer old = player;
-        // Detach before releasing: a callback that is still in flight would
-        // otherwise see `mp == player` (the field is cleared a moment later) and
-        // report an error for the session that is about to replace it.
         player = null;
+        // Anything still alive in this process goes quiet, not just the player
+        // this instance happens to hold.
+        java.util.List<MediaPlayer> doomed = new java.util.ArrayList<>(LIVE);
+        LIVE.clear();
+        if (old != null && !doomed.contains(old)) doomed.add(old);
         prepared = false;
         playing = false;
-        if (old == null) return;
-        old.setOnPreparedListener(null);
-        old.setOnCompletionListener(null);
-        old.setOnErrorListener(null);
-        try {
-            old.reset();
-            old.release();
-        } catch (Exception ignored) {
-            // A player in a broken state has nothing left to release.
+        for (MediaPlayer each : doomed) {
+            // Detach before releasing: a callback still in flight would otherwise
+            // report an error for the session that is about to replace it.
+            try {
+                each.setOnPreparedListener(null);
+                each.setOnCompletionListener(null);
+                each.setOnErrorListener(null);
+            } catch (Exception ignored) {
+                // Already torn down.
+            }
+            // Two try blocks: a `reset()` that throws must not skip `release()`,
+            // or the player keeps playing under the next chapter.
+            try {
+                each.reset();
+            } catch (Exception ignored) {
+                // Nothing to reset; release below is what matters.
+            }
+            try {
+                each.release();
+            } catch (Exception ignored) {
+                // Already released.
+            }
         }
     }
 

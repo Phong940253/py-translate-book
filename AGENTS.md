@@ -1067,6 +1067,25 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   "chết ngay sau khi bắt đầu", lỗi -38 dù URL tốt). `release()` phải detach
   listener trước, callback phải kiểm `mp != player`, và `open()` bỏ qua khi URL
   trùng phiên đang chuẩn bị.
+- **"Nhiều giọng cùng lúc" không phải lỗi của trang mà của *vòng đời player*.**
+  Đo được **4 `MediaPlayer` cùng `state:started` trong một process** sau 4 lần
+  bấm "Đoạn sau". Ba luật: (1) `release()` chỉ tắt `player` của *instance* đang
+  giữ, mà STOP có thể rơi vào một instance vừa được `startService` tạo (player
+  `null`) ⇒ phải có danh sách **static** `LIVE` và `prepare()` tắt **hết** player
+  khác trước khi `start()`; (2) `open()` chỉ gọi `startForeground()` sau khi tải
+  xong chương ⇒ quá 5 s Android ném
+  `ForegroundServiceDidNotStartInTimeException` và **giết cả app** (mất vị trí
+  đọc), nên `onStartCommand` phải lên foreground **trước mọi action**; (3) đường
+  stream từng câu (`playBlob`) phát bằng thẻ của trang nên phải `nativeStop()`
+  trước, không thì service đọc dưới blob. Đo bằng `dumpsys audio | grep -c
+  state:started`, và đếm **hai lần cách nhau 1,2 s** (player đang wind-down vẫn
+  báo `started` một nhịp ⇒ một lần đếm là báo động giả).
+- **Probe mobile không được có `await` không trần.** `Runtime.evaluate` vào
+  WebView đang điều hướng **không bao giờ trả lời**; promise treo làm cả lượt
+  chạy treo và GUI đứng im. Mỗi lệnh CDP phải có timeout riêng (`Promise.race`
+  8 s), và `setTimeout` watchdog **không được `unref()`** (unref rồi thì process
+  thoát trước khi watchdog bắn). Cùng lý do: `execFileSync` của `adb` phải có
+  `timeout`.
 - **WebView Android không có Fullscreen API.** `document.documentElement
   .requestFullscreen()` là `undefined` trong app, nên nút toàn màn hình
   "không làm gì" chứ không báo lỗi. Toàn màn hình ở đó = ẩn system bars, và chỉ
