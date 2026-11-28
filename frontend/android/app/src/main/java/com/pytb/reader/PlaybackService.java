@@ -74,6 +74,21 @@ public class PlaybackService extends Service {
 
     private MediaPlayer player;
     private MediaSession session;
+    /** Chapters to play after this one, so a screen-off session crosses a
+     *  chapter boundary instead of stopping at the end of the current one. */
+    private final java.util.ArrayDeque<Track> queue = new java.util.ArrayDeque<>();
+
+    /** One chapter of the sequence: what to fetch and how to describe it. */
+    private static class Track {
+        final String url;
+        final int chapter;
+
+        Track(String url, int chapter) {
+            this.url = url;
+            this.chapter = chapter;
+        }
+    }
+
     private String url = "";
     private String title = "";
     private String subtitle = "";
@@ -115,7 +130,7 @@ public class PlaybackService extends Service {
     }
 
     static void start(Context context, String url, String title, String subtitle,
-                      int chapter, float rate, double startSeconds) {
+                      int chapter, float rate, double startSeconds, String queueJson) {
         Intent intent = new Intent(context, PlaybackService.class);
         intent.setAction(ACTION_PLAY);
         intent.putExtra("url", url);
@@ -124,6 +139,7 @@ public class PlaybackService extends Service {
         intent.putExtra("chapter", chapter);
         intent.putExtra("rate", rate);
         intent.putExtra("start", startSeconds);
+        intent.putExtra("queue", queueJson);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent);
         } else {
@@ -188,7 +204,8 @@ public class PlaybackService extends Service {
                         intent.getStringExtra("subtitle"),
                         intent.getIntExtra("chapter", 0),
                         intent.getFloatExtra("rate", 1f),
-                        intent.getDoubleExtra("start", 0));
+                        intent.getDoubleExtra("start", 0),
+                        intent.getStringExtra("queue"));
                 break;
             case ACTION_PAUSE:
                 pause();
@@ -217,7 +234,7 @@ public class PlaybackService extends Service {
     // ---------------------------------------------------------------- playback
 
     private void open(String url, String title, String subtitle, int chapter,
-                      float rate, double startSeconds) {
+                      float rate, double startSeconds, String queueJson) {
         // The page can ask for the same chapter twice in a row (a re-render, a
         // second press while the first is still preparing). Restarting would
         // release the player mid-prepare, and the platform reports that as a
@@ -239,6 +256,8 @@ public class PlaybackService extends Service {
         lastError = "";
         prepared = false;
         playing = false;
+        queue.clear();
+        queue.addAll(parseQueue(queueJson));
         release();
         if (this.url.isEmpty()) {
             lastError = "no url";
@@ -274,9 +293,9 @@ public class PlaybackService extends Service {
                 android.os.Handler main = new android.os.Handler(getMainLooper());
                 main.post(() -> prepare(ready));
             } catch (Exception e) {
-                lastError = "download failed: " + e;
+                lastError = "download failed: " + e + " @" + source;
                 android.util.Log.e("PlaybackService", lastError);
-                stopSelf();
+                skipOrStop();
             }
         }, "pytb-chapter-download").start();
     }
@@ -349,6 +368,12 @@ public class PlaybackService extends Service {
                 ended = true;
                 lastEnded = true;
                 playing = false;
+                if (!queue.isEmpty()) {
+                    Track next = queue.poll();
+                    open(next.url, "Chương " + next.chapter, subtitle, next.chapter,
+                            rate, 0, null);
+                    return;
+                }
                 updateSession();
                 stopSelf();
             });
@@ -357,16 +382,47 @@ public class PlaybackService extends Service {
                 lastError = "media error " + what + "/" + extra;
                 android.util.Log.e("PlaybackService", lastError);
                 playing = false;
-                updateSession();
-                stopSelf();
+                skipOrStop();
                 return true;
             });
             player.prepareAsync();
         } catch (Exception e) {
             lastError = "open failed: " + e;
             android.util.Log.e("PlaybackService", lastError);
-            stopSelf();
+            skipOrStop();
         }
+    }
+
+    /** One broken chapter must not end a book-long listen: move to the next. */
+    private void skipOrStop() {
+        playing = false;
+        if (!queue.isEmpty()) {
+            Track next = queue.poll();
+            open(next.url, "Chương " + next.chapter, subtitle, next.chapter, rate, 0, null);
+            return;
+        }
+        updateSession();
+        stopSelf();
+    }
+
+    /** `[{"url": "...", "chapter": 674}, ...]` — anything malformed is skipped. */
+    private static java.util.List<Track> parseQueue(String json) {
+        java.util.List<Track> out = new java.util.ArrayList<>();
+        if (json == null || json.trim().isEmpty()) return out;
+        try {
+            org.json.JSONArray array = new org.json.JSONArray(json);
+            for (int i = 0; i < array.length(); i += 1) {
+                org.json.JSONObject item = array.optJSONObject(i);
+                if (item == null) continue;
+                String url = item.optString("url", "");
+                if (!url.isEmpty()) {
+                    out.add(new Track(url, item.optInt("chapter", 0)));
+                }
+            }
+        } catch (Exception ignored) {
+            // A bad queue is the same as no queue: play this chapter and stop.
+        }
+        return out;
     }
 
     private void pause() {

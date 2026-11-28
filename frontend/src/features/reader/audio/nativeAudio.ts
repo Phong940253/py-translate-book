@@ -30,7 +30,10 @@ type NativeState = {
 
 type NativeBridge = {
   state(): string;
-  play(url: string, title: string, subtitle: string, chapter: number, rate: number, start: number): void;
+  /** `queueJson` is `[{url, chapter}]` for the chapters after this one, so a
+   *  screen-off session crosses the chapter boundary instead of stopping. */
+  play(url: string, title: string, subtitle: string, chapter: number, rate: number,
+       start: number, queueJson: string): void;
   pause(): void;
   resume(): void;
   stop(): void;
@@ -42,6 +45,11 @@ type NativeBridge = {
  *  what the sentence highlight already tolerates; faster costs battery for no
  *  visible gain. */
 const POLL_MS = 250;
+
+/** How long to wait for a duration before calling the native start a failure.
+ *  The service downloads the chapter first (1-3 s on the LAN), so this is
+ *  generous; it only exists so the page never hangs without painting. */
+const METADATA_TIMEOUT_MS = 12000;
 
 /**
  * The injected bridge, or null in a browser.
@@ -152,6 +160,8 @@ export class NativeChapterAudio {
   private position = 0;
   private pendingSeek = 0;
   private meta: NativeMeta = { title: "", subtitle: "", chapter: 0 };
+  /** Chapters to continue with after this one (built by the caller). */
+  private queue: Array<{ url: string; chapter: number }> = [];
   private rate = 1;
 
   constructor() {
@@ -161,6 +171,18 @@ export class NativeChapterAudio {
   /** What the notification shows. Set before `src` so the first `play()` has it. */
   setMeta(meta: NativeMeta): void {
     this.meta = meta;
+  }
+
+  /** Chapters the service should play after this one, without the page. */
+  setQueue(queue: Array<{ url: string; chapter: number }>): void {
+    this.queue = queue;
+  }
+
+  private start(url: string, start: number): void {
+    const bridge = nativeBridge();
+    if (!bridge) return;
+    bridge.play(url, this.meta.title, this.meta.subtitle,
+      this.meta.chapter || chapterOf(url), this.rate, start, JSON.stringify(this.queue));
   }
 
   addEventListener(name: string, listener: () => void): void {
@@ -202,8 +224,7 @@ export class NativeChapterAudio {
     if (!value) return;
     const bridge = nativeBridge();
     if (!bridge) return;
-    bridge.play(value, this.meta.title, this.meta.subtitle,
-      this.meta.chapter || chapterOf(value), this.rate, this.pendingSeek);
+    this.start(value, this.pendingSeek);
     this.startPolling();
   }
 
@@ -217,8 +238,7 @@ export class NativeChapterAudio {
     if (!this.pendingSeek) {
       bridge.resume();
     } else {
-      bridge.play(this.src, this.meta.title, this.meta.subtitle,
-        this.meta.chapter || chapterOf(this.src), this.rate, this.pendingSeek);
+      this.start(this.src, this.pendingSeek);
       this.pendingSeek = 0;
     }
     this.startPolling();
@@ -258,6 +278,17 @@ export class NativeChapterAudio {
   private startPolling(): void {
     if (this.timer != null || this.stopped) return;
     this.timer = window.setInterval(this.poll, POLL_MS);
+    // A service that never reports a duration (prepare failed, the download was
+    // an error page, the process was killed) would leave `playBundle` waiting
+    // forever — and a session that never starts also never paints, which looks
+    // exactly like "no highlight while reading aloud". Fail loudly instead so
+    // the caller falls back to the sentence stream.
+    window.setTimeout(() => {
+      if (!this.loaded && !this.stopped) {
+        this.stopPolling();
+        this.emit("error");
+      }
+    }, METADATA_TIMEOUT_MS);
   }
 
   private stopPolling(): void {
@@ -281,7 +312,24 @@ export class NativeChapterAudio {
   private poll(): void {
     const state = nativeState();
     if (!state) return;
-    if (state.error) {
+    // Order matters: the chapter can *finish* and a queued follow-up fail in the
+    // same breath (the last chapter of a book has no next one, and the server
+    // answers 400 for it). Reporting that as an error sent the reader back to
+    // the sentence stream — it re-read the chapter it had just finished and the
+    // highlight looked broken. A finished chapter is a finished chapter.
+    if (state.ended) {
+      this.stopPolling();
+      this.emit("ended");
+      return;
+    }
+    if (state.error && !this.loaded) {
+      this.stopPolling();
+      this.emit("error");
+      return;
+    }
+    // The service stops itself on a failed prepare/download: nothing will ever
+    // arrive, so stop pretending the session is alive.
+    if (!this.loaded && !state.active) {
       this.stopPolling();
       this.emit("error");
       return;
@@ -296,10 +344,6 @@ export class NativeChapterAudio {
     this.position = state.position;
     if (state.duration > 0) this.duration = state.duration;
     if (state.playing) this.emit("timeupdate");
-    if (state.ended) {
-      this.stopPolling();
-      this.emit("ended");
-    }
   }
 }
 

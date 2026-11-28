@@ -214,6 +214,13 @@ export function useChapterBundle({
         if (native) {
           native.setMeta({ title: `Chương ${chapterNow}`, subtitle: document.title, chapter: chapterNow });
           native.setPlaybackRate(rateRef.current);
+          // A screen-off session has nobody to ask for the next chapter, so the
+          // service is handed the next two up front. A cold one is skipped when
+          // it fails to load, and the sequence simply stops at the last.
+          native.setQueue([1, 2].map((step) => ({
+            url: chapterAudioUrl(path, chapterNow + step, voiceRef.current || null),
+            chapter: chapterNow + step,
+          })));
         }
         const audio = (native ?? audioRef.current) as unknown as HTMLAudioElement;
         if (!audio || !meta.items.length) {

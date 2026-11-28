@@ -36,8 +36,9 @@ public class PlayerBridge {
      */
     @JavascriptInterface
     public void play(String url, String title, String subtitle, int chapter,
-                     double rate, double start) {
-        PlaybackService.start(context, url, title, subtitle, chapter, (float) rate, start);
+                     double rate, double start, String queueJson) {
+        PlaybackService.start(context, url, title, subtitle, chapter, (float) rate, start,
+                queueJson);
     }
 
     @JavascriptInterface

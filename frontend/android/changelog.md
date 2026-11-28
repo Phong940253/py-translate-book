@@ -6,6 +6,12 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.10
+
+- Đọc aloud tự sang chương kế cả khi màn hình tắt, và về đúng chương khi mở lại.
+- Tô sáng + tự cuộn lại chạy khi phát bằng service (trước đây có lúc không
+  tô sáng gì cho tới khi bấm lại).
+
 ## 1.9
 
 - Đọc aloud vẫn chạy khi tắt màn hình (foreground service, như app nghe nhạc):

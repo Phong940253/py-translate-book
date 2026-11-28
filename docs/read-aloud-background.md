@@ -391,6 +391,42 @@ Ba lỗi đã phải sửa, mỗi cái đều "trông như đang chạy":
    Sửa: `release()` detach listener trước khi release, mọi callback kiểm
    `mp != player`, và `open()` bỏ qua khi URL trùng với phiên đang chuẩn bị.
 
+### 7c. Hai lỗi sau khi bật native (APK 1.10)
+
+**"Không tự cuộn, không tô sáng khi đang đọc"** — adapter native không báo gì khi
+service chết giữa `prepare`/download: `loadedmetadata` không bao giờ tới, nên
+`playBundle` treo và **không có bộ vẽ nào chạy** (không band, không câu, không
+cuộn). Sửa hai lớp:
+
+* watchdog 12 s trong adapter: không có `duration` ⇒ emit `error` để rơi về
+  stream từng câu (đường đó vẫn tô sáng);
+* `state.active === false` trước khi `loaded` ⇒ cũng `error` ngay, không chờ.
+
+Kèm theo: **`ended` phải được xét trước `error`**. Chương cuối sách không có
+chương kế, service thử URL `n=675` → server trả **400**, và adapter báo `error`
+⇒ reader quay lại stream và **đọc lại chương vừa đọc xong** (người dùng thấy:
+hết chương thì tô sáng biến mất và giọng đọc từ đầu). Một chương đã xong là xong.
+
+Đo lại trên UI thật (ch674, `n=674`), mẫu mỗi 6 s:
+
+| t | position | `.rd-tts-active` | `.rd-tts-sent` | scrollY |
+|---|---|---|---|---|
+| 6 s | 4 | 1 | 1 | 0 |
+| 18 s | 16 | 1 | 1 | 63 |
+| 30 s | 29 | 1 | 1 | 266 |
+| 36 s | 35 | 1 | 1 | 266 |
+
+**"Tắt màn hình, hết chương thì không đọc tiếp"** — service chỉ biết một chương.
+`playBundle` giờ đưa trước **hai chương kế** (`chapterAudioUrl(n+1)`, `n+2`) vào
+`PytbAudio.play(..., queueJson)`; service giữ một `ArrayDeque<Track>`, hết chương
+thì tự mở chương kế, chương nào tải/hỏng thì **bỏ qua** chứ không chết cả phiên.
+Đo: ch674 (queue ch673), tắt màn hình 50 s → `chapter: 673`, `playing: true`.
+
+Trang vẫn phải **đuổi kịp** khi mở lại: `hooks/useNativeChapterCatchUp.ts` nghe
+`visibilitychange`, nếu service đang ở chương sau thì `nativeStop()` + nhảy
+chương đó và đọc tiếp từ đầu chương (trong chương đó thì không biết đang ở đoạn
+nào). Không làm vậy thì có **hai playhead**: chữ ở chương cũ, tiếng ở chương mới.
+
 Còn lại: `resume()`/`pause()` đi qua native chỉ khi `nativeActive()` đúng; đường
 **stream từng câu** (chương chưa cache) vẫn là thẻ `<audio>` — chương lạnh vẫn
 dừng khi tắt màn hình, đúng giới hạn đã biết (đường bundle/pack mới sống).

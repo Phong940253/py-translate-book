@@ -1028,6 +1028,15 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   đó phát được khi gọi tay, nhưng đây là *virtual file* ghép hàng chục MP3 và
   NuPlayer không nuốt nổi khi mở qua HTTP. Chữa: `PlaybackService` tải về
   `cacheDir/chapters/<hash>.mp3` rồi `setDataSource(path)` (giữ 2 file LRU).
+- **Adapter native phải có watchdog, và `ended` xét trước `error`.** Không có
+  `duration` (service chết giữa download/prepare) thì `playBundle` treo và **không
+  có bộ vẽ nào chạy** — đúng triệu chứng "đang đọc mà không tô sáng, không tự
+  cuộn". Và chương cuối sách: service thử `n+1` → server trả **400** → `error` ⇒
+  reader rơi về stream và **đọc lại chương vừa xong**. Một chương đã xong là xong.
+- **Phát khi tắt màn hình phải có queue trong native.** Page bị freeze nên không
+  ai nạp chương kế: `playBundle` đưa trước 2 chương qua `PytbAudio.play(...,
+  queueJson)`, service tự chuyển và **bỏ qua** chương lỗi. Khi mở lại,
+  `useNativeChapterCatchUp` đuổi chương theo service, không thì có hai playhead.
 - **Callback của `MediaPlayer` cũ vẫn bắn sau khi đã thay player.** Trang gọi
   `play()` hai lần cho cùng chương → `open()` release player đang `prepareAsync`
   → `onError` của nó gọi `stopSelf()` và giết phiên mới (triệu chứng: native

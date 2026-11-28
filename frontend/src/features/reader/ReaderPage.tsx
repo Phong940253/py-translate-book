@@ -46,7 +46,9 @@ import type { PanelName } from "./panels/PanelName";
 import { useOfflineAudio } from "./hooks/useOfflineAudio";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { apiUrl } from "../../lib/apiBase.mjs";
+import { useNativeChapterCatchUp } from "./hooks/useNativeChapterCatchUp";
 import { loadDocHtml, withBase, withLocalFonts } from "../../lib/readerDoc.mjs";
+
 import { t } from "../../lib/i18n";
 import { useToast } from "../../lib/toast";
 
@@ -198,6 +200,8 @@ export function ReaderPage() {
     // because it's declared below. We drive the chapter change via a small event.
     setChapter(target);
   }, []);
+
+  useNativeChapterCatchUp({ chapterRef, totalRef, autoPlayRef, setChapter });
 
   const tts = useReaderTts({
     path,
