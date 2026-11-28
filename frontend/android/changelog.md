@@ -6,6 +6,12 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.14
+
+- Khi đọc to tự chuyển sang chương sau, màn hình giờ đi theo giọng đọc: đúng
+  chương, đúng đoạn đang đọc (trước đây tiếng đã sang chương mới mà chữ và
+  highlight vẫn nằm ở chương cũ).
+
 ## 1.13
 
 - Sửa lỗi bấm "Đoạn sau"/"Đoạn trước" liên tục bị chồng tiếng: mỗi lần đổi

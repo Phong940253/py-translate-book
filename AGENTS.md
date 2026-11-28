@@ -1086,6 +1086,23 @@ Còn lại: tự chọn, tự làm, rồi **nói rõ đã chọn gì và tại s
   8 s), và `setTimeout` watchdog **không được `unref()`** (unref rồi thì process
   thoát trước khi watchdog bắn). Cùng lý do: `execFileSync` của `adb` phải có
   `timeout`.
+- **Service đọc tiếp được là vì nó mang queue, nên trang *phải theo* nó.** Queue
+  2 chương kế trong `PlaybackService` là cách duy nhất để đọc khi WebView bị
+  freeze, nhưng nó cũng có nghĩa: khi màn hình đang bật, service tự vượt ranh
+  giới chương **mà không có sự kiện nào** cho trang biết — tiếng ở chương N+1,
+  chữ/card/highlight ở chương N, người dùng báo là "highlight hỏng". Trang hỏi
+  `nativeState()` mỗi 1 s (`hooks/useNativeChapterCatchUp.ts`); luật "có theo
+  không" nằm ở `audio/followService.mjs` (`followTarget`: chỉ khi service
+  `active && playing`, chương nguyên dương trong sách, nhảy ≤ **2** vì queue chỉ
+  sâu 2). Theo thì **không** `stop()` service (mất chỗ đang đọc) mà chuyển vị
+  trí giây → đoạn qua `adoptIndex()` rồi phát lại từ đoạn đó
+  (`audio/useServiceAdopt.ts`), và đặt `autoPlayRef` để effect `[chapter]` không
+  gọi `tts.stop()`. Test: `frontend/tests/reader-follows-service.e2e.mjs` (giả
+  lập service bằng `window.PytbAudio`, đòi request `n=2&from=3`).
+- **`playableNatively` chỉ nhận URL tuyệt đối**, nên e2e nào muốn kiểm đường
+  native phải đặt `localStorage["pytb.apiBase"]` — và **không** dùng
+  `window.location.origin` trong `addInitScript` (script đó chạy cả trên
+  `about:blank`, origin là chuỗi `"null"`, và app gọi `http://null/api/…`).
 - **WebView Android không có Fullscreen API.** `document.documentElement
   .requestFullscreen()` là `undefined` trong app, nên nút toàn màn hình
   "không làm gì" chứ không báo lỗi. Toàn màn hình ở đó = ẩn system bars, và chỉ

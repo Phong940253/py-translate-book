@@ -47,7 +47,7 @@ import { useOfflineAudio } from "./hooks/useOfflineAudio";
 import { useTtsCacheControls } from "./hooks/useTtsCacheControls";
 import { apiUrl } from "../../lib/apiBase.mjs";
 import { stepChapter } from "./audio/chapterNav.mjs";
-import { useNativeChapterCatchUp } from "./hooks/useNativeChapterCatchUp";
+import { useServiceFollow } from "./hooks/useServiceFollow";
 import { loadDocHtml, withBase, withLocalFonts } from "../../lib/readerDoc.mjs";
 
 import { t } from "../../lib/i18n";
@@ -202,7 +202,9 @@ export function ReaderPage() {
     setChapter(target);
   }, []);
 
-  useNativeChapterCatchUp({ chapterRef, totalRef, autoPlayRef, setChapter });
+  // The service reads on and can cross a chapter boundary while the page
+  // watches, so the page follows it (`hooks/useServiceFollow.ts`).
+  const { takeFollow } = useServiceFollow({ chapterRef, totalRef, autoPlayRef, setChapter });
 
   const tts = useReaderTts({
     path,
@@ -426,6 +428,11 @@ export function ReaderPage() {
       if (items.length === 0) return;
       if (loadedChapterRef.current !== chapter) return;
       autoPlayRef.current = false;
+      const followed = takeFollow(chapter);
+      if (followed != null) {
+        void tts.adopt(followed);
+        return;
+      }
       tts.speakFrom(0);
       return;
     }

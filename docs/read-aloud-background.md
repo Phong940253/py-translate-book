@@ -450,6 +450,36 @@ tiếp. Probe ghi chú chứ không fail (`--strict-continuity` để bắt bu�
 không phải "hai giọng" mà là "một giọng bị tắt". Chi tiết + stack: logcat
 `Capacitor/Console` `[tts] stop`.
 
+### 7g. Giọng đọc sang chương sau mà **chữ và highlight vẫn ở chương cũ** (APK 1.14)
+
+Triệu chứng người dùng báo: "read aloud đã đọc qua chương tiếp theo nhưng giao
+diện, highlight para, highlight segment vẫn còn ở chương cũ".
+
+Nguyên nhân không phải highlight: `PlaybackService` mang **queue 2 chương kế**
+(đó là cách duy nhất để đọc tiếp khi WebView bị freeze), nên nó tự vượt ranh giới
+chương trong khi trang vẫn đứng ở chương người dùng bấm. Trang chỉ *theo* service
+qua `visibilitychange` — mà màn hình đang bật thì sự kiện đó không xảy ra, nên
+tiếng ở chương N+1, chữ/card/highlight ở chương N.
+
+Sửa (thay hẳn `visibilitychange`-only):
+* `hooks/useNativeChapterCatchUp.ts` hỏi `nativeState()` mỗi **1 s** khi trang
+  visible; quyết định nằm ở `audio/followService.mjs` (`followTarget` — chỉ theo
+  khi service đang `active && playing`, chương là số nguyên trong sách, và nhảy
+  ≤ **2** chương vì queue chỉ sâu 2; quá thế là sách khác hoặc số rác).
+* `hooks/useServiceFollow.ts` giữ chương + vị trí cần theo; `ReaderPage` đặt
+  `autoPlayRef` để effect `[chapter]` **không** gọi `stop()` (nếu không, giọng
+  tắt ngay lúc vừa sang chương mới).
+* `audio/useServiceAdopt.ts` + `adoptIndex()`: đọc manifest của chương mới và
+  chuyển vị trí giây của service thành **đoạn** (`{i, start, dur}`), rồi phát lại
+  từ đúng đoạn đó — không quay về đoạn 1 của chương.
+
+Test: `frontend/tests/follow-service.test.mjs` (9 test đơn vị cho `followTarget`,
+`serviceSeconds`, `adoptIndex`) và `frontend/tests/reader-follows-service.e2e.mjs`
+(3 test Playwright với `window.PytbAudio` giả lập service): trang đi theo sang
+chương 2, xin audio `n=2&from=3` (đúng đoạn đang đọc), và service đã dừng thì
+**không** kéo trang đi. Đã thử phá: bỏ polling (chỉ còn `visibilitychange`) → 2
+test đỏ.
+
 ### 7d. Chương chưa có audio: **chờ render**, không đọc từng câu (APK 1.11)
 
 Đường stream từng câu (`/api/tts/stream`, một blob mỗi câu) là thứ *đã bị thay*

@@ -1,0 +1,221 @@
+// "The voice moved to the next chapter, the page did not."
+//
+// In the Android app the reading session belongs to `PlaybackService`, and that
+// service carries a queue of the next chapters — the only way reading survives a
+// frozen WebView. When the queue advances, the audio reads chapter N+1 while the
+// text, the paragraph card and the sentence highlight stay on chapter N. It was
+// reported as "the highlight is stuck on the old chapter", which is exactly what
+// it looks like: two different chapters on screen and in the ear.
+//
+// The page now follows the service (poll while visible), shows the chapter it
+// moved to, and adopts the session at the paragraph the voice is on instead of
+// restarting that chapter from its first line.
+//
+// The service is a stub (`window.PytbAudio`) so the test needs no phone: the
+// page cannot tell the difference, and the advance is then a single write.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+
+const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:4173/";
+
+const PARAGRAPHS = ["Đoạn một.", "Đoạn hai.", "Đoạn ba."];
+
+/** Manifest shape `/api/tts/chapter-audio?meta=1` answers with. */
+const META = {
+  available: true,
+  exact: true,
+  total: 9,
+  sr: 16000,
+  bytes: 1,
+  items: PARAGRAPHS.map((_, index) => ({ i: index + 1, start: index * 3, dur: 3 })),
+};
+
+async function openReader(browser, t) {
+  const context = await browser.newContext({
+    viewport: { width: 1100, height: 800 },
+    serviceWorkers: "block",
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const audioRequests = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/tts/chapter-audio")) audioRequests.push(request.url());
+  });
+
+  // Stand-in for the foreground service. `state()` is the only thing the page
+  // asks of it here; the rest is recorded so the test can tell "adopted chapter
+  // 2 at the right paragraph" from "started chapter 2 from the top".
+  await page.addInitScript((origin) => {
+    // The native player only takes *absolute* URLs (`playableNatively`): in the
+    // app the API lives on the LAN, not on the page's own origin. Without this
+    // the reader correctly falls back to the page's own <audio> element and the
+    // bridge below would never be asked to play. (`window.location.origin` is
+    // "null" here — this script also runs on the first about:blank.)
+    try {
+      window.localStorage.setItem("pytb.apiBase", origin);
+    } catch {
+      // storage unavailable: the rest of the stub still works
+    }
+    window.__svc = { active: true, playing: true, chapter: 1, position: 0, duration: 9 };
+    window.__svcCalls = { play: [], stop: 0, pause: 0 };
+    window.PytbAudio = {
+      state: () => JSON.stringify(window.__svc),
+      play: (url, title, subtitle, chapter, rate, start) => {
+        window.__svcCalls.play.push({ url: String(url), chapter, start });
+      },
+      pause: () => { window.__svcCalls.pause += 1; },
+      resume: () => {},
+      stop: () => { window.__svcCalls.stop += 1; },
+      seek: () => {},
+      setRate: () => {},
+    };
+  }, baseUrl.replace(/\/$/, ""));
+
+  await page.route("**/api/reader/meta**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ title: "Sách thử", author: "ai đó", total: 5, chapters: [], path: "test.epub" }),
+    }),
+  );
+  await page.route("**/api/reader/chapter?**", (route) => {
+    const n = Number(new URL(route.request().url()).searchParams.get("n") || 1);
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        n,
+        title: `Chương ${n}`,
+        items: [
+          { i: 0, type: "h2", text: `Chương ${n}` },
+          ...PARAGRAPHS.map((text, index) => ({ i: index + 1, type: "p", text: `${text} (chương ${n})` })),
+        ],
+        chars: 200,
+      }),
+    });
+  });
+  await page.route("**/api/reader/doc**", (route) => {
+    const n = Number(new URL(route.request().url()).searchParams.get("n") || 1);
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: `<html><body class="rd"><h2>Chương ${n}</h2>`
+        + PARAGRAPHS.map((p) => `<p>${p} (chương ${n})</p>`).join("")
+        + "</body></html>",
+    });
+  });
+  await page.route("**/api/reader/state**", (route) => {
+    if (route.request().method() === "PUT") {
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ settings: {} }),
+    });
+  });
+  for (const pattern of [
+    "**/api/reader/annotations**", "**/api/reader/toc**", "**/api/reader/search**",
+    "**/api/tts/cache/inspect**", "**/api/tts/cache/status**", "**/api/music**",
+    "**/api/library/items**", "**/api/jobs**",
+  ]) {
+    await page.route(pattern, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+    );
+  }
+  await page.route("**/api/tts/voices**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ state: "ready", default: "v1", voices: [{ id: "v1", label: "Giọng 1" }] }),
+    }),
+  );
+  await page.route("**/api/tts/chapter-audio**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(META) }),
+  );
+
+  await page.goto(`${baseUrl}read?path=test.epub&n=1`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("iframe", { timeout: 15000 });
+  return { page, audioRequests };
+}
+
+/** The chapter the reader is showing, read from the document it rendered. */
+async function shownChapter(page) {
+  return page.evaluate(() => {
+    const frame = document.querySelector("iframe");
+    const text = frame?.contentDocument?.querySelector("h2")?.textContent || "";
+    const match = /Chương (\d+)/.exec(text);
+    return match ? Number(match[1]) : null;
+  });
+}
+
+test("the page follows the service into the next chapter", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+
+  assert.equal(await shownChapter(page), 1, "the reader starts on chapter 1");
+
+  // The service crossed the boundary on its own (screen off, queue advance).
+  await page.evaluate(() => {
+    window.__svc = { active: true, playing: true, chapter: 2, position: 6.5, duration: 9 };
+  });
+
+  await page.waitForFunction(
+    () => /(?:^|[?&])n=2(?:&|$)/.test(window.location.search),
+    null,
+    { timeout: 6000 },
+  );
+  await page.waitForFunction(
+    () => /Chương 2/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 6000 },
+  );
+  assert.equal(await shownChapter(page), 2);
+});
+
+test("following keeps the voice where it was, not at the chapter's first line", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, audioRequests } = await openReader(browser, t);
+  await page.waitForFunction(
+    () => /Chương 1/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 6000 },
+  );
+
+  // 6.5 s into a 9 s chapter: each paragraph is 3 s, so the voice is on the
+  // third one (`i = 3` in the manifest above).
+  await page.evaluate(() => {
+    window.__svc = { active: true, playing: true, chapter: 2, position: 6.5, duration: 9 };
+  });
+
+  await page.waitForTimeout(2500);
+
+  const adopted = audioRequests.filter((url) => new URL(url).searchParams.get("n") === "2");
+  assert.ok(adopted.length >= 1, `chapter 2 audio was requested (got ${JSON.stringify(audioRequests)})`);
+  // `from=` is the paragraph the voice was on. Asking for the chapter without
+  // it — or from its first paragraph — is the bug this test exists for.
+  assert.ok(
+    adopted.some((url) => new URL(url).searchParams.get("from") === "3"),
+    `adopted at the paragraph being read (got ${JSON.stringify(adopted)})`,
+  );
+});
+
+test("a paused service does not drag the page along", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+  await page.waitForFunction(
+    () => /Chương 1/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 6000 },
+  );
+
+  await page.evaluate(() => {
+    window.__svc = { active: false, playing: false, chapter: 2, position: 6.5, duration: 9 };
+  });
+  await page.waitForTimeout(2500);
+  assert.equal(await shownChapter(page), 1, "a stopped session must leave the text alone");
+});

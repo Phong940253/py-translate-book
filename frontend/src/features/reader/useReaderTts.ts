@@ -31,6 +31,7 @@ import { watchRestarted } from "./audio/resumeSeek";
 import { useChapterBundle } from "./audio/useChapterBundle";
 import { useMediaSession } from "./audio/useMediaSession";
 import { useParagraphAudio } from "./audio/useParagraphAudio";
+import { useServiceAdopt } from "./audio/useServiceAdopt";
 import { useVoicePreview } from "./audio/useVoicePreview";
 import { RATE_KEY, VOICE_KEY, storedRate, storedVoice } from "./audio/ttsPrefs";
 
@@ -482,6 +483,19 @@ export function useReaderTts({
   }, [blocksRef, chapter, clearLook, frameRef, forgetBundle, loadBundle, paragraphAt,
       paragraphAudio, playBlob, playBundle, primeCache, setCurrentItem]);
 
+  // The voice can be a chapter ahead of the text (the service carries a queue
+  // of the next chapters); adopting it keeps the card and the highlight on the
+  // paragraph being read instead of on the chapter the user left.
+  const adopt = useServiceAdopt({
+    chapter,
+    path,
+    voiceRef,
+    loadBundle,
+    forgetBundle,
+    setNotice,
+    playFrom,
+  });
+
   const play = useCallback(() => {
     if (state === "paused") {
       resume();
@@ -577,6 +591,7 @@ export function useReaderTts({
     test: preview.test,
     testing: preview.testing,
     currentPart,
+    adopt,
     speakFrom: (index: number, part = 0) => void playFrom(index, part),
   };
 }

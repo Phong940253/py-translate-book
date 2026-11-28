@@ -1,40 +1,54 @@
 /**
  * Keep the page in step with the screen-off player.
  *
- * `PlaybackService` plays on its own (that is the point: the WebView is frozen),
- * and it can cross one or two chapter boundaries before the reader comes back.
- * On the way back the text on screen is behind the voice — or, worse, the reader
- * would happily start a second playhead. So when the page becomes visible again
- * and the service is further ahead, stop the service and move the reader to the
- * chapter it was reading; that chapter then restarts from its first line (the
- * paragraph inside it is not known to the page).
+ * `PlaybackService` reads on its own (that is the point: the WebView is frozen
+ * while the screen is off) and it carries a queue of the next chapters, so it
+ * can cross a chapter boundary with nobody watching. When it does, the text,
+ * the paragraph card and the sentence highlight stay on the chapter the user
+ * started while the voice has already moved on — the mismatch looks like a
+ * broken highlight but it is really two different chapters on screen and in the
+ * ear.
+ *
+ * So: while the page is visible and the service is playing, look at where the
+ * service is, and hand the caller the chapter to show. The decision itself is
+ * `audio/followService.mjs` (unit tested); this hook only does the timing.
+ *
+ * Nothing here stops the service: the caller adopts the session at the paragraph
+ * the voice is on, so following costs a paragraph restart instead of silence.
  */
 import { useEffect } from "react";
 
-import { catchUpChapter } from "../audio/chapterNav.mjs";
-import { nativeState, nativeStop } from "../audio/nativeAudio";
+import { followTarget } from "../audio/followService.mjs";
+import { nativeState } from "../audio/nativeAudio";
+
+/** Fast enough that the card is never pinned to the wrong chapter for long. */
+export const FOLLOW_POLL_MS = 1000;
 
 export function useNativeChapterCatchUp(options: {
   chapterRef: React.RefObject<number | null>;
   totalRef: React.RefObject<number | null>;
-  autoPlayRef: React.RefObject<boolean>;
-  setChapter: (chapter: number) => void;
+  onAdvance: (chapter: number, position: number) => void;
+  /** Off while the reader already knows why the chapter changes. */
+  enabled?: boolean;
 }) {
-  const { chapterRef, totalRef, autoPlayRef, setChapter } = options;
+  const { chapterRef, totalRef, onAdvance, enabled = true } = options;
+
   useEffect(() => {
-    const catchUp = () => {
+    if (!enabled) return;
+    const tick = () => {
       if (document.visibilityState !== "visible") return;
       const state = nativeState();
-      if (!state?.active) return;
-      // The rule (only forward, never past the book) is `chapterNav.mjs`, where
-      // the edges are unit tested instead of discovered on a phone.
-      const target = catchUpChapter(state.chapter, chapterRef.current, totalRef.current);
+      if (!state) return;
+      const target = followTarget(state, chapterRef.current, totalRef.current);
       if (target == null) return;
-      nativeStop();
-      autoPlayRef.current = true;
-      setChapter(target);
+      onAdvance(target, Number(state.position) || 0);
     };
-    document.addEventListener("visibilitychange", catchUp);
-    return () => document.removeEventListener("visibilitychange", catchUp);
-  }, [autoPlayRef, chapterRef, setChapter, totalRef]);
+    tick();
+    const timer = window.setInterval(tick, FOLLOW_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [chapterRef, enabled, onAdvance, totalRef]);
 }
