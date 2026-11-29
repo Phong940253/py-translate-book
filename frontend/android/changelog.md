@@ -6,6 +6,11 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.16
+
+- Khi đọc to tự sang chương mới, **highlight câu** cũng đi theo (trước đây chỉ
+  còn highlight cả đoạn, mất phần tô sáng câu đang đọc).
+
 ## 1.15
 
 - Đọc to sang chương mới thì **không còn bị mất tiếng**: trang chỉ chuyển chữ và

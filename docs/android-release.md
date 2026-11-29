@@ -105,7 +105,13 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.15** (`versionCode 16`, 6.107.733 byte) — đọc to sang chương
+Bản mới nhất: **1.16** (`versionCode 17`, 6.108.399 byte) — thêm **highlight câu**
+khi trang theo giọng đọc sang chương mới (1.15 chỉ vẽ band đoạn):
+`itemProgress` + `partAt` trên `parts` của manifest rồi `highlightSentence`, đúng
+như đường `playBundle`. Đo trên emulator: `sentence marks: 8/8`, câu cuối
+`"mong mọi người ủng hộ thật nhiều,"`.
+
+Bản trước: **1.15** (`versionCode 16`, 6.107.733 byte) — đọc to sang chương
 mới thì **trang đi theo giọng đọc mà không dừng nó**: `audio/useServiceAdopt.ts`
 chỉ tô lại chữ/thẻ/highlight theo `nativeState().position` (bản 1.14 dừng phiên
 rồi phát lại ⇒ trên máy thật mất tiếng sau ~1 s). Đo trên emulator với đúng bản

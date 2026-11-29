@@ -21,7 +21,8 @@ import { useCallback, useRef } from "react";
 import { adoptIndex } from "./followService.mjs";
 import { ensureChapterSource } from "./chapterSource";
 import { nativeState } from "./nativeAudio";
-import { highlightParagraph, type BlockMap } from "../readerDom";
+import { itemProgress, partAt } from "../../../lib/ttsTimeline.mjs";
+import { highlightParagraph, highlightSentence, type BlockMap } from "../readerDom";
 
 /** Same cadence as the native adapter's own polling. */
 const PAINT_MS = 250;
@@ -39,10 +40,12 @@ export function useServiceAdopt(options: {
   tokenRef: React.RefObject<number>;
   setState: (state: "idle" | "loading" | "playing" | "paused") => void;
   setCurrentItem: (item: number | null) => void;
+  setCurrentPart?: (part: number) => void;
 }) {
   const {
     chapter, path, voiceRef, loadBundle, forgetBundle, setNotice,
     frameRef, blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem,
+    setCurrentPart,
   } = options;
   const timerRef = useRef(0);
 
@@ -54,7 +57,11 @@ export function useServiceAdopt(options: {
 
   const adopt = useCallback(async (position: number) => {
     const chapterNow = chapter ?? 1;
-    let items: Array<{ i: number; start: number; dur: number }> = [];
+    type BundleItem = {
+      i: number; start: number; dur: number; parts: number[][];
+      bstart?: number; blen?: number;
+    };
+    let items: BundleItem[] = [];
     try {
       const source = await ensureChapterSource({
         path,
@@ -66,7 +73,7 @@ export function useServiceAdopt(options: {
         cancelled: () => false,
         reload: forgetBundle,
       });
-      items = source?.meta?.items || [];
+      items = (source?.meta?.items || []) as BundleItem[];
     } catch {
       // No manifest yet: the chapter is right, the card just cannot follow.
       items = [];
@@ -81,6 +88,7 @@ export function useServiceAdopt(options: {
     setCurrentItem(adoptIndex(items, position));
 
     let last = -1;
+    let lastPart = -1;
     const tick = () => {
       if (run !== tokenRef.current) {
         stopPainting();
@@ -93,17 +101,37 @@ export function useServiceAdopt(options: {
         return;
       }
       if (items.length === 0) return;
-      const item = adoptIndex(items, Number(state.position) || 0);
-      if (item === last) return;
-      last = item;
-      setCurrentItem(item);
+      const seconds = Number(state.position) || 0;
+      const item = adoptIndex(items, seconds);
+      const entry = items.find((each) => Number(each.i) === item);
       const doc = frameRef.current?.contentDocument || null;
-      highlightParagraph(doc, blocksRef.current?.byItem?.get(item) || null, autoScrollRef.current);
+      const element = blocksRef.current?.byItem?.get(item) || null;
+      if (item !== last) {
+        last = item;
+        lastPart = -1;
+        setCurrentItem(item);
+        highlightParagraph(doc, element, autoScrollRef.current);
+      }
+      // The sentence inside the paragraph is a highlight of its own: painting
+      // only the band left the reader with a paragraph mark and no words after
+      // a chapter was followed — reported as "segment highlight is gone".
+      if (!entry?.parts?.length) return;
+      const parts = entry.parts.filter((span) => Array.isArray(span) && span.length >= 2);
+      if (!parts.length) return;
+      const part = partAt(entry, itemProgress({
+        item: entry, byBytes: false, bytes: 0, seconds,
+      }));
+      if (part === lastPart) return;
+      lastPart = part;
+      setCurrentPart?.(part);
+      const span = entry.parts[part];
+      if (span) highlightSentence(doc, element, span[0], span[1]);
     };
     tick();
     timerRef.current = window.setInterval(tick, PAINT_MS);
   }, [autoScrollRef, blocksRef, chapter, forgetBundle, frameRef, loadBundle,
-      setCurrentItem, setNotice, setState, stopPainting, tokenRef, voiceRef, path]);
+      setCurrentItem, setCurrentPart, setNotice, setState, stopPainting, tokenRef,
+      voiceRef, path]);
 
   return { adopt, stopPainting };
 }

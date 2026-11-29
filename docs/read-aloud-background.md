@@ -487,6 +487,27 @@ lại** (`allowBackup`) nên WebView có thể quay lại với shell cũ trong 
 service worker — xem log `[follow]` (tạm thời) hoặc hash asset để biết mình đang
 đo bản nào.
 
+### 7i. Theo chương xong thì **mất highlight câu**, chỉ còn highlight đoạn (APK 1.16)
+
+Người dùng báo tiếp: "highlight para đã fix nhưng sau khi qua chapter mới
+highlight segment bị mất chỉ còn highlight para".
+
+Đúng như mô tả: pump của `audio/useServiceAdopt.ts` chỉ vẽ **band** đoạn
+(`highlightParagraph`). Tô câu là một bước riêng, và trong `playBundle` nó đi qua
+`itemProgress` + `partAt` trên `item.parts` của manifest (`[startChar, endChar,
+samples]` mỗi câu) rồi `highlightSentence`. Bản follow thiếu đúng bước đó.
+
+Nay pump làm y hệt `playBundle`: mỗi tick đổi đoạn thì vẽ band; rồi tính
+`part = partAt(item, itemProgress({item, seconds}))` (chỉ đổi khi `part` đổi),
+gọi `setCurrentPart(part)` và `highlightSentence(doc, element, span[0], span[1])`.
+Đoạn nào không có `parts` thì bỏ qua (band vẫn đúng).
+
+Đo trên emulator với bản 1.16 (`node tools/android/follow_probe.mjs`):
+`sentence marks: 8/8 samples`, câu cuối đo được
+`"mong mọi người ủng hộ thật nhiều,"`, band chạy theo giọng, playhead 1,7 → 8,9 s.
+E2E (`reader-follows-service.e2e.mjs`) đòi `.rd-tts-sent` xuất hiện **và đổi**
+khi playhead đi từ 1/3 sang 2/3 đoạn; thử phá (bỏ đúng hai dòng tô câu) → test đỏ.
+
 ### 7g. Giọng đọc sang chương sau mà **chữ và highlight vẫn ở chương cũ** (APK 1.14)
 
 Triệu chứng người dùng báo: "read aloud đã đọc qua chương tiếp theo nhưng giao

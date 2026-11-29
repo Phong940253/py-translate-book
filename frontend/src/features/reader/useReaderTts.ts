@@ -488,7 +488,7 @@ export function useReaderTts({
   // the card and the highlight under that voice *without* touching the audio.
   const { adopt, stopPainting } = useServiceAdopt({
     chapter, path, voiceRef, loadBundle, forgetBundle, setNotice, frameRef,
-    blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem,
+    blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem, setCurrentPart,
   });
 
   const play = useCallback(() => {

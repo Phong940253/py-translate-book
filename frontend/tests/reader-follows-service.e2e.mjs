@@ -28,7 +28,14 @@ const META = {
   total: 9,
   sr: 16000,
   bytes: 1,
-  items: PARAGRAPHS.map((_, index) => ({ i: index + 1, start: index * 3, dur: 3 })),
+  // `parts` is what the sentence highlight is painted from: three pieces per
+  // paragraph, so "the sentence moves inside the paragraph" is observable.
+  items: PARAGRAPHS.map((_, index) => ({
+    i: index + 1,
+    start: index * 3,
+    dur: 3,
+    parts: [[0, 2, 8000], [2, 4, 8000], [4, 6, 8000]],
+  })),
 };
 
 async function openReader(browser, t) {
@@ -247,6 +254,30 @@ test("the card and the highlight move to the paragraph being read", async (t) =>
   await page.waitForFunction(
     () => /Đoạn một/.test(document.querySelector("iframe")?.contentDocument?.querySelector(".rd-tts-active")?.textContent || ""),
     null,
+    { timeout: 5000 },
+  );
+
+  // And the *sentence* inside it: a followed chapter used to come back with the
+  // paragraph band only, no word-level mark at all ("segment highlight is gone").
+  const sentence = await page.evaluate(() => {
+    const doc = document.querySelector("iframe")?.contentDocument;
+    return (doc?.querySelector(".rd-tts-sent")?.textContent || "");
+  });
+  assert.ok(sentence.length > 0, "the sentence inside the paragraph is highlighted");
+  assert.ok("Đoạn một.".startsWith(sentence),
+    `the lit piece belongs to the first paragraph (got "${sentence}")`);
+
+  // Two thirds into that paragraph the mark has to move to its third piece.
+  await page.evaluate(() => {
+    window.__svc = { active: true, playing: true, chapter: 2, position: 2.6, duration: 9 };
+  });
+  await page.waitForFunction(
+    (first) => {
+      const doc = document.querySelector("iframe")?.contentDocument;
+      const now = doc?.querySelector(".rd-tts-sent")?.textContent || "";
+      return now.length > 0 && now !== first;
+    },
+    sentence,
     { timeout: 5000 },
   );
 });

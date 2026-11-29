@@ -281,7 +281,8 @@ for (let step = 0; step < 8; step += 1) {
     const frame = document.querySelector("iframe");
     const heading = frame?.contentDocument?.querySelector("h2")?.textContent || "";
     const band = frame?.contentDocument?.querySelector(".rd-tts-active")?.textContent || "";
-    return JSON.stringify({ heading, band, search: location.search });
+    const sent = frame?.contentDocument?.querySelector(".rd-tts-sent")?.textContent || "";
+    return JSON.stringify({ heading, band, sent, search: location.search });
   })()`);
   const parsed = shown === "__timeout__" ? {} : JSON.parse(shown);
   samples.push({ step, chapter: state.chapter, position: Math.round(state.position * 10) / 10,
@@ -302,6 +303,15 @@ if (!shownChapters.includes(PAGE_NEXT)) {
 if (!samples.some((s) => (s.band || "").length > 0)) {
   failures.push("no paragraph was highlighted after following");
 }
+// The sentence inside the paragraph is its own mark (`rd-tts-sent`): a followed
+// chapter used to come back with the band only, and the reader reported the
+// segment highlight as missing.
+const withSentence = samples.filter((s) => (s.sent || "").length > 0);
+if (withSentence.length === 0) {
+  failures.push("no sentence was highlighted after following (only the paragraph band)");
+}
+console.log(`sentence marks: ${withSentence.length}/${samples.length} samples`);
+if (withSentence.length) console.log(`  last sentence: ${JSON.stringify(withSentence[withSentence.length - 1].sent)}`);
 // Judge the chapter that was followed, not the end of the book: the last
 // chapter has no successor, so the playhead legitimately stops there.
 const atNext = samples.filter((sample) => sample.chapter === PAGE_NEXT);
