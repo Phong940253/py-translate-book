@@ -54,7 +54,7 @@ webui/                   LỚP WEB (Flask) — nơi duy nhất được import f
   reader.py              shim: reader_page · reader_book · reader_state · reader_anns
   books.py library_db.py music.py lookup.py i18n.py config_schema.py
   static/app/            build của frontend (git-ignored)
-crawler/                 crawl truyện Trung → EPUB thô (5 nguồn)
+crawler/                 crawl truyện Trung → EPUB thô (6 nguồn)
 tools/                   script dùng một lần: mirrors/ fanqie/ epub/ qa/ waf/ yt/ legado/
   android/release_manifest.py   publish APK -> var/app + release.json (hook build)
   android/screenoff_probe.mjs    tắt màn hình rồi đo playhead native có tiến không
@@ -232,7 +232,9 @@ turn bằng mỗi kế hoạch.
    module nguồn: `ixdzs` (requests thường) · `shu69` (Cloudflare → Chrome
    undetected-chromedriver + `fetch()` trong page) · `fanqie` (PUA-obfuscated,
    ưu tiên dump archive.org, fallback `fanqie_pua_map.json`) · `xszj` (decoy
-   Qidian) · `zongheng` (chỉ TOC chính thức).
+   Qidian) · `zongheng` (chỉ TOC chính thức) · `deqixss` (得奇小说网: trang
+   thường, body sau một lượt token XHR; TOC đúng thứ tự đọc, dùng khi mirror
+   khác trả đoạn sai thứ tự — xem `docs/crawl-source-repair.md` §7).
 2. **TOC** → `data/<bid>/chapters.json` (merge chương thêm tay, `--title` override).
 3. **Tải chương** → `raw/NNNN.txt` (dòng 1 = tiêu đề, thụt `　　`), checkpoint
    `progress.json`, retry 4 lần backoff, `strip_leading_blob` sửa HTML hỏng của

@@ -9,6 +9,8 @@ Sources (--source):
   fanqie  番茄小说 official: TOC from fanqie, text  default bid 7478055015341378585
           from the archive.org dump when available,
           else PUA-decoded reader pages
+  deqixss 得奇小说网, plain pages in reading    default bid 47
+          order (body behind its own XHR token)
 
 Examples:
   # test 2 chapters first
@@ -42,6 +44,7 @@ SOURCES = {
     "shu69": {"module": "crawler.shu69", "default_bid": "84642"},
     "xszj": {"module": "crawler.xszj", "default_bid": "336003"},
     "fanqie": {"module": "crawler.fanqie", "default_bid": "7478055015341378585"},
+    "deqixss": {"module": "crawler.deqixss", "default_bid": "47"},
     "zongheng": {"module": "crawler.zongheng", "default_bid": "1341217"},
 }
 

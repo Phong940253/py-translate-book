@@ -97,3 +97,46 @@ nếu không muốn quay lại bản xáo trộn.
   theo số chương và **báo** chương không có cặp thay vì đoán.
 - Sau khi thay nguồn, số chương của EPUB phải giữ nguyên tuyệt đối — nếu không,
   checkpoint cũ trỏ sai chương.
+
+## 7. Nguồn thay thế khi 69shuba không vào được: deqixss
+
+69shuba (`.com`) không còn book id cũ (511279 trả 404), còn `69shuba.tw` đòi
+**Turnstile tương tác** (`Please complete human verification to continue`) nên
+`crawler/shu69.py` không qua được. Khi đó dùng **得奇小说网** (`deqixss`) —
+nguồn thứ 6 của `crawler.crawl`, trang thường, TOC đúng thứ tự đọc:
+
+```bash
+$PY -m crawler.crawl --source deqixss --bid 47 --limit 3    # book id = aid
+$PY -m crawler.crawl --source deqixss --bid 47 --delay 0.6  # cả sách, ~2,5 s/chương
+$PY -m crawler.crawl --source deqixss --bid 47 --rebuild-only
+```
+
+Tìm aid: POST `searchkey=<tên sách>` vào `/modules/article/search.php`. Book
+page `/books/<aid>/` chứa **hai** danh sách — "最新章节" (7 mục cuối) ở trên và
+`div#list-chapterAll` (TOC thật); chỉ parse cái sau, nếu không TOC sẽ bắt đầu
+từ chương cuối. Body không nằm trong HTML: `/scripts/chapter.js.php` trả
+`chapterToken`/`timestamp`/`nonce`, rồi `/modules/article/ajax2.php` (XHR) trả
+`json.data.content`. Host reset kết nối khi hỏi quá nhanh → module tự retry 5
+lần có backoff, và cứ ~2–4 s/chương.
+
+Ba thứ phải lọc, nếu không chúng đi thẳng vào prompt dịch (đã đo trên
+`重燃青葱时代`, 981 chương):
+
+1. **Quảng cáo chèn giữa đoạn** — 166 đoạn trong 163 chương, 32 kiểu:
+   `【记住全网最快小说站101??????.??????】`, `（请记住…网站…）`,
+   `本书首发…无错章节…`, `记住我们网`, và biến thể dán bằng `⊥`
+   (`最⊥新⊥小⊥说⊥在⊥首⊥发！`). Dấu hiệu chung: có `???` ASCII (hội thoại thật
+   dùng `？？？` full-width nên không đụng), hoặc `⊥`.
+2. **Đổi chữ để né bản quyền** — `幺` thay `么` (**17 700** lần), `擡` thay
+   `抬` (742), `麽` thay `么`, `著` thay trợ từ `着` (~80). Để nguyên thì model
+   đọc `怎幺样` thành "yāo" chứ không phải 怎么样. `crawler/deqixss.py:normalize_text`
+   sửa lại; giữ nguyên các từ 著 thật (`名著/著作/显著/著称/著述`) vì tiếng Trung
+   không có ranh giới từ để phân biệt `合著他` với `著作`.
+3. **TOC tự trùng** — 6–7 chương bị liệt kê hai lần với cùng nội dung (cùng chữ,
+   chỉ khác cách chia đoạn). Đếm bằng overlap **tập đoạn** > 0,95 rồi xoá bản
+   sau; ở sách này còn 981/988 mục. Vài số chương nhảy (166, 169, 256, 326, 596,
+   816) là **cách đánh số của site**, không phải mất chữ — thứ tự đọc vẫn liền.
+
+Còn lại là lỗi **thượng nguồn**, không sửa được từ đây: 2 chương có ký tự bị
+thay (`π`, `←`) và vài chữ sai (`新乏`, `工监`) — bản của xszj cũng y hệt, tức
+đây là chương "防盗" của tác giả. Cần nguồn thứ ba mới đối chiếu được.

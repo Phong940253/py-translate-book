@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ebooklib import epub as _epub
 
 from crawler import crawl as crawl_cli
-from crawler import fanqie, ixdzs, shu69, xszj
+from crawler import deqixss, fanqie, ixdzs, shu69, xszj
 from crawler.to_epub import build_epub
 
 
@@ -822,6 +822,89 @@ class TestFanqieArchive(unittest.TestCase):
         )
         title, paras = fanqie.parse_chapter_html(html)
         self.assertEqual(len(paras), 2)  # kept; a warning is printed
+
+
+DEQIXSS_BOOK_HTML = """
+<html><body>
+<h1 class="booktitle">重燃青葱时代</h1>
+<meta property="og:novel:author" content="蜜汁姬" />
+<div id="list-chapterAll">
+  <a href="/books/47/26245.html">第1章 青梅的一巴掌</a>
+  <a href="https://www.deqixss.com/books/47/26246.html">第2章 算你聪明</a>
+  <a href="/books/47/26245.html">第1章 青梅的一巴掌</a>
+</div>
+<div id="booklist"><a href="/books/47/99999.html">首页推荐</a></div>
+</body></html>
+"""
+
+DEQIXSS_CHAPTER = (
+    "第1章 青梅的一巴掌<br /><br />"
+    "　　「李珞！你这也太过分了！」<br /><br />"
+    "　　【记住全网最快小说站101??????.??????】<br /><br />"
+    "　　最⊥新⊥小⊥说⊥在⊥首⊥发！<br /><br />"
+    "　　他怎幺也想不到，要幺就走。<br /><br />"
+    "　　名著和著名作家，擡头看了看。<br /><br />本章完"
+)
+
+
+class TestDeqixssToc(unittest.TestCase):
+    def test_reads_only_the_catalog_and_dedupes_by_cid(self):
+        title, author, chapters = deqixss.parse_toc(DEQIXSS_BOOK_HTML, "47")
+        self.assertEqual(title, "重燃青葱时代")
+        self.assertEqual(author, "蜜汁姬")
+        # the "latest chapters" block and the recommendation list are not the TOC
+        self.assertEqual(len(chapters), 2)
+        self.assertEqual([c["ordernum"] for c in chapters], ["1", "2"])
+        self.assertEqual(chapters[1]["url"], "https://www.deqixss.com/books/47/26246.html")
+
+    def test_missing_catalog_raises(self):
+        with self.assertRaises(RuntimeError):
+            deqixss.parse_toc("<html><body>nothing</body></html>", "47")
+
+
+class TestDeqixssChapter(unittest.TestCase):
+    def test_drops_ads_and_undoes_the_mirror_substitutions(self):
+        title, paras = deqixss.parse_chapter(DEQIXSS_CHAPTER)
+        self.assertEqual(title, "第1章 青梅的一巴掌")
+        self.assertEqual(
+            paras,
+            [
+                "「李珞！你这也太过分了！」",
+                "他怎么也想不到，要么就走。",
+                "名著和著名作家，抬头看了看。",
+            ],
+        )
+
+    def test_body_stops_at_the_first_chapter_end_marker(self):
+        fragment = "第2章 算你聪明<br /><br />　　正文一。<br /><br />本章完<br /><br />第3章 记忆宫殿<br /><br />　　正文二。"
+        title, paras = deqixss.parse_chapter(fragment)
+        self.assertEqual(title, "第2章 算你聪明")
+        self.assertEqual(paras, ["正文一。"])
+
+    def test_empty_body_raises(self):
+        with self.assertRaises(RuntimeError):
+            deqixss.parse_chapter("第1章 只有标题<br /><br />本章完")
+
+    def test_normalize_keeps_real_zhu_words(self):
+        self.assertEqual(
+            deqixss.normalize_text("名著 著作 显著 著称；合著他"),
+            "名著 著作 显著 著称；合着他",
+        )
+
+    def test_fetch_chapter_reads_aid_and_cid_from_the_url(self):
+        calls = []
+
+        class _S(deqixss.Session):
+            def chapter(self, aid, cid):
+                calls.append((aid, cid))
+                return "第5章 标题<br /><br />　　正文。<br /><br />本章完"
+
+        title, paras = deqixss.fetch_chapter(
+            _S(), "https://www.deqixss.com/books/47/26249.html"
+        )
+        self.assertEqual(calls, [("47", "26249")])
+        self.assertEqual(title, "第5章 标题")
+        self.assertEqual(paras, ["正文。"])
 
 
 if __name__ == "__main__":
