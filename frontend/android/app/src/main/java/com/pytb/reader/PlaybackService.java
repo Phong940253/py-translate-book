@@ -58,6 +58,8 @@ public class PlaybackService extends Service {
     public static final String ACTION_STOP = "com.pytb.reader.STOP";
     public static final String ACTION_SEEK = "com.pytb.reader.SEEK";
     public static final String ACTION_RATE = "com.pytb.reader.RATE";
+    /** More chapters for a session that is already reading. */
+    public static final String ACTION_QUEUE = "com.pytb.reader.QUEUE";
 
     private static final String CHANNEL = "pytb-read-aloud";
     private static final int NOTIFICATION_ID = 4711;
@@ -162,6 +164,26 @@ public class PlaybackService extends Service {
         }
     }
 
+    /**
+     * Give a running session more chapters to read.
+     *
+     * The queue handed to `play()` is two deep, which is enough for a screen-off
+     * crossing but not for a longer listen: once it ran out the service stopped
+     * by itself, and the page — which follows the voice but does not own the
+     * session — never refilled it. That is the "read-aloud stops after a few
+     * chapters" report.
+     */
+    static void appendQueue(Context context, String queueJson) {
+        Intent intent = new Intent(context, PlaybackService.class);
+        intent.setAction(ACTION_QUEUE);
+        intent.putExtra("queue", queueJson);
+        try {
+            context.startService(intent);
+        } catch (IllegalStateException ignored) {
+            // App in the background on Android 12+: nothing to extend.
+        }
+    }
+
     static void send(Context context, String action) {
         Intent intent = new Intent(context, PlaybackService.class);
         intent.setAction(action);
@@ -247,6 +269,9 @@ public class PlaybackService extends Service {
                 break;
             case ACTION_RATE:
                 setRate(intent.getFloatExtra("rate", 1f));
+                break;
+            case ACTION_QUEUE:
+                appendTracks(intent.getStringExtra("queue"));
                 break;
             default:
                 break;
@@ -451,6 +476,20 @@ public class PlaybackService extends Service {
             lastError = "open failed: " + e;
             android.util.Log.e("PlaybackService", lastError);
             skipOrStop();
+        }
+    }
+
+    /** Add chapters to the end of the queue, skipping ones already there. */
+    private void appendTracks(String json) {
+        for (Track track : parseQueue(json)) {
+            boolean known = false;
+            for (Track queued : queue) {
+                if (queued.chapter == track.chapter) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known && track.chapter != chapter) queue.addLast(track);
         }
     }
 

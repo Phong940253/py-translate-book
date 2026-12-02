@@ -105,7 +105,13 @@ adb uninstall com.pytb.reader && adb install "$APK"
 > đúng bản); không tìm thấy Python thì chỉ **warn**, build vẫn xanh — khi đó APK
 > vào Dropbox nhưng app chưa thấy bản mới. `-PapkSkipPublish` để bỏ hẳn bước này.
 
-Bản mới nhất: **1.16** (`versionCode 17`, 6.108.399 byte) — thêm **highlight câu**
+Bản mới nhất: **1.17** (`versionCode 18`) — đọc to **không tự dừng sau vài
+chương**: queue 2 chương trao lúc `play()` cạn là service `stopSelf()`, và trang
+(người theo giọng đọc chứ không sở hữu phiên) không nạp thêm. Thêm
+`ACTION_QUEUE`/`PytbAudio.queue` + `nativeExtendQueue(queueAfter(...))` mỗi lần
+adopt. Chi tiết: `docs/read-aloud-background.md` §7j.
+
+Bản trước: **1.16** (`versionCode 17`, 6.108.399 byte) — thêm **highlight câu**
 khi trang theo giọng đọc sang chương mới (1.15 chỉ vẽ band đoạn):
 `itemProgress` + `partAt` trên `parts` của manifest rồi `highlightSentence`, đúng
 như đường `playBundle`. Đo trên emulator: `sentence marks: 8/8`, câu cuối

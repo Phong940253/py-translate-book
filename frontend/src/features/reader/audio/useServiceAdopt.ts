@@ -18,9 +18,10 @@
  */
 import { useCallback, useRef } from "react";
 
-import { adoptIndex } from "./followService.mjs";
+import { adoptIndex, queueAfter } from "./followService.mjs";
 import { ensureChapterSource } from "./chapterSource";
-import { nativeState } from "./nativeAudio";
+import { nativeExtendQueue, nativeState } from "./nativeAudio";
+import { chapterAudioUrl } from "../../../lib/api/tts";
 import { itemProgress, partAt } from "../../../lib/ttsTimeline.mjs";
 import { highlightParagraph, highlightSentence, type BlockMap } from "../readerDom";
 
@@ -29,6 +30,7 @@ const PAINT_MS = 250;
 
 export function useServiceAdopt(options: {
   chapter: number | null;
+  total: number | null;
   path: string;
   voiceRef: React.RefObject<string>;
   loadBundle: (chapter: number, voice: string, from?: number) => Promise<unknown>;
@@ -43,7 +45,7 @@ export function useServiceAdopt(options: {
   setCurrentPart?: (part: number) => void;
 }) {
   const {
-    chapter, path, voiceRef, loadBundle, forgetBundle, setNotice,
+    chapter, total, path, voiceRef, loadBundle, forgetBundle, setNotice,
     frameRef, blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem,
     setCurrentPart,
   } = options;
@@ -78,6 +80,15 @@ export function useServiceAdopt(options: {
       // No manifest yet: the chapter is right, the card just cannot follow.
       items = [];
     }
+
+    // Keep the service supplied: the queue it was started with is two deep, and
+    // a queue that runs dry ends the session ("read-aloud stopped after a few
+    // chapters"). Refilling on every followed chapter makes a screen-on listen
+    // last as long as the book.
+    nativeExtendQueue(queueAfter(chapterNow, total).map((next) => ({
+      url: chapterAudioUrl(path, next, voiceRef.current || null),
+      chapter: next,
+    })));
 
     // Take the painter slot from whatever session was painting before (the
     // chapter it belonged to is not on screen any more).
@@ -129,7 +140,7 @@ export function useServiceAdopt(options: {
     };
     tick();
     timerRef.current = window.setInterval(tick, PAINT_MS);
-  }, [autoScrollRef, blocksRef, chapter, forgetBundle, frameRef, loadBundle,
+  }, [autoScrollRef, blocksRef, chapter, total, forgetBundle, frameRef, loadBundle,
       setCurrentItem, setCurrentPart, setNotice, setState, stopPainting, tokenRef,
       voiceRef, path]);
 

@@ -44,6 +44,7 @@ const PREFETCH_AHEAD = 3;
 export function useReaderTts({
   path = "",
   chapter,
+  total = null,
   items,
   frameRef,
   blocksRef,
@@ -57,6 +58,8 @@ export function useReaderTts({
   /** EPUB path of the open book (chapter-audio is per file). */
   path?: string;
   chapter: number | null;
+  /** Chapter count of the open book, so a refilled queue stops at the end. */
+  total?: number | null;
   items: ReaderItem[];
   frameRef: React.RefObject<HTMLIFrameElement | null>;
   blocksRef: React.RefObject<BlockMap>;
@@ -487,7 +490,7 @@ export function useReaderTts({
   // The voice can be a chapter ahead of the text: adopting it moves the text,
   // the card and the highlight under that voice *without* touching the audio.
   const { adopt, stopPainting } = useServiceAdopt({
-    chapter, path, voiceRef, loadBundle, forgetBundle, setNotice, frameRef,
+    chapter, total, path, voiceRef, loadBundle, forgetBundle, setNotice, frameRef,
     blocksRef, autoScrollRef, tokenRef, setState, setCurrentItem, setCurrentPart,
   });
 

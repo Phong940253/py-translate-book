@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { adoptIndex, followTarget, serviceSeconds } from "../src/features/reader/audio/followService.mjs";
+import { adoptIndex, followTarget, queueAfter, serviceSeconds } from "../src/features/reader/audio/followService.mjs";
 
 const playing = (chapter, extra = {}) => ({
   active: true, playing: true, chapter, position: 0, duration: 0, ...extra,
@@ -89,4 +89,24 @@ test("a chapter with no manifest starts at the top instead of guessing", () => {
   assert.equal(adoptIndex(undefined, 42), 0);
   assert.equal(adoptIndex([], 42), 0);
   assert.equal(adoptIndex([{ i: Number.NaN, start: 0, dur: 1 }], 5), 0);
+});
+
+test("a followed chapter refills the queue instead of letting it run dry", () => {
+  // The queue handed to `play()` is two deep. Without a refill the service
+  // finishes those two and stops by itself — "read-aloud stopped after a few
+  // chapters" — because the page follows the voice but never owned the session.
+  assert.deepEqual(queueAfter(674, 800), [675, 676]);
+  assert.deepEqual(queueAfter(674, null), [675, 676]);
+});
+
+test("the refilled queue stops at the end of the book", () => {
+  assert.deepEqual(queueAfter(800, 800), []);
+  assert.deepEqual(queueAfter(799, 800), [800]);
+  assert.deepEqual(queueAfter(674, 675), [675]);
+});
+
+test("garbage does not queue anything", () => {
+  assert.deepEqual(queueAfter(0, 800), []);
+  assert.deepEqual(queueAfter(Number.NaN, 800), []);
+  assert.deepEqual(queueAfter("674", 800), []);
 });

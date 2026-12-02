@@ -209,6 +209,7 @@ export function ReaderPage() {
   const tts = useReaderTts({
     path,
     chapter,
+    total,
     items,
     frameRef,
     blocksRef,

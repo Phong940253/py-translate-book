@@ -6,6 +6,12 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.17
+
+- Đọc to **không còn tự dừng sau vài chương**: khi app tự sang chương mới, nó
+  nạp thêm 2 chương kế vào hàng đợi của trình phát (trước đây hàng đợi chỉ có 2
+  chương rồi cạn, hết là dừng).
+
 ## 1.16
 
 - Khi đọc to tự sang chương mới, **highlight câu** cũng đi theo (trước đây chỉ

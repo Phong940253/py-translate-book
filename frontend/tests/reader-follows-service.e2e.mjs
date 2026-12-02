@@ -65,7 +65,7 @@ async function openReader(browser, t) {
       // storage unavailable: the rest of the stub still works
     }
     window.__svc = { active: true, playing: true, chapter: 1, position: 0, duration: 9 };
-    window.__svcCalls = { play: [], stop: 0, pause: 0 };
+    window.__svcCalls = { play: [], stop: 0, pause: 0, queue: [] };
     window.PytbAudio = {
       state: () => JSON.stringify(window.__svc),
       play: (url, title, subtitle, chapter, rate, start) => {
@@ -74,6 +74,13 @@ async function openReader(browser, t) {
       pause: () => { window.__svcCalls.pause += 1; },
       resume: () => {},
       stop: () => { window.__svcCalls.stop += 1; },
+      queue: (json) => {
+        try {
+          window.__svcCalls.queue.push(...JSON.parse(String(json || "[]")));
+        } catch {
+          window.__svcCalls.queue.push("bad json");
+        }
+      },
       seek: () => {},
       setRate: () => {},
     };
@@ -297,4 +304,36 @@ test("a paused service does not drag the page along", async (t) => {
   });
   await page.waitForTimeout(2500);
   assert.equal(await shownChapter(page), 1, "a stopped session must leave the text alone");
+});
+
+test("a followed chapter is given a queue, so the session can keep going", async (t) => {
+  // The queue handed to `play()` is two deep. The page follows the voice but
+  // does not own the session, so nobody filled it again: after those two
+  // chapters the service stopped by itself ("read-aloud stops after a few
+  // chapters").
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await openReader(browser, t);
+  await page.waitForFunction(
+    () => /Chương 1/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 6000 },
+  );
+
+  await page.evaluate(() => {
+    window.__svc = { active: true, playing: true, chapter: 2, position: 6.5, duration: 9 };
+  });
+  await page.waitForFunction(
+    () => /Chương 2/.test(document.querySelector("iframe")?.contentDocument?.querySelector("h2")?.textContent || ""),
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForFunction(
+    () => (window.__svcCalls.queue || []).some((track) => track.chapter === 3),
+    null,
+    { timeout: 6000 },
+  );
+  const queued = await page.evaluate(() => window.__svcCalls.queue.map((track) => track.chapter));
+  assert.deepEqual(queued.slice(0, 2), [3, 4], `chapters queued after chapter 2: ${JSON.stringify(queued)}`);
+  assert.ok(queued.every((chapter) => chapter <= 5), "the queue stops at the end of the book (5 chapters)");
 });

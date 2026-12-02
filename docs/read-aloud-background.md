@@ -508,6 +508,29 @@ gọi `setCurrentPart(part)` và `highlightSentence(doc, element, span[0], span[
 E2E (`reader-follows-service.e2e.mjs`) đòi `.rd-tts-sent` xuất hiện **và đổi**
 khi playhead đi từ 1/3 sang 2/3 đoạn; thử phá (bỏ đúng hai dòng tô câu) → test đỏ.
 
+### 7j. Đọc vài chương thì **tự dừng** — hàng đợi cạn (APK 1.17)
+
+Người dùng báo: "đọc một vài chapter thì read aloud tự dừng, không đọc nữa".
+
+`PlaybackService` chỉ được trao **queue 2 chương** lúc `play()` (đủ cho một lần
+vượt ranh giới khi màn hình tắt). Nhưng khi trang *theo* giọng đọc (mục 7g/I),
+trang không sở hữu phiên nên **không ai nạp thêm**: đọc hết 2 chương đó thì
+`setOnCompletionListener` thấy queue rỗng → `stopSelf()` → im.
+
+Nay mỗi lần trang theo một chương mới, nó nạp thêm 2 chương kế vào **phiên đang
+chạy**:
+
+* Java: `ACTION_QUEUE` + `PlaybackService.appendQueue(context, json)` →
+  `appendTracks()` (bỏ chương trùng, bỏ chính chương đang đọc).
+* Bridge: `PytbAudio.queue(json)`.
+* TS: `nativeExtendQueue(tracks)` + `queueAfter(chapter, total)` (dừng ở cuối
+  sách) gọi từ `audio/useServiceAdopt.ts` mỗi lần adopt.
+
+Test: `frontend/tests/follow-service.test.mjs` (12 test đơn vị: refill 2 chương,
+dừng ở cuối sách, số rác) và `reader-follows-service.e2e.mjs` (5 test) — ca mới
+đòi `queue` được gọi với `[3, 4]` sau khi theo sang chương 2 và không vượt quá
+sách 5 chương. Thử phá (bỏ đúng lời gọi `nativeExtendQueue`) → test đỏ.
+
 ### 7g. Giọng đọc sang chương sau mà **chữ và highlight vẫn ở chương cũ** (APK 1.14)
 
 Triệu chứng người dùng báo: "read aloud đã đọc qua chương tiếp theo nhưng giao

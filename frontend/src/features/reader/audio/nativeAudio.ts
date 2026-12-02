@@ -34,6 +34,9 @@ type NativeBridge = {
    *  screen-off session crosses the chapter boundary instead of stopping. */
   play(url: string, title: string, subtitle: string, chapter: number, rate: number,
        start: number, queueJson: string): void;
+  /** More chapters for the session already running (the queue handed to
+   *  `play()` is only two deep; a long listen runs dry without this). */
+  queue(queueJson: string): void;
   pause(): void;
   resume(): void;
   stop(): void;
@@ -81,6 +84,17 @@ export function nativeState(): NativeState | null {
     return JSON.parse(bridge.state()) as NativeState;
   } catch {
     return null;
+  }
+}
+
+/** Top up the chapters a running session may cross into. */
+export function nativeExtendQueue(tracks: Array<{ url: string; chapter: number }>): void {
+  const bridge = nativeBridge();
+  if (!bridge || !tracks.length) return;
+  try {
+    bridge.queue(JSON.stringify(tracks));
+  } catch {
+    // An older bridge without `queue` keeps its two-chapter queue.
   }
 }
 

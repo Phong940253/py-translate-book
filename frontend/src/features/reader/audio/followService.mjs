@@ -81,3 +81,32 @@ export function adoptIndex(items, seconds) {
   }
   return Number.isInteger(best) && best >= 0 ? best : 0;
 }
+
+/** How many chapters the service keeps queued while it reads. */
+export const QUEUE_DEPTH = 2;
+
+/**
+ * The chapters to hand a running session after the page adopted it.
+ *
+ * The queue given at `play()` only covers a screen-off crossing; without a
+ * refill the service runs out and stops by itself ("read-aloud stopped after a
+ * few chapters"). The page refills whenever it follows the voice, so a reader
+ * with the screen on can listen for as long as the book lasts.
+ *
+ * @param {number} chapter the chapter being read
+ * @param {number|null} total
+ * @param {number} [depth]
+ * @returns {number[]}
+ */
+export function queueAfter(chapter, total, depth = QUEUE_DEPTH) {
+  const from = chapter;
+  if (typeof from !== "number" || !Number.isInteger(from) || from < 1) return [];
+  const span = Number(total);
+  const stop = Number.isInteger(span) && span > 0 ? span : from + depth;
+  const out = [];
+  for (let step = 1; step <= depth; step += 1) {
+    const next = from + step;
+    if (next <= stop) out.push(next);
+  }
+  return out;
+}

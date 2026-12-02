@@ -41,6 +41,12 @@ public class PlayerBridge {
                 queueJson);
     }
 
+    /** More chapters for the session that is already running. */
+    @JavascriptInterface
+    public void queue(String queueJson) {
+        PlaybackService.appendQueue(context, queueJson);
+    }
+
     @JavascriptInterface
     public void pause() {
         PlaybackService.send(context, PlaybackService.ACTION_PAUSE);

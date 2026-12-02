@@ -7,6 +7,8 @@ export function followTarget(
   total: number | null,
 ): number | null;
 export function serviceSeconds(state: { position?: number; duration?: number } | null): number;
+export const QUEUE_DEPTH: number;
+export function queueAfter(chapter: number, total: number | null, depth?: number): number[];
 export function adoptIndex(
   items: Array<{ i: number; start: number; dur: number }> | undefined,
   seconds: number,
