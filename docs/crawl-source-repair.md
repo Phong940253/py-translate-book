@@ -202,3 +202,33 @@ Kiểm sau khi làm (đã đo trên `data/47`: 981 → 989 chương):
 - Checkpoint `to_chapter`/`last_completed_chapter` 982 → 990 (990 = 989 chương +
   nav, đúng quy ước cũ); `reader.json` `pos.ch` 326 → 331 (vẫn đúng chương đang
   đọc), bookmark chương 131 không đổi.
+
+### 8b. Vị trí đọc: sửa *sau* khi tab reader đã đóng
+
+`POST /api/reader/state` ghi đè `pos` vô điều kiện (`update_state` không merge
+`pos`, chỉ merge `bookmarks`), nên một tab reader còn mở ở **cách đánh số cũ**
+sẽ ghi `pos.ch` cũ trở lại file ngay sau khi mình dời nó. Đo trên `data/47`:
+dời `pos.ch` 326 → 331 xong, mở lại app thì file về **326** (tab đang mở ở
+chương cũ tự lưu). Không hỏng gì — chỉ là người đọc rơi về sớm 4 chương (331−326
+= số chương chèn trước đó) và tự cuộn tiếp — nhưng muốn dời cho đúng thì phải
+đóng tab reader (hoặc chấp nhận), rồi sửa lại:
+
+```bash
+# cùng một phép đổi, chạy sau khi không còn tab reader nào ghi pos
+$PY - <<'PY'
+import json, os
+p = "var/books/<book>.epub.translated.reader.json"
+rd = json.load(open(p, encoding="utf-8"))
+rd["pos"]["ch"] = 331      # new_number(ch cũ, anchors)
+json.dump(rd, open(p + ".part", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+os.replace(p + ".part", p)
+PY
+```
+
+`bookmarks[]` thì merge theo `id` (union) nên dời bookmark nhiều lần cũng không
+hỏng; chỉ bookmark nằm **sau** điểm chèn mới cần dời, bookmark trước đó giữ
+nguyên (131 trong sách này không đổi).
+
+Server đang chạy cổng 5000 đọc lại EPUB từ đĩa theo `path` (không giữ bản 981
+chương trong RAM), nên sau khi thay file nó đã trả **990** document mà không cần
+restart — nhưng tab reader của người dùng vẫn giữ nội dung cũ tới lần F5.
