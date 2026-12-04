@@ -140,3 +140,65 @@ Ba thứ phải lọc, nếu không chúng đi thẳng vào prompt dịch (đã 
 Còn lại là lỗi **thượng nguồn**, không sửa được từ đây: 2 chương có ký tự bị
 thay (`π`, `←`) và vài chữ sai (`新乏`, `工监`) — bản của xszj cũng y hệt, tức
 đây là chương "防盗" của tác giả. Cần nguồn thứ ba mới đối chiếu được.
+
+## 8. Bù chương thiếu ở giữa sách (deqixss trả body của chương trước)
+
+Cùng loại lỗi với §7b nhưng **không** thành một khối: deqixss có lúc trả **lại
+body của chương trước** dưới tiêu đề chương mới. Lúc crawl, cặp đó trông như
+"chương bị liệt kê hai lần" (cùng chữ) nên bước dedupe xoá bản sau — và chữ của
+chương thật thì **chưa bao giờ có**. Sách `data/47` (重燃青葱时代) thiếu 8 chương
+vì đúng kiểu này (165, 168, 174, 255, 325, 739, 805, 836 theo số của xszj).
+
+Phát hiện: đối chiếu **tiêu đề** với TOC của xszj, rồi kiểm **chữ** — cửa sổ 40
+ký tự của bản xszj phải tìm thấy trong bản ta. Chỉ lệch tiêu đề thì không kết
+luận; `第X章` của hai mirror lệch nhau vài bậc ở nhiều đoạn.
+
+```bash
+# plan = [{"after": <ordernum trong chapters.json>, "title": "<tiêu đề như xszj>"}]
+$PY tools/mirrors/fill_from_xszj.py --workdir data/47 --xszj-bid 385726 \
+    --plan .tmp/fill_47.json --dry-run      # xem chương nào chèn sau chương nào
+$PY tools/mirrors/fill_from_xszj.py --workdir data/47 --xszj-bid 385726 \
+    --plan .tmp/fill_47.json --delay 2.5    # tải + đánh số lại raw lẫn chapters.json
+$PY -m crawler.crawl --bid 47 --rebuild-only
+```
+
+`--plan` khớp theo **tiêu đề**, không theo số: TOC của xszj xáo thứ tự và số
+chương của nó lệch bản ta. Chương chèn vào đã qua `deqixss.normalize_text`
+(幺→么, 擡→抬, 著→着) như mọi chương khác.
+
+Ba thứ phải dịch theo cùng lượt, nếu không thì **im lặng sai chương**:
+
+```bash
+# 1. bản dịch: chương chèn giữ nguyên tiếng Trung, nav giữ tiêu đề tiếng Việt
+$PY tools/epub/realign_translated.py --source data/47/重燃青葱时代.epub \
+    --translated var/books/重燃青葱时代.epub.translated.epub \
+    --insert 167 --insert 170 --insert 176 --insert 259 \
+    --insert 330 --insert 755 --insert 836 --insert 869
+
+# 2. audio TTS: bundle key theo (ver, voice, book, ch) nên phải dời file + row
+$PY tools/tts/renumber_cache.py --book 重燃青葱时代.epub.translated.epub \
+    --insert 167 --insert 170 --insert 176 --insert 259 \
+    --insert 330 --insert 755 --insert 836 --insert 869 [--dry-run]
+
+# 3. checkpoint + vị trí đọc + bookmark (cùng phép dịch, nhưng theo *vị trí*)
+#    to_chapter/last_completed_chapter += số chương chèn;
+#    reader.json pos.ch và bookmarks[].ch = new_number(ch)
+```
+
+`--insert` là vị trí trong **cách đánh số mới**, lặp lại được (một khối liền
+thì `--insert-at N --count K` vẫn chạy như cũ). Cả ba tool dùng chung một phép
+đổi: chương cũ `k` đứng sau `anchor = vị trí_chèn - i` (i = số chương chèn tính
+đến nó) thì thành `k + số anchor < k`. Lệch một bậc là chương N phát audio của
+chương N-1 — không có lỗi nào hiện ra, chỉ có tiếng sai.
+
+Kiểm sau khi làm (đã đo trên `data/47`: 981 → 989 chương):
+
+- EPUB nguồn và bản dịch cùng **989** document; bản dịch có **981** chương tiếng
+  Việt + **8** chương tiếng Trung, không chương nào trùng đoạn mở đầu.
+- `nav.xhtml` của bản dịch vẫn tiếng Việt, chỉ 8 mục mới là tiếng Trung.
+- Cache TTS: 488 bundle, dời 322 (166 chương đầu không đổi), **0** row nằm trên
+  vị trí chèn, mọi `chapter.audio` khớp lại công thức `_base(voice, book, ch)`,
+  mọi file `.mp3`/`.json` còn đủ — không phải render lại chương nào.
+- Checkpoint `to_chapter`/`last_completed_chapter` 982 → 990 (990 = 989 chương +
+  nav, đúng quy ước cũ); `reader.json` `pos.ch` 326 → 331 (vẫn đúng chương đang
+  đọc), bookmark chương 131 không đổi.

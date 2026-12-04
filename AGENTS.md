@@ -249,9 +249,10 @@ turn bằng mỗi kế hoạch.
    dịch trả tiền cho những chữ đó.
 4. **Dựng EPUB** — `crawler/to_epub.py`: mỗi chương 1 XHTML (`h2` + `p`),
    metadata `zh`, nav do ebooklib sinh.
-5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta,fill_from_deqixss}.py`,
+5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta,fill_from_deqixss,fill_from_xszj}.py`,
    `tools/purge_decoy.py` (chạy **trước** khi fill), `tools/fanqie/{decode_fq,qa_fanqie}.py`,
-   `tools/epub/*`.
+   `tools/epub/{realign_translated,to_epub,*}.py`, `tools/tts/renumber_cache.py` (dời bundle
+   audio khi chèn chương — xem `docs/crawl-source-repair.md` §7–§8).
 6. **Vào thư viện** → `webui/books.py` + `library_db` index → card trên UI → job dịch.
 
 Nguyên tắc: **`raw/*.txt` là sự thật**; `chapters.json`/`progress.json` chỉ là chỉ

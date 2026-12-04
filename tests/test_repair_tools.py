@@ -129,3 +129,68 @@ class TestMatchShu69ByChapterNumber(unittest.TestCase):
         local = [{"title": f"第{n}章 x"} for n in range(1, 40)]
         with self.assertRaises(SystemExit):
             shu_into.map_by_number(local, self.REMOTE)
+
+
+fill_xszj = _load("fill_from_xszj", os.path.join("tools", "mirrors", "fill_from_xszj.py"))
+renumber = _load("renumber_cache", os.path.join("tools", "tts", "renumber_cache.py"))
+
+
+class TestInsertionAnchors(unittest.TestCase):
+    """The three tools must agree on where a chapter sits after an insertion.
+
+    ``fill_from_xszj`` renumbers raw files by position, ``realign_translated``
+    moves translated bodies by ``insert positions - i``, and the TTS cache has
+    to invert that shift. If they disagree by one, chapter N plays chapter N-1's
+    audio — silent, and only audible on a phone.
+    """
+
+    inserts = [167, 170, 176, 259]
+
+    def test_anchor_is_the_new_position_minus_the_inserts_before_it(self):
+        self.assertEqual(renumber.anchors_of(self.inserts), [166, 168, 173, 255])
+
+    def test_old_chapter_before_an_insert_keeps_its_slot(self):
+        anchors = renumber.anchors_of(self.inserts)
+        self.assertEqual(renumber.new_number(166, anchors), 166)
+        self.assertEqual(renumber.new_number(167, anchors), 168)
+        self.assertEqual(renumber.new_number(168, anchors), 169)
+
+    def test_old_chapter_after_an_insert_is_pushed_by_the_inserts_before_it(self):
+        anchors = renumber.anchors_of(self.inserts)
+        self.assertEqual(renumber.new_number(169, anchors), 171)
+        self.assertEqual(renumber.new_number(488, anchors), 492)
+
+
+class TestPlanInsertions(unittest.TestCase):
+    def _plan(self, title, after):
+        return {"after": after, "title": title, "url": "u", "paragraphs": ["p"]}
+
+    def test_the_new_chapter_lands_right_after_its_anchor(self):
+        entries = [{"ordernum": "1", "title": "第1章 a", "url": "x"},
+                   {"ordernum": "2", "title": "第2章 b", "url": "y"}]
+        out = fill_xszj.inserted_titles(entries, [self._plan("第2章 c", 1)])
+        self.assertEqual([c["title"] for c in out], ["第1章 a", "第2章 c", "第2章 b"])
+        self.assertEqual(out[1]["_body"], ["p"])
+
+    def test_an_unknown_anchor_fails_loudly(self):
+        entries = [{"ordernum": "1", "title": "第1章 a", "url": "x"}]
+        with self.assertRaises(SystemExit):
+            fill_xszj.inserted_titles(entries, [self._plan("第9章 z", 42)])
+
+
+class TestMergeNav(unittest.TestCase):
+    def test_translated_titles_win_and_inserted_chapters_keep_the_source_one(self):
+        source = ('<ol><li><a href="chap_0001.xhtml">第1章 a</a></li>'
+                  '<li><a href="chap_0002.xhtml">第2章 b</a></li>'
+                  '<li><a href="chap_0003.xhtml">第3章 c</a></li></ol>')
+        old = ('<ol><li><a href="chap_0001.xhtml">Chương 1: a</a></li>'
+               '<li><a href="chap_0002.xhtml">Chương 2: b</a></li></ol>')
+        merged = realign.merge_nav(source, old, [2])
+        self.assertIn("Chương 1: a", merged)
+        self.assertIn("第2章 b", merged)          # inserted: no translation yet
+        self.assertIn("Chương 2: b", merged)      # old chapter 2 moved to slot 3
+        self.assertNotIn("第3章 c", merged)
+
+    def test_a_missing_old_nav_leaves_the_source_alone(self):
+        source = '<a href="chap_0001.xhtml">第1章 a</a>'
+        self.assertEqual(realign.merge_nav(source, "", [1]), source)
