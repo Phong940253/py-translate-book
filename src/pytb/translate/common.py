@@ -76,6 +76,12 @@ UNTRANSLATED_ECHO_MAX_SIMILARITY = 0.97
 
 UNTRANSLATED_MANUAL_QUEUE_EVERY = 50
 
+# A one-line segment ("「嗯。」") cannot be split and cannot be retried forever:
+# when the model refuses it this many times in a row, the answer is taken and
+# the chunk goes to the manual-review queue. Without the cap a single stubborn
+# short line hangs the chapter (measured: 213 000 attempts in one test).
+SHORT_UNTRANSLATED_MAX_ATTEMPTS = 3
+
 ECHO_SPLIT_AFTER_ATTEMPTS = 3
 
 ECHO_SPLIT_MIN_CHARS = 800

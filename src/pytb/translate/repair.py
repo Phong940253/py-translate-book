@@ -44,8 +44,11 @@ from .common import (  # noqa: F401  (shared thresholds)
 )
 
 _QUOTED_SPAN_RE = re.compile(
-    r"[「『\"“]([^「」『』\"“”]{1,60})[」』\"”]"
+    r'[「『【"“]([^「」『』【】"“”]{1,60})[」』】"”]'
 )
+# "原文 -> bản dịch": the arrow is the giveaway, whatever the source run length
+# (measured: 【任筝】：咋回事儿啊？ is 5 Han chars, under the 8-char copy rule).
+_COPY_ARROW_RE = re.compile(r"\s*(?:->|=>|→|-\s*&gt;|=\s*&gt;)\s*")
 
 
 class RepairMixin:
@@ -196,6 +199,18 @@ class RepairMixin:
         # every budget). Bracketed titles (《...》) stay tolerated on purpose.
         for span in _QUOTED_SPAN_RE.findall(out_vis):
             if _CJK_RE.search(span):
+                return True
+        head = _COPY_ARROW_RE.split(out_vis, 1)
+        if len(head) > 1 and _CJK_RE.search(head[0]):
+            return True
+        # Source pasted *beside* its translation without an arrow: the whole
+        # source sentence appears verbatim in an output that also has Latin
+        # letters ("【以上】 Hết lời.", "5月31日，晚上十点半。 Ngày 31 tháng 5…").
+        # A paragraph that *is* just a kept title has no Latin letter, so the
+        # bare-title tolerance above still holds.
+        if _LATIN_RE.search(out_vis) and len(_CJK_RE.findall(src_vis)) >= 2:
+            core = re.sub(r"\s+", "", src_vis)
+            if core and core in re.sub(r"\s+", "", out_vis):
                 return True
         return False
 

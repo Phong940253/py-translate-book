@@ -535,3 +535,45 @@ class TestWorkerEngineRelease(_FollowCase):
         self.assertGreaterEqual(released[0], 1)
         self.assertEqual(eng._slots, [])
         self.assertIs(eng._tts, stub)
+
+
+class TestOnnxModelDir(unittest.TestCase):
+    """A fresh process must not fall back to the HuggingFace cache.
+
+    ONNX Runtime rejects external data (``vieneu_backbone_shared.data``) that
+    resolves outside the model directory, and HF's cache stores the graph and
+    its data as two blobs in two folders — so ``Vieneu()`` with no ``onnx_dir``
+    fails to load at all (measured on a restart: read-aloud 503 forever while
+    the already-running server was still fine).
+    """
+
+    def test_the_local_copy_is_used_when_it_exists(self):
+        from pytb.tts import model
+
+        with mock.patch.object(model, "onnx_dir", return_value="/models/x"):
+            with mock.patch("vieneu.Vieneu") as vieneu:
+                model.build_tts()
+        vieneu.assert_called_once_with(onnx_dir="/models/x")
+
+    def test_without_the_copy_it_still_tries_and_says_so(self):
+        from pytb.tts import model
+
+        with mock.patch.object(model, "onnx_dir", return_value=None):
+            with mock.patch("vieneu.Vieneu") as vieneu:
+                with self.assertLogs(level="WARNING") as logs:
+                    model.build_tts()
+        vieneu.assert_called_once_with()
+        self.assertIn("HuggingFace cache", "\n".join(logs.output))
+
+    def test_a_missing_directory_is_not_handed_to_the_engine(self):
+        from pytb.tts import model
+
+        self.assertIsNone(model.onnx_dir("/nowhere/at/all"))
+
+    def test_the_path_lives_under_the_cache_dir(self):
+        from pytb import paths
+
+        self.assertTrue(
+            os.path.abspath(paths.TTS_MODEL_DIR).startswith(
+                os.path.abspath(paths.CACHE_DIR))
+        )

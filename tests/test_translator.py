@@ -28,6 +28,7 @@ from pytb.translator import (
     _TranslationStopped,
 )
 from pytb.engines.base import TranslationEngine
+from pytb.translate.common import SHORT_UNTRANSLATED_MAX_ATTEMPTS
 
 
 class FakeEngine(TranslationEngine):
@@ -494,6 +495,16 @@ class TestUntranslatedGuard(unittest.TestCase):
             self.t._has_untranslated_content(src, "<p>「Ồ, cảm ơn.」Lý Lạc nhìn hai cô bé.</p>")
         )
 
+    def test_a_pasted_source_line_with_an_arrow_is_rejected(self):
+        """Chat-log chapters came back as "【任筝】：咋回事儿啊？ -> 【Nhậm Tranh】: …":
+        the source part is only 5 Han chars, so the 8-char copy rule missed it."""
+        src = "<p>【任筝】：咋回事儿啊？@谢树臣</p>"
+        out = "<p>【任筝】：咋回事儿啊？@谢树臣 -> 【Nhậm Tranh】: Chuyện gì thế nhỉ? @Tạ Thụ Thần</p>"
+        self.assertTrue(self.t._has_untranslated_content(src, out))
+        self.assertFalse(
+            self.t._has_untranslated_content(src, "<p>【Nhậm Tranh】: Chuyện gì thế nhỉ? @Tạ Thụ Thần</p>")
+        )
+
     def test_a_bracketed_title_in_chinese_is_still_tolerated(self):
         # 《...》 marks a title, not speech: the tolerated residue rules apply.
         out = "<p>Cậu ấy đang đọc 《三体》 và thấy nó rất hay, đọc một mạch hết luôn.</p>"
@@ -680,7 +691,10 @@ class TestEchoSplit(unittest.TestCase):
         self.assertEqual(out.count("<p>"), self.BIG.count("<p>"))
         self.assertIn("bản dịch tiếng Việt", out)
 
-    def test_small_chunk_keeps_retrying_without_splitting(self):
+    def test_a_short_chunk_gives_up_instead_of_looping(self):
+        # A chunk this short cannot be split, so an endless echo loop would hang
+        # the chapter (measured: 213 000 attempts on a 3-char segment). It keeps
+        # the answer after SHORT_UNTRANSLATED_MAX_ATTEMPTS and is queued.
         soup = BeautifulSoup(
             "<html><body><p>"
             "小块中文内容虽然不大但是足够触发未翻译检测因此会一直重试下去"
@@ -689,15 +703,16 @@ class TestEchoSplit(unittest.TestCase):
         )
         eng = SizeEchoEngine(echo_above_cjk=0)  # always copy-mode
         t = Translator(eng, consistency_config={})
-        with mock.patch("time.sleep"):
-            with self.assertRaises(_TranslationStopped):
-                t.translate_html(
-                    soup,
-                    chapter_number=1,
-                    should_stop=lambda: eng.calls >= 6,
-                )
+        with mock.patch("time.sleep"), mock.patch(
+            "pytb.translate.chunks.ChunksMixin._record_manual_translation_task"
+        ) as queued:
+            out = t.translate_html(soup, chapter_number=1)
         self.assertEqual(t.stats["echo_split_events"], 0)
-        self.assertEqual(eng.calls, 6)
+        # Bounded, not endless: a couple of extra calls come from the
+        # paragraph-repair pass around the chunk loop.
+        self.assertLessEqual(eng.calls, SHORT_UNTRANSLATED_MAX_ATTEMPTS + 2)
+        self.assertEqual(queued.call_count, 1)
+        self.assertIn("小块中文内容", out)  # the source, kept, never dropped
 
     def test_split_hands_should_stop_to_each_part(self):
         eng = SizeEchoEngine(echo_above_cjk=1200)

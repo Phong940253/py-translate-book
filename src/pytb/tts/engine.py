@@ -128,9 +128,9 @@ class TTSEngine(CustomVoiceMixin):
     @staticmethod
     def _build_tts():
         """One VieNeu instance (a pre-render worker gets its own)."""
-        from vieneu import Vieneu
+        from .model import build_tts
 
-        return Vieneu()
+        return build_tts()
 
     def _preset_voice_entries(self, tts) -> list:
         """The built-in voices, shaped for the API and the voice picker."""

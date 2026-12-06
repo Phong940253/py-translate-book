@@ -666,7 +666,10 @@ class TestTranslatorSegmentMode(unittest.TestCase):
         )
         t = Translator(engine, consistency_config={})
         out = t.translate_html(
-            BeautifulSoup("<html><body><p>Tôi đang đọc 三体.</p></body></html>",
+            # The source must be Chinese: the pasted-source gate compares the
+            # source text with the output, so a Vietnamese fixture would (rightly)
+            # look like a model that echoed its input.
+            BeautifulSoup("<html><body><p>我正在读三体。</p></body></html>",
                           "html.parser"),
             chapter_number=1,
         )
@@ -810,7 +813,9 @@ class TestBoundedRetry(unittest.TestCase):
         self.assertGreaterEqual(t.stats["segment_map_errors"], 1)
         # every segment ends up with text (handoff), nothing is lost
         self.assertIn("第一段", out)
-        self.assertLessEqual(engine.calls, 3 * t.stats["segments_total"] + 4)
+        # 3 segment-stage attempts per segment + up to
+        # SHORT_UNTRANSLATED_MAX_ATTEMPTS chunk attempts per handed-off segment.
+        self.assertLessEqual(engine.calls, 6 * t.stats["segments_total"] + 4)
 
     def test_numbering_only_some_ids_terminates(self):
         # Only id 1 is ever returned: the other ids must be handed off, not

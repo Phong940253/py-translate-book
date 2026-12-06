@@ -100,6 +100,14 @@ USERS_PATH = os.path.join(CACHE_DIR, "users.json")
 #: Cloned read-aloud voices (reference clip + manifest). Deliberately outside
 #: ``cache/tts``: clearing the rendered-audio cache must not delete the voices.
 VOICES_DIR = _prefer("PYTB_VOICES_DIR", data_path("voices"), None)
+#: Local copy of the ONNX TTS graphs. ONNX Runtime refuses an external-data file
+#: (``vieneu_backbone_shared.data``) that resolves outside the model directory,
+#: and HuggingFace's cache layout does exactly that (two blobs, two folders), so
+#: a fresh process could not load the model at all — 415 MB of real files here,
+#: dereferenced from the snapshot, is what makes ``Vieneu(onnx_dir=…)`` work.
+TTS_MODEL_DIR = _prefer(
+    "PYTB_TTS_MODEL_DIR", os.path.join(CACHE_DIR, "models", "vieneu-v3-turbo-onnx"), None
+)
 
 #: Published APKs, newest wins: the in-app updater reads ``release.json`` here and
 #: downloads the file next to it. Written by ``tools/android/release_manifest.py``

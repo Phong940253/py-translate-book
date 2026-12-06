@@ -40,6 +40,8 @@ from .common import (  # noqa: F401  (shared thresholds)
     PINYIN_MAPPING_REFUSAL_AFTER,
     PINYIN_UNKNOWN_AUTO_WHITELIST_AFTER,
     REQUEST_TIMEOUT,
+    SHORT_UNTRANSLATED_MAX_ATTEMPTS,
+    UNTRANSLATED_ECHO_MIN_VISIBLE_CHARS,
     UNTRANSLATED_MANUAL_QUEUE_EVERY,
     _CalqueOutput,
     _PinyinOutput,
@@ -375,6 +377,40 @@ class ChunksMixin:
                             "queued for manual review, keep retrying",
                             untranslated_streak,
                         )
+                    if (
+                        untranslated_streak >= SHORT_UNTRANSLATED_MAX_ATTEMPTS
+                        and len(text) < UNTRANSLATED_ECHO_MIN_VISIBLE_CHARS
+                    ):
+                        # Splitting cannot help a line this short and the model
+                        # has refused it enough times: take the answer (the
+                        # chapter must finish) and queue the chunk, so the line
+                        # is repaired by hand or by retranslate_chapters.py
+                        # rather than looping for hours.
+                        self.stats["manual_review_skips"] += 1
+                        self._record_manual_translation_task(
+                            source_text=text,
+                            prepared_prompt=prepared_input,
+                            last_attempt_prompt=text_to_translate,
+                            error_message=(
+                                f"{last_error} "
+                                f"({untranslated_streak} attempts; short segment,"
+                                " giving up and keeping the answer)"
+                            ),
+                            attempt=attempt,
+                            chapter_number=chapter_number,
+                            chapter_file_name=chapter_file_name,
+                            chapter_title=chapter_title,
+                            chunk_index=chunk_index,
+                            total_chunks=total_chunks,
+                            chunk_path=chunk_path,
+                        )
+                        logging.warning(
+                            "SHORT_UNTRANSLATED_GIVE_UP | %d-char segment kept its"
+                            " answer after %d attempts",
+                            len(text),
+                            untranslated_streak,
+                        )
+                        return result if result is not None else text
                 else:
                     untranslated_streak = 0
 
