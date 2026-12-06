@@ -34,12 +34,19 @@ from .common import (  # noqa: F401  (shared thresholds)
     UNTRANSLATED_CJK_MAX_REMAIN_CHARS,
     UNTRANSLATED_CJK_MAX_REMAIN_RATIO,
     UNTRANSLATED_CJK_MIN_SOURCE_CHARS,
+    UNTRANSLATED_COPY_MIN_RUN,
     UNTRANSLATED_ECHO_MAX_SIMILARITY,
     UNTRANSLATED_ECHO_MIN_VISIBLE_CHARS,
     _CJK_RE,
+    _LATIN_RE,
     _LETTER_RE,
     _repair_bare_p_close,
 )
+
+_QUOTED_SPAN_RE = re.compile(
+    r"[「『\"“]([^「」『』\"“”]{1,60})[」』\"”]"
+)
+
 
 class RepairMixin:
     """Rejecting and repairing a model answer before it reaches the book."""
@@ -147,6 +154,51 @@ class RepairMixin:
         self._maybe_repair_pending_names(source_visible)
         return hits
 
+    # Target languages that legitimately use Han characters: for those the
+    # checks below would reject a correct answer.
+    _HAN_TARGET = ("chinese", "zh", "中文", "japanese", "ja", "jp", "kana",
+                   "kanji", "korean", "ko", "kr")
+
+    def _target_keeps_han(self) -> bool:
+        lang = str(getattr(self.engine, "to_lang", "") or "").strip().lower()
+        return any(word in lang for word in self._HAN_TARGET)
+
+    def _cjk_output_is_a_leak(self, src_vis: str, out_vis: str) -> bool:
+        """Chinese that survived *as Chinese* — no translation of that piece.
+
+        Two shapes slip past the budgets above, and both reach the reader as raw
+        Chinese inside a Vietnamese paragraph (measured on 重燃青葱时代: 217 lines
+        in 120 chapters, plus 87 pasted source/translation pairs in 44):
+
+        1. a whole line left as it was ("好。", "唔—", "唔————这个——"): 1-3
+           characters, so neither the 20-char source gate nor the 4-char ratio
+           gate ever looked at it. If the output has Chinese and no Latin
+           letter at all, nothing was translated — length is irrelevant.
+        2. the model answering "原文 -> bản dịch": the source Chinese is pasted
+           next to a translation. A verbatim source run of 8+ characters inside
+           the output is that paste; a kept book title is shorter.
+
+        A kept proper noun inside a translated sentence stays tolerated (up to
+        10 chars / 5 %, see the gates above).
+        """
+        if self._target_keeps_han():
+            return False
+        if _CJK_RE.search(out_vis) and not _LATIN_RE.search(out_vis):
+            return True
+        if _LATIN_RE.search(out_vis):
+            for run in re.findall(r"[㐀-䶿一-鿿]{"
+                                 + str(UNTRANSLATED_COPY_MIN_RUN) + r",}", src_vis):
+                if run in out_vis:
+                    return True
+        # Quoted speech is always translatable, so Chinese inside the quotation
+        # marks is a leftover even when the sentence around it is translated
+        # (measured: "「哦，谢谢。」Lý Lạc nhìn mấy chiêu trò…" — 3 Han chars, under
+        # every budget). Bracketed titles (《...》) stay tolerated on purpose.
+        for span in _QUOTED_SPAN_RE.findall(out_vis):
+            if _CJK_RE.search(span):
+                return True
+        return False
+
     def _has_untranslated_content(self, source_text: str, output_text: str) -> bool:
         """True when the model echoed the source instead of translating it.
 
@@ -199,6 +251,16 @@ class RepairMixin:
                 )
                 logging.warning("Output text:\n%.500s...", output_text)
                 return True
+
+        if src_cjk and self._cjk_output_is_a_leak(src_vis, out_vis):
+            logging.warning(
+                "Segment came back as Chinese (no translation) | src_cjk=%s | out_cjk=%s",
+                src_cjk,
+                len(_CJK_RE.findall(out_vis)),
+            )
+            logging.warning("Source text with tags:\n%.500s...", source_text)
+            logging.warning("Output text:\n%.500s...", output_text)
+            return True
 
         if len(src_vis) >= UNTRANSLATED_ECHO_MIN_VISIBLE_CHARS and (
             _LETTER_RE.search(src_vis) or _CJK_RE.search(src_vis)

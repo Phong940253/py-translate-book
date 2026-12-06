@@ -49,6 +49,17 @@ _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 
+# Latin-script letters, Vietnamese diacritics included (Latin-1 Supplement,
+# Latin Extended-A, Latin Extended Additional). ``_LETTER_RE`` is not usable for
+# this: Han characters are letters too, so "no letters at all" would never hold
+# for the Chinese we are trying to detect.
+_LATIN_RE = re.compile(r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff]")
+
+# A verbatim run of source Chinese this long inside an otherwise translated
+# paragraph means the model pasted the source next to its translation
+# ("原文 -> bản dịch"). Book titles kept in Chinese are shorter than this.
+UNTRANSLATED_COPY_MIN_RUN = 8
+
 UNTRANSLATED_CJK_MIN_SOURCE_CHARS = 20
 
 UNTRANSLATED_CJK_MAX_REMAIN_CHARS = 10

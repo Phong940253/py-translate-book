@@ -475,6 +475,53 @@ class TestUntranslatedGuard(unittest.TestCase):
         out = "Câu này đã dịch 我们今天去公园散步吧 nốt phần còn lại của đoạn văn."
         self.assertFalse(t._has_untranslated_content("<p>我们去公园散步</p>", out))
 
+    def test_a_short_line_left_in_chinese_is_rejected(self):
+        """「好。」 / 「唔—」 are 1-3 chars: both budgets used to skip them, so a
+        reader met raw Chinese lines in an otherwise Vietnamese chapter."""
+        self.assertTrue(self.t._has_untranslated_content("「好。」", "「好。」"))
+        self.assertTrue(self.t._has_untranslated_content("「唔—」", "「唔—」"))
+        self.assertTrue(
+            self.t._has_untranslated_content("「唔————这个——」", "「唔————这个——」")
+        )
+
+    def test_a_chinese_line_inside_quotes_is_rejected(self):
+        """A quoted utterance is always translatable: "「哦，谢谢。」Lý Lạc nhìn…"
+        is 3 Han chars, under every budget, and still raw Chinese to the reader."""
+        src = "<p>「哦，谢谢。」李珞看着他俩的小动作，感觉鸡皮疙瘩都起来了。</p>"
+        out = "<p>「哦，谢谢。」Lý Lạc nhìn mấy chiêu trò của hai cô bé, cảm giác nổi hết cả da gà.</p>"
+        self.assertTrue(self.t._has_untranslated_content(src, out))
+        self.assertFalse(
+            self.t._has_untranslated_content(src, "<p>「Ồ, cảm ơn.」Lý Lạc nhìn hai cô bé.</p>")
+        )
+
+    def test_a_bracketed_title_in_chinese_is_still_tolerated(self):
+        # 《...》 marks a title, not speech: the tolerated residue rules apply.
+        out = "<p>Cậu ấy đang đọc 《三体》 và thấy nó rất hay, đọc một mạch hết luôn.</p>"
+        self.assertFalse(self.t._has_untranslated_content("<p>他在看《三体》这本书</p>", out))
+
+    def test_a_short_line_with_any_latin_letter_is_not_a_stub_leak(self):
+        # The rule is "Chinese and no Latin letter at all": a line that came
+        # back translated stays accepted whatever its length.
+        self.assertFalse(self.t._has_untranslated_content("「好。」", "「Ừ.」"))
+        self.assertFalse(self.t._has_untranslated_content("「3000米。」", "「3000 mét.」"))
+
+    def test_source_pasted_next_to_its_translation_is_rejected(self):
+        """The model answered "原文 -> bản dịch" (87 paragraphs in one book)."""
+        src = "<p>「哎呀可不是嘛，附一中确实是稳了。」</p>"
+        out = "<p>「哎呀可不是嘛，附一中确实是稳了。」 -> \"Ôi dào, đúng thế còn gì nữa.\"</p>"
+        self.assertTrue(self.t._has_untranslated_content(src, out))
+
+    def test_a_short_kept_title_inside_a_sentence_is_not_the_paste_rule(self):
+        # 6 chars < the 8-char run: a kept title is still tolerated.
+        out = "<p>Tôi đang đọc 《带走》 và thấy nó rất hay, đọc một mạch hết luôn.</p>"
+        self.assertFalse(self.t._has_untranslated_content("<p>我在看《带走》这本书</p>", out))
+
+    def test_a_chinese_target_language_is_not_checked_for_han(self):
+        engine = FakeEngine()
+        engine.to_lang = "Chinese"
+        t = Translator(engine, consistency_config={})
+        self.assertFalse(t._has_untranslated_content("「好。」", "「好。」"))
+
     def test_numbers_only_echo_accepted(self):
         src = "<p>123 !!! 456</p>"
         self.assertFalse(self.t._has_untranslated_content(src, src))
