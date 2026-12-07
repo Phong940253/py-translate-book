@@ -151,3 +151,24 @@ test("the range follows the chapter being read and never leaves the book", async
   await inputs.nth(1).blur();
   assert.equal(await inputs.nth(1).inputValue(), "9");
 });
+
+test("each box keeps the number typed into it, even out of order", async (t) => {
+  // The two fields used to be *displayed* min/max, so typing a smaller number
+  // in "Đến chương" appeared in "Từ chương" instead (reported on web and app).
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page } = await scene(browser, t);
+  const block = await openCachePanel(page);
+  const inputs = block.locator("input");
+
+  await inputs.nth(1).fill("2");
+  await inputs.nth(1).blur();
+  assert.equal(await inputs.nth(1).inputValue(), "2", "the 'đến' box kept its own value");
+  assert.notEqual(await inputs.nth(0).inputValue(), "2", "the 'từ' box did not steal it");
+
+  // The action still normalises a reversed range (server swaps it anyway).
+  await block.getByRole("button", { name: /Xoá khoảng/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /chương 2–5/);
+});

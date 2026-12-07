@@ -618,6 +618,21 @@ walk store.
   15/669 chương có dấu vết). Dùng `var/jobs/<id>.ch/<nnnn>.log`
   (`docs/chapter-logs.md`); job cũ hơn tính năng này thì không có log chương —
   khi đó kiểm bằng bản dịch (CJK sót, marker, calque), đừng kết luận từ log job.
+- **Hai ô "Từ chương / Đến chương" phải hiện đúng số người dùng gõ, không sắp
+  xếp.** Panel TTS cũ tính `rangeLo = min(from, to)` / `rangeHi = max(...)` rồi
+  đổ vào hai input, nên gõ số **nhỏ hơn** vào "Đến chương" thì số đó nhảy sang ô
+  "Từ chương" (user báo trên cả web lẫn Android, 2 lần). Sắp xếp chỉ dùng cho
+  *hành động* (nhãn confirm, request) — ô nhập giữ nguyên giá trị của nó, và
+  `delete_range` của server vốn đã tự đảo hai đầu.
+  Test: `frontend/tests/reader-cache-range-delete.e2e.mjs` ("each box keeps the
+  number typed into it").
+- **Một session native bị thay thế thì download của nó KHÔNG được coi là "chương
+  này hỏng".** `PlaybackService.open()` release player cũ rồi tải chương mới;
+  download của session vừa bị bỏ có thể ném lỗi (rename trùng `.part`, kết nối bị
+  đóng), và `skipOrStop()` cũ nhảy sang **chương kế trong queue** — đúng triệu
+  chứng "bấm nhanh liên tục Đoạn sau thì nhảy sang chương sau, chỉ trên
+  Android" (web không có queue). Nay `catch` chỉ `skipOrStop()` khi
+  `token == sessionToken`.
 - **`commit` không phải RAM, và phần lớn commit trên máy này không phải của
   repo này.** `SignalRgb.exe` 2.5.86 giữ **13,8 GB commit với working set 880 MB**
   (6 %) — rò rỉ đã biết của bản đó, tăng ~7–11 MB/phút, restart trả lại hết

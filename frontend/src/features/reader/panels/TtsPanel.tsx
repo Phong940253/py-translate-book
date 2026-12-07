@@ -70,10 +70,16 @@ export function TtsPanel({
   const cachePercent = cacheJob && cacheJob.chars_total
     ? Math.min(100, Math.round(((cacheJob.chars_done || 0) / cacheJob.chars_total) * 100))
     : 0;
-  // Inclusive chapter range for the bulk delete, bounded by the document so a
-  // typo cannot point at a chapter that does not exist.
-  const rangeLo = clamp(Math.min(cache.cacheRangeFrom ?? chapter ?? 1, cache.cacheRangeTo ?? chapter ?? 1), 1, meta?.total || 1);
-  const rangeHi = clamp(Math.max(cache.cacheRangeFrom ?? chapter ?? 1, cache.cacheRangeTo ?? chapter ?? 1), 1, meta?.total || 1);
+  // Chapter range for the bulk delete. The two inputs keep the number the user
+  // typed in the field they typed it in: sorting for display made "Đến chương"
+  // appear to jump into "Từ chương" whenever the value was smaller than the
+  // current start (reported on web and app). Only the *action* normalises, and
+  // the server swaps a reversed range anyway.
+  const totalChapters = meta?.total || 1;
+  const rangeFrom = clamp(cache.cacheRangeFrom ?? chapter ?? 1, 1, totalChapters);
+  const rangeTo = clamp(cache.cacheRangeTo ?? chapter ?? 1, 1, totalChapters);
+  const rangeLo = Math.min(rangeFrom, rangeTo);
+  const rangeHi = Math.max(rangeFrom, rangeTo);
   const cachedInRange = (cache.chapterCacheQuery.data?.chapters || []).filter(
     (item) => item.n >= rangeLo && item.n <= rangeHi,
   ).length;
@@ -277,7 +283,7 @@ export function TtsPanel({
                     type="number"
                     min={1}
                     max={total}
-                    value={rangeLo}
+                    value={rangeFrom}
                     onChange={(event) => cache.setCacheRangeFrom(clamp(Number(event.target.value) || 1, 1, total))}
                   />
                 </label>
@@ -288,7 +294,7 @@ export function TtsPanel({
                     type="number"
                     min={1}
                     max={total}
-                    value={rangeHi}
+                    value={rangeTo}
                     onChange={(event) => cache.setCacheRangeTo(clamp(Number(event.target.value) || 1, 1, total))}
                   />
                 </label>

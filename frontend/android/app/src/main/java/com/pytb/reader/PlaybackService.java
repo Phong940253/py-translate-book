@@ -348,7 +348,15 @@ public class PlaybackService extends Service {
             } catch (Exception e) {
                 lastError = "download failed: " + e + " @" + source;
                 android.util.Log.e("PlaybackService", lastError);
-                skipOrStop();
+                // Only when this session is still the current one. A superseded
+                // download (the reader tapped "Đoạn sau" twice, or jumped
+                // paragraphs) is *aborted*, and treating that as "this chapter
+                // is broken" moved the queue on: two quick taps on the read-aloud
+                // bar skipped to the next chapter (reported on Android only — the
+                // browser has no queue to skip through).
+                if (token == sessionToken) {
+                    skipOrStop();
+                }
             } finally {
                 if (source.equals(downloadingUrl)) downloadingUrl = "";
             }
