@@ -6,6 +6,13 @@
 > Việt, mỗi dòng một việc người dùng thấy được. Không có mục cho version đang
 > phát hành thì sheet chỉ hiện số bản + dung lượng.
 
+## 1.18
+
+- Đọc to **không còn nhảy sang chương sau**: nguồn audio kết thúc sớm (trình
+  phát bị thay khi bấm nhanh "Đoạn sau") không được coi là "hết chương" nữa.
+- Bấm "Đoạn sau" giữa lúc chương đang chuẩn bị audio không còn làm tắt đọc.
+- Sửa mất tiếng khi bấm "Đoạn sau" nhiều lần liên tiếp trên Android.
+
 ## 1.17
 
 - Đọc to **không còn tự dừng sau vài chương**: khi app tự sang chương mới, nó
