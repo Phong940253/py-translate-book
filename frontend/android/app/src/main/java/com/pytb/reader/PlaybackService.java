@@ -88,6 +88,8 @@ public class PlaybackService extends Service {
     /** Chapters to play after this one, so a screen-off session crosses a
      *  chapter boundary instead of stopping at the end of the current one. */
     private final java.util.ArrayDeque<Track> queue = new java.util.ArrayDeque<>();
+    /** The chapter file the player is preparing or playing; never evicted. */
+    private File currentFile = null;
 
     /** One chapter of the sequence: what to fetch and how to describe it. */
     private static class Track {
@@ -384,7 +386,16 @@ public class PlaybackService extends Service {
         }
     }
 
-    /** Cached chapter file for a URL; a tiny LRU keeps the last two. */
+    /**
+     * Cached chapter file for a URL; a tiny LRU keeps the last two.
+     *
+     * The file the player is about to open (or is playing) is never evicted.
+     * It was: tapping "Đoạn sau" while a chapter was still downloading created
+     * a second file, the eviction picked the *current* one (its mtime is the
+     * oldest of the two), `prepare` then failed with FileNotFoundException and
+     * `skipOrStop()` carried the queue on to the next chapter — the reader
+     * jumped a whole chapter on a cold chapter, only on Android.
+     */
     private File cacheFileFor(String url) {
         File dir = new File(getCacheDir(), "chapters");
         if (!dir.isDirectory() && !dir.mkdirs()) {
@@ -395,9 +406,9 @@ public class PlaybackService extends Service {
         if (existing != null && existing.length > 2) {
             java.util.Arrays.sort(existing, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             for (int i = 0; i < existing.length - 2; i += 1) {
-                if (!existing[i].getName().equals(name)) {
-                    existing[i].delete();
-                }
+                if (existing[i].getName().equals(name)) continue;
+                if (currentFile != null && existing[i].equals(currentFile)) continue;
+                existing[i].delete();
             }
         }
         return new File(dir, name);
@@ -411,6 +422,7 @@ public class PlaybackService extends Service {
         if (token != sessionToken) {
             return;
         }
+        currentFile = file;
         try {
             player = new MediaPlayer();
             LIVE.add(player);
@@ -483,7 +495,14 @@ public class PlaybackService extends Service {
         } catch (Exception e) {
             lastError = "open failed: " + e;
             android.util.Log.e("PlaybackService", lastError);
-            skipOrStop();
+            // A file that vanished under us is our own cache doing the evicting,
+            // not a broken chapter: skipping would move the queue on by a whole
+            // chapter. Ask for nothing, and let the next press re-download it.
+            if (file != null && file.isFile()) {
+                skipOrStop();
+            } else {
+                stopPlayback();
+            }
         }
     }
 

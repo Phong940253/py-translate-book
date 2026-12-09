@@ -364,6 +364,19 @@ export function useReaderTts({
     setDebugText,
   });
 
+  /** Did the session reach the chapter's last readable paragraph?
+   *
+   *  The end of an audio source is not proof that the chapter ended: an aborted
+   *  or replaced player reports `ended` within a second. One paragraph of slack
+   *  covers the card lagging a tick behind the last line. */
+  const reachedChapterEnd = useCallback(() => {
+    const itemsNow = itemsRef.current;
+    const last = paragraphIndexFor(itemsNow, itemsNow.length);
+    if (last == null) return true;
+    const reached = currentItemRef.current;
+    return reached != null && reached >= last - 1;
+  }, []);
+
   const playFrom = useCallback(async (start: number, startPart = 0) => {
     const chapterNow = chapter ?? 1;
     const itemsNow = itemsRef.current;
@@ -427,10 +440,19 @@ export function useReaderTts({
         );
         if (token !== tokenRef.current) return;
         if (result === "ended") {
+          // A source can end *early*: the platform player is replaced (or sent a
+          // STOP that lands after this session started) when the reader taps
+          // "Đoạn sau" while a chapter is still loading, and the element then
+          // reports `ended` a second into a nine-minute chapter. Advancing on
+          // that threw the reader a whole chapter ahead, which is what "bấm
+          // nhanh thì nhảy sang chương sau" was. Only a session that reached
+          // the chapter's last readable paragraph has finished the chapter.
+          const finished = reachedChapterEnd();
           setState("idle");
           setCurrentItem(null);
           clearLook();
-          onEndRef.current?.();
+          if (finished) onEndRef.current?.();
+          else setNotice("Audio dừng giữa chương, bấm Đọc để nghe tiếp.");
           return;
         }
       }
@@ -475,17 +497,18 @@ export function useReaderTts({
       // advance one more chapter, so a manual "next chapter" ended up two
       // chapters ahead: only a session that is still the current one ends.
       if (token !== tokenRef.current) return;
+      const finished = reachedChapterEnd();
       setState("idle");
       setCurrentItem(null);
       clearLook();
-      onEndRef.current?.();
+      if (finished) onEndRef.current?.();
     } catch (err) {
       if (token !== tokenRef.current) return;
       setError(err instanceof Error ? err.message : "Không phát được audio.");
       setState("idle");
     }
   }, [blocksRef, chapter, clearLook, frameRef, forgetBundle, loadBundle, paragraphAt,
-      paragraphAudio, playBlob, playBundle, primeCache, setCurrentItem]);
+      paragraphAudio, playBlob, playBundle, primeCache, reachedChapterEnd, setCurrentItem]);
 
   // The voice can be a chapter ahead of the text: adopting it moves the text,
   // the card and the highlight under that voice *without* touching the audio.
