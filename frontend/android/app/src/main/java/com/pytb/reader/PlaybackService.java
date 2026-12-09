@@ -289,6 +289,8 @@ public class PlaybackService extends Service {
         // second press while the first is still preparing). Restarting would
         // release the player mid-prepare, and the platform reports that as a
         // media error from the *new* player.
+        android.util.Log.i("PlaybackService", "open ch=" + chapter
+                + " url=" + (url == null ? "null" : url.substring(Math.max(0, url.length() - 24))));
         if (player != null && !ended && url != null && url.equals(this.url)) {
             this.rate = rate <= 0 ? 1f : rate;
             this.title = title == null ? "" : title;
@@ -471,6 +473,7 @@ public class PlaybackService extends Service {
             });
             player.setOnCompletionListener(mp -> {
                 if (mp != player) return;
+                android.util.Log.i("PlaybackService", "completion ch=" + chapter + " queue=" + queue.size());
                 ended = true;
                 lastEnded = true;
                 playing = false;
@@ -522,6 +525,8 @@ public class PlaybackService extends Service {
 
     /** One broken chapter must not end a book-long listen: move to the next. */
     private void skipOrStop() {
+        android.util.Log.i("PlaybackService", "skipOrStop ch=" + chapter + " queue=" + queue.size()
+                + " err=" + lastError);
         playing = false;
         if (!queue.isEmpty()) {
             Track next = queue.poll();
@@ -606,6 +611,7 @@ public class PlaybackService extends Service {
     }
 
     private void stopPlayback() {
+        android.util.Log.i("PlaybackService", "stopPlayback ch=" + chapter);
         release();
         playing = false;
         prepared = false;
