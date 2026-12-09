@@ -433,6 +433,7 @@ export function useReaderTts({
       }
       if (meta && covered) {
         setCurrentItem(index);
+        const bundleStartedAt = Date.now();
         // Only the paragraph the request starts in can be entered mid-sentence:
         // the rest of the chapter plays from its beginning.
         const result = await playBundle(
@@ -447,7 +448,12 @@ export function useReaderTts({
           // that threw the reader a whole chapter ahead, which is what "bấm
           // nhanh thì nhảy sang chương sau" was. Only a session that reached
           // the chapter's last readable paragraph has finished the chapter.
-          const finished = reachedChapterEnd();
+          // A source that ends within seconds of starting did not play the
+          // chapter, whatever the paragraph counter says: the platform player
+          // was replaced, or the bundle covered a sliver. Advancing on that is
+          // exactly "bấm Đoạn sau là nhảy sang chương sau".
+          const played = Date.now() - bundleStartedAt > 4000;
+          const finished = played && reachedChapterEnd();
           setState("idle");
           setCurrentItem(null);
           clearLook();
