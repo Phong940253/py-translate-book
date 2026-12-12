@@ -489,6 +489,65 @@ XSZJ_CHAPTER_WATERMARK = """
 """
 
 
+class TestDropHeadingParagraphs(unittest.TestCase):
+    """xszj (book 287409) repeats the heading as the body's first paragraph,
+    with or without the catalogue's numbering and with small punctuation
+    differences ("年年姐姐亲亲~" under "第105章 年年姐姐亲亲")."""
+
+    def test_the_heading_is_dropped_with_and_without_its_numbering(self):
+        self.assertEqual(
+            crawl_cli.drop_heading_paragraphs("第419章 六一书单推荐", ["六一书单推荐", "跟群里的大佬约好。"]),
+            ["跟群里的大佬约好。"],
+        )
+        self.assertEqual(
+            crawl_cli.drop_heading_paragraphs("第1章 菠萝手机是什么鬼？", ["第1章 菠萝手机是什么鬼？", "正文。"]),
+            ["正文。"],
+        )
+
+    def test_a_tilde_or_wrapper_difference_still_counts_as_the_heading(self):
+        self.assertEqual(
+            crawl_cli.drop_heading_paragraphs(
+                "第105章 年年姐姐亲亲（为盟主“张三”加更）",
+                ["第105章 年年姐姐亲亲~（为盟主“张三”加更）", "这话听的颜池醋心里一紧。"],
+            ),
+            ["这话听的颜池醋心里一紧。"],
+        )
+
+    def test_story_text_that_merely_starts_like_the_heading_is_kept(self):
+        paras = ["“六一书单推荐”这个标题是他起的，其实内容是别的东西。"]
+        self.assertEqual(crawl_cli.drop_heading_paragraphs("第419章 六一书单推荐", paras), paras)
+
+
+class TestStripGluedTitle(unittest.TestCase):
+    """xszj (book 287409, 重生之逆流十年) glues the heading onto the first
+    paragraph: "第50章 晚饭抢鸡腿临近傍晚的时候， …"""
+
+    def test_the_heading_is_split_off_the_first_paragraph(self):
+        paras = ["第50章 晚饭抢鸡腿临近傍晚的时候，徐岁岁总算玩累了，手里提着小篮子。", "下一段。"]
+        fixed = crawl_cli.strip_glued_title("第50章 晚饭抢鸡腿", paras)
+        self.assertEqual(fixed[0], "临近傍晚的时候，徐岁岁总算玩累了，手里提着小篮子。")
+        self.assertEqual(fixed[1], "下一段。")
+
+    def test_spacing_differences_do_not_matter(self):
+        paras = ["第100章你们这发展有点快了吧？！（首订满4200的加更）陈闻愣了一下，随即笑起来。"]
+        fixed = crawl_cli.strip_glued_title("第100章 你们这发展有点快了吧？！（首订满4200的加更）", paras)
+        self.assertEqual(fixed[0], "陈闻愣了一下，随即笑起来。")
+
+    def test_story_text_that_is_not_the_heading_is_untouched(self):
+        paras = ["2012年，6月7日，下午五点整。", "第二段。"]
+        self.assertEqual(crawl_cli.strip_glued_title("第1章 菠萝手机是什么鬼？", paras), paras)
+        # a paragraph that only starts with the same characters but is not the
+        # heading must survive whole
+        paras2 = ["“你别问这个了！”陈闻摆了摆手，转身就走。"]
+        self.assertEqual(crawl_cli.strip_glued_title("第7章 你别问这个了", paras2), paras2)
+
+    def test_a_heading_with_nothing_left_after_it_is_left_to_the_caller(self):
+        paras = ["第50章 晚饭抢鸡腿", "下一段。"]
+        self.assertEqual(
+            crawl_cli.strip_glued_title("第50章 晚饭抢鸡腿", paras), paras
+        )
+
+
 class TestStripPreviousChapterOverlap(unittest.TestCase):
     """xszj (book 37677) re-served the previous page in front of some chapters:
     the whole previous chapter (raw/0123.txt held all 72 paragraphs of
@@ -577,6 +636,29 @@ class TestXszjChapter(unittest.TestCase):
                 "众人都看呆了。",
             ],
         )
+
+    def test_drops_share_furniture_and_end_marker(self):
+        # book 287409 (重生之逆流十年) ships two "share this book" lines, the
+        # book's own URL and a trailing "(本章完)" on a batch of chapters.
+        html = """
+<html><head><meta charset="utf-8"><title>第50章 晚饭抢鸡腿-重生之逆流十年第50章(1/1)-小说之家</title></head>
+<body><div id="content"><div id="booktxt">
+  <p>　　临近傍晚的时候，徐岁岁总算玩累了。</p>
+  <p>　　“身子骨硬朗着呢，肯定能抱到我曾孙子。”(本章完)</p>
+  <p>　　小说之家为广大书友们提供好看的网络小说全文免费在线阅读，如果您喜欢本站，请分享给更多的书友们！</p>
+  <p>　　（ 本书网址：https://xszj.org/b/287409 ）</p>
+</div></div></body></html>
+"""
+        paras, nxt, cut = xszj.parse_chapter_page(html)
+        self.assertEqual(
+            paras,
+            [
+                "临近傍晚的时候，徐岁岁总算玩累了。",
+                "“身子骨硬朗着呢，肯定能抱到我曾孙子。”",
+            ],
+        )
+        self.assertIsNone(nxt)
+        self.assertFalse(cut)
 
     def test_strips_anticopy_watermark(self):
         # site appends "M.Ι." / "Ｅ" / "." to random paragraphs

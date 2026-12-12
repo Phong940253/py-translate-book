@@ -43,6 +43,17 @@ _JUNK_PARAS = {"：", ":", "本站所有小说均搜集于互联网免费分享"
 # strip.
 _WATERMARK_RE = re.compile(r"(?:M\.Ι\.|[.Ｅ])+\s*$")
 
+# Whole paragraphs the site adds to some batches of books (287409, 重生之逆流十年):
+# two "share this book" lines and the book's own URL. They are never story text.
+_FURNITURE_RX = re.compile(
+    r"^(?:小说之家为广大书友们提供"
+    r"|如果您觉得《"
+    r"|（?\s?本书网址\s*[：:]"
+    r"|本书网址\s*[：:])"
+)
+# "(本章完)" closes the body, sometimes glued to the last sentence.
+_END_MARK_RX = re.compile(r"\s*[（(]本章完[）)]\s*$")
+
 # a paragraph that ends a sentence (used to decide whether a screen boundary
 # is a mid-sentence cut that must be stitched back together)
 _SENTENCE_END_RE = re.compile(r"[。！？…”〕]$")
@@ -159,7 +170,8 @@ def parse_chapter_page(html):
                 cut = True      # page-boundary marker, not story text
                 continue
             text = _WATERMARK_RE.sub("", text).strip()  # anti-copy junk
-            if not text or text in _JUNK_PARAS:
+            text = _END_MARK_RX.sub("", text).strip()
+            if not text or text in _JUNK_PARAS or _FURNITURE_RX.match(text):
                 continue
             paras.append(text)
     nxt = None

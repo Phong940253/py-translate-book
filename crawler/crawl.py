@@ -36,7 +36,7 @@ import time
 
 from tqdm import tqdm
 
-from crawler.titles import clean_chapter_title
+from crawler.titles import clean_chapter_title, without_numbering
 from crawler.to_epub import build_epub
 
 SOURCES = {
@@ -89,6 +89,70 @@ def strip_leading_blob(paras):
     """``split_leading_blob`` for callers that just want paragraphs back."""
     fixed = split_leading_blob(paras)
     return paras if fixed is None else fixed
+
+
+def _normalized_with_map(text):
+    """``(normalized, raw index of each normalized character)``."""
+    chars, positions = [], []
+    for i, ch in enumerate(text):
+        if ch.isspace() or ch in "《》〈〉【】[]()（） \t:：·|—-－_、,，.。":
+            continue
+        chars.append(ch)
+        positions.append(i)
+    return "".join(chars), positions
+
+
+# characters a heading may or may not carry ("年年姐姐亲亲~" vs "年年姐姐亲亲")
+_HEADING_NOISE_RE = re.compile(r"[\s《》〈〉【】\[\]()（）:：·|—\-－_、,，.。~～？！?!\"'“”]")
+
+
+def _heading_key(text):
+    return _HEADING_NOISE_RE.sub("", text or "")
+
+
+def drop_heading_paragraphs(title, paras):
+    """Drop leading paragraphs that are the heading itself.
+
+    The mirror may repeat the heading with or without the catalogue's own
+    numbering: "第419章 六一书单推荐" over a body that starts with
+    "六一书单推荐". Both forms are the heading, not story text.
+    """
+    if not paras:
+        return paras
+    forms = {_heading_key(title), _heading_key(without_numbering(title))}
+    forms.discard("")
+    while paras and _heading_key(paras[0]) in forms:
+        paras = paras[1:]
+    return paras
+
+
+def strip_glued_title(title, paras):
+    """Drop a heading that the mirror glued onto the first paragraph.
+
+    xszj (book 287409, 重生之逆流十年) sometimes puts the chapter heading
+    *inside* the body's first ``<p>``, so the line reads
+    "第50章 晚饭抢鸡腿临近傍晚的时候，徐岁岁总算玩累了…" — the heading is
+    repeated onto the story text and the paragraph's real start is lost.
+
+    The comparison ignores spaces and the punctuation a heading may or may not
+    carry, and needs a real remainder: a paragraph that *is* the heading is
+    dropped by the caller's exact-match rule, not here.
+    """
+    if not paras or not title:
+        return paras
+    head = paras[0]
+    title_key, _ = _normalized_with_map(title)
+    head_key, positions = _normalized_with_map(head)
+    if not title_key or not head_key.startswith(title_key):
+        return paras
+    if len(head_key) - len(title_key) < 2:  # the paragraph *is* the heading
+        return paras
+    # the title's closing wrappers/spaces are not story text (they were dropped
+    # from the normalized form above, so they are still in the raw string)
+    rest = head[positions[len(title_key) - 1] + 1:].lstrip(
+        " \t\u3000:：·|—-－_、,，.。;；)）】》」"
+    ).strip()
+    return [rest] + paras[1:] if rest else paras
 
 
 def strip_previous_chapter_overlap(prev, paras):
@@ -259,8 +323,8 @@ def main():
                     # source's own numbering, so the heading is reduced to it.
                     title = clean_chapter_title(page_title, book_title, ch["title"])
                     # safety net: drop leading dup of the final title as well
-                    while paras and _norm(paras[0]) == _norm(title):
-                        paras = paras[1:]
+                    paras = drop_heading_paragraphs(title, paras)
+                    paras = strip_glued_title(title, paras)
                     paras = strip_leading_blob(paras)
                     with open(raw_path, "w", encoding="utf-8") as f:
                         f.write(title + "\n" + "\n".join("　　" + p for p in paras) + "\n")

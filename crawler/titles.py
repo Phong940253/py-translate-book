@@ -44,6 +44,17 @@ def _tokens(text: str) -> str:
     return re.sub(r"[\s" + re.escape(_WRAPPERS + _SEPARATORS) + r"]+", "", folded)
 
 
+def without_numbering(title: str) -> str:
+    """``title`` without its leading "第N章 " (unchanged when it has none).
+
+    Used to recognise a heading the mirror repeated into the chapter body
+    without the catalogue's numbering: body "六一书单推荐" under the title
+    "第419章 六一书单推荐".
+    """
+    stripped = _TOC_NUMBER_RE.sub("", title or "").strip()
+    return stripped or (title or "")
+
+
 def drop_duplicate_numbering(title: str) -> str:
     """``title`` without a numbering prefix that sits in front of another one.
 

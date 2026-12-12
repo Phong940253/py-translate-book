@@ -315,3 +315,45 @@ tin "không còn đoạn trùng là xong". Ngưỡng dùng ở đây: < 900 ch�
 Sau tất cả: 485 chương, **1 255 021** chữ (~125,5 vạn; 起点 ghi 123 vạn + ghi chú),
 không cặp chương nào trùng đoạn mở đầu, không thân chương nào trùng nhau, không
 còn chữ trang trí (`我是一个失败者`, `请记住本站`, watermark `M.Ι.`).
+
+## 10. Sách thứ hai từ xszj: `重生之逆流十年` (bid 287409, 438 mục, 170万字)
+
+Cùng nguồn, ba bẫy **khác** với §9 — nên đừng coi "đã crawl xong một sách xszj"
+là đã biết hết:
+
+### 10a. Tiêu đề chương bị dán vào đoạn đầu (`strip_glued_title`)
+
+`<h1>` nằm *trong* `<p>` đầu của body, nên dòng đọc là
+`"第16章 上传模特照6月10号上午。"` — 23 chương. Luật cũ chỉ bỏ đoạn **bằng đúng**
+tiêu đề, nên phần dính ở đầu đoạn vẫn còn. `strip_glued_title(title, paras)`
+so ở dạng đã bỏ khoảng trắng/dấu bao, cắt đúng chỗ tiêu đề kết thúc rồi bỏ nốt
+dấu đóng ngoặc (`）】》`) còn sót, giữ lại phần chữ thật. Sàn "còn lại ≥ 2 ký tự"
+để đoạn chỉ là tiêu đề không bị cắt thành chuỗi rỗng.
+
+### 10b. Body lặp lại tiêu đề, có/không có số chương (`drop_heading_paragraphs`)
+
+`"六一书单推荐"` dưới tiêu đề `"第419章 六一书单推荐"`, và
+`"第105章 年年姐姐亲亲~（…加更）"` dưới tiêu đề thiếu dấu `~`. So khớp theo
+`_heading_key()` (bỏ khoảng trắng, ngoặc, dấu câu, `~～？！`), thử cả dạng **có**
+và **không** số chương (`titles.without_numbering`).
+
+### 10c. Rác "chia sẻ" của site
+
+Book này có thêm 3 dòng rác mà book 37677 không có:
+`小说之家为广大书友们提供…`, `（ 本书网址：https://xszj.org/b/287409 ）`, và
+`(本章完)` dán vào cuối câu cuối. Lọc trong `crawler/xszj.py`
+(`_FURNITURE_RX`, `_END_MARK_RX`) — cắt `(本章完)` **trước** khi so junk, vì nó
+dính liền câu thật.
+
+### 10d. Cách kiểm thứ tự đoạn khi nguồn kia là chữ phồn thể
+
+`czbooks.net` (bản phồn thể) không so chữ được, nhưng **độ dài từng đoạn** thì
+giữ nguyên qua chuyển tự 1:1. Lấy TOC czbooks (`/n/s6pagf`, 438 mục, cùng thứ
+tự đọc), tách `div.content` theo `<br />`, rồi so dãy độ dài với `raw/<n>.txt`
+(offset 1 = dòng tiêu đề của họ). Đo 6 chương rải đều (2, 60, 150, 250, 350, 430):
+**98,7–100 %** đoạn khớp đúng vị trí ⇒ không đảo đoạn, không thiếu đoạn.
+
+Kết quả cuối: 438 chương, **1 703 055** chữ, không chương nào mở đầu trùng chương
+trước, không hai chương nào trùng thân, không rác site, không đoạn nào còn dính
+tiêu đề. 25 chương kết thúc bằng câu không có dấu câu — đều là ghi chú tác giả
+(`【扑街日记】`, `【米狐游工作室】`, dòng推书), không phải chương bị cắt.
