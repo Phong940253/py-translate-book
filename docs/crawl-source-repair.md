@@ -232,3 +232,86 @@ nguyên (131 trong sách này không đổi).
 Server đang chạy cổng 5000 đọc lại EPUB từ đĩa theo `path` (không giữ bản 981
 chương trong RAM), nên sau khi thay file nó đã trả **990** document mà không cần
 restart — nhưng tab reader của người dùng vẫn giữ nội dung cũ tới lần F5.
+
+## 9. xszj (小说之家) là nguồn chính cho sách 起点 đã hoàn thành — kèm 3 bẫy
+
+Sách `我女友是up主` (蜜汁姬, 473 chương + ghi chú, 完本) crawl bằng
+`--source xszj --bid 37677` (485 mục TOC, ~22 phút với `--delay 1`). xszj trả
+`div#booktxt > p` theo đúng thứ tự đọc nên **không có lỗi đảo đoạn của ixdzs8**
+(xem §1), nhưng có ba bẫy riêng, cả ba đã sửa trong `crawler/`:
+
+### 9a. Trang chương dán lại đoạn của chương trước (`crawl.py`)
+
+`raw/0123.txt` mở đầu bằng **toàn bộ 72 đoạn** của `raw/0122.txt`; `raw/0036.txt`
+bằng **9 đoạn đầu** của `raw/0035.txt`. Không phải lỗi parse: trang chương của
+mirror thật sự phục vụ lại screen 1 của chương trước (mọi chương ở đây dài 3
+screen `(1/3)`), và hiếm khi đúng cả chương.
+
+`strip_previous_chapter_overlap(prev, paras)` (dùng ngay trong vòng crawl, đọc
+`raw/<n-1>.txt` để resume vẫn đúng) bỏ khối trùng **ở đầu** chương khi khớp
+≥ 3 đoạn liên tiếp và luôn giữ lại ít nhất 1 đoạn. Đo trên sách này: 3 chương
+(36, 123, 485). Muốn kiểm lại một workdir:
+
+```bash
+$PY - <<'PY'   # cặp chương nào còn mở đầu giống nhau >= 3 đoạn
+import os
+d = "data/37677/raw"; bodies = {}
+for fn in sorted(os.listdir(d)):
+    bodies[fn] = [p.strip() for p in open(os.path.join(d, fn), encoding="utf-8").read().splitlines()[1:] if p.strip()]
+for x, y in zip(sorted(bodies), sorted(bodies)[1:]):
+    a, b = bodies[x], bodies[y]; i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]: i += 1
+    if i >= 3: print(x, y, i)
+PY
+```
+
+### 9b. TOC đánh số hai lần: "第11章 第十一章 …" (`titles.drop_duplicate_numbering`)
+
+xszj tự đánh số mục lục, còn tác giả đánh số một phần sách bằng chữ Hán; **93**
+mục vì thế đọc `"第11章 第十一章 磨了一中午的剑身"` và số chương vào EPUB hai lần.
+Nhớ dùng **dạng của tác giả** (nó cũng là dạng `<title>` của trang chương), chỉ
+bỏ lớp số bên ngoài.
+
+Sửa một workdir đã crawl (raw + `chapters.json`; `strip_book_prefix.py` **không**
+sửa file TOC, nó chỉ đọc file đó):
+
+```bash
+$PY - <<'PY'
+import json, sys
+sys.path.insert(0, ".")
+from crawler.titles import drop_duplicate_numbering
+p = "data/37677/chapters.json"
+meta = json.load(open(p, encoding="utf-8"))
+for c in meta["chapters"]:
+    c["title"] = drop_duplicate_numbering(c["title"])
+json.dump(meta, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+$PY tools/strip_book_prefix.py --workdir data/37677 --apply   # dòng 1 của raw/*.txt
+$PY -m crawler.crawl --source xszj --bid 37677 --rebuild-only
+```
+
+### 9c. Tiêu đề trang chương thiếu "第N章"
+
+`<title>` của trang xszj là `"{tiêu đề}-{tên sách}第N章(1/3)-小说之家"`, tức phần
+tiêu đề **không** có số chương, nên 485 chương đều ra EPUB không số. Luật trong
+`clean_chapter_title`: nếu tiêu đề trang bằng tiêu đề TOC **sau khi bỏ số** thì
+lấy tiêu đề TOC (giữ số). Ngược lại (trang nói khác/thêm chữ) thì vẫn ưu tiên
+trang — như trước.
+
+### 9d. Chương bị cắt còn 91 chữ: lấy nốt từ mirror khác
+
+`第122章 咕——噜噜噜噜噜！（加更）` trên xszj = 72 đoạn của chương 121 + 4 đoạn
+(cuối là `陈闻：“？”`) ⇒ sau khi dedupe chỉ còn 91 chữ, và **câu chốt của chương
+(khoảnh khắc "咕——噜噜噜噜噜") biến mất**. Nguyên nhân: bản gốc đăng nhầm nội
+dung chương trước vào chương này, phần *thật* của nó nằm ở screen 2 mà mirror
+không trả. `https://www.xgzw.org/reads/1894/1894215/8948336_1.html` (trang 2 của
+đúng chương đó) có 46 đoạn còn lại, đúng thứ tự — chép vào `raw/0123.txt` (giữ
+dòng 1 = tiêu đề, vẫn tiền tố `　　`) rồi `--rebuild-only`.
+
+Bài học: sau khi dedupe, **chương nào ngắn bất thường thì mở chữ ra đọc**, đừng
+tin "không còn đoạn trùng là xong". Ngưỡng dùng ở đây: < 900 chữ so với trung vị
+2 124 → kiểm tay 4 chương (3 chương còn lại là `完本感言` / `新书已发`, đúng là ngắn).
+
+Sau tất cả: 485 chương, **1 255 021** chữ (~125,5 vạn; 起点 ghi 123 vạn + ghi chú),
+không cặp chương nào trùng đoạn mở đầu, không thân chương nào trùng nhau, không
+còn chữ trang trí (`我是一个失败者`, `请记住本站`, watermark `M.Ι.`).

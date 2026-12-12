@@ -91,6 +91,38 @@ def strip_leading_blob(paras):
     return paras if fixed is None else fixed
 
 
+def strip_previous_chapter_overlap(prev, paras):
+    """Drop a leading block the mirror repeated from the previous chapter.
+
+    xszj (book 37677, 我女友是up主) serves some chapter pages with the previous
+    page's text in front of their own: ``raw/0123.txt`` opened with all 72
+    paragraphs of ``raw/0122.txt``, and ``raw/0036.txt`` with the first 9 of
+    ``raw/0035.txt``. Left alone, the reader shows the same passage twice and
+    every translation job pays for it twice.
+
+    Only a block that starts at the chapter's *first* paragraph counts, and at
+    least one paragraph of the chapter is always kept — a chapter never ends up
+    empty because it happened to repeat its neighbour.
+    """
+    if not prev or len(paras) < 4:
+        return paras
+    limit = min(len(prev), len(paras) - 1)
+    common = 0
+    while common < limit and _norm(paras[common]) == _norm(prev[common]):
+        common += 1
+    return paras[common:] if common >= 3 else paras
+
+
+def _read_raw_body(rawdir, order):
+    """Paragraphs of an already-crawled chapter, or ``[]`` when it is absent."""
+    path = os.path.join(rawdir, f"{order:04d}.txt")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().splitlines()[1:]
+    return [ln.strip() for ln in lines if ln.strip()]
+
+
 def _load_json(path, default):
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
@@ -220,6 +252,8 @@ def main():
             for attempt in range(4):
                 try:
                     page_title, paras = src.fetch_chapter(session, ch["url"])
+                    prev_paras = _read_raw_body(rawdir, int(key) - 1)
+                    paras = strip_previous_chapter_overlap(prev_paras, paras)
                     # A mirror's <h1> often carries the book name in front of
                     # the chapter title ("<book> 第1章 …"); the TOC title is the
                     # source's own numbering, so the heading is reduced to it.

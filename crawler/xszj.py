@@ -22,6 +22,8 @@ from urllib.parse import urljoin
 import requests
 from bs4 import BeautifulSoup
 
+from crawler.titles import drop_duplicate_numbering
+
 BASE = "https://xszj.org"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -44,7 +46,11 @@ _WATERMARK_RE = re.compile(r"(?:M\.Ι\.|[.Ｅ])+\s*$")
 # a paragraph that ends a sentence (used to decide whether a screen boundary
 # is a mid-sentence cut that must be stitched back together)
 _SENTENCE_END_RE = re.compile(r"[。！？…”〕]$")
-_SEQ_PREFIX_RE = re.compile(r"^第\d+章\s+")
+# The catalogue writes its own sequence in front of every title ("第11章").
+# Book 37677 also has chapters the author numbered himself, in Chinese numerals
+# ("第十一章 磨了一中午的剑身"), so the dd reads "第11章 第十一章 磨了一中午的
+# 剑身" and keeping both puts the numbering into the EPUB twice.
+_SEQ_PREFIX_RE = re.compile(r"^第\s*[0-9０-９]+\s*[章回节]\s+")
 
 
 def _norm(s):
@@ -92,9 +98,7 @@ def parse_toc_html(html, bid):
         title = dd.get_text(strip=True) if dd else a.get_text(strip=True)
         # dd is "第N章 {title}" — drop the site's own sequence prefix only when
         # the real title already carries a "第xx章" of its own.
-        m2 = _SEQ_PREFIX_RE.match(title)
-        if m2 and _SEQ_PREFIX_RE.match(title[m2.end() :]):
-            title = title[m2.end() :]
+        title = drop_duplicate_numbering(title)
         chapters.append({"title": title, "url": f"{BASE}/b/{bid}/c/{cid}"})
     for i, ch in enumerate(chapters, start=1):
         ch["ordernum"] = str(i)  # per-page; fetch_toc renumbers across pages

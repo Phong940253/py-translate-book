@@ -70,6 +70,24 @@ class CleanChapterTitleTest(unittest.TestCase):
             "第7章 加更说明（求月票）",
         )
 
+    def test_a_page_heading_that_only_dropped_the_numbering_keeps_the_toc_form(self):
+        # xszj.org book 37677 (我女友是up主) puts the bare title in <title>, so
+        # every chapter lost its "第N章" and the reader showed 485 unnumbered
+        # headings.
+        self.assertEqual(
+            clean_chapter_title("“让我做你女朋友好不好？”", BOOK, "第1章 “让我做你女朋友好不好？”"),
+            "第1章 “让我做你女朋友好不好？”",
+        )
+        self.assertEqual(
+            clean_chapter_title("运气的尽头", BOOK, "第十二回 运气的尽头"),
+            "第十二回 运气的尽头",
+        )
+        # ... but a heading that says more than the TOC still wins.
+        self.assertEqual(
+            clean_chapter_title("加更说明（求月票）", BOOK, "第7章 加更说明"),
+            "加更说明（求月票）",
+        )
+
     def test_a_missing_page_heading_falls_back_to_the_toc(self):
         self.assertEqual(clean_chapter_title("", BOOK, "第1章 钱呢？"), "第1章 钱呢？")
         self.assertEqual(clean_chapter_title("", "", "第1章 钱呢？"), "第1章 钱呢？")

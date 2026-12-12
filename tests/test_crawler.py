@@ -456,6 +456,20 @@ class TestXszjToc(unittest.TestCase):
         # no inner seq in the site title -> keep the full dd text
         self.assertEqual(chapters[2]["title"], "第10章 校花高冷女神人设要崩了")
 
+    def test_strips_a_site_prefix_in_front_of_the_author_s_own_numbering(self):
+        # book 37677 (我女友是up主): the author numbered part of the book in
+        # Chinese numerals, so 93 catalogue entries read "第11章 第十一章 …".
+        html = (
+            '<html><body><div id="list"><dl>'
+            '<a href="/b/37677/c/1"><dd>第11章 第十一章 磨了一中午的剑身</dd></a>'
+            '<a href="/b/37677/c/2"><dd>第12章 兄弟，长得丑不是你的错</dd></a>'
+            '</dl></div></body></html>'
+        )
+        chapters = xszj.parse_toc_html(html, "37677")
+        self.assertEqual(chapters[0]["title"], "第十一章 磨了一中午的剑身")
+        # an author title without its own numbering keeps the site's prefix
+        self.assertEqual(chapters[1]["title"], "第12章 兄弟，长得丑不是你的错")
+
     def test_parses_meta(self):
         title, author = xszj.parse_meta_html(XSZJ_META_HTML, "336003")
         self.assertEqual(title, "好烦啊，高冷校花天天倒追我")
@@ -473,6 +487,40 @@ XSZJ_CHAPTER_WATERMARK = """
 </div></div>
 </body></html>
 """
+
+
+class TestStripPreviousChapterOverlap(unittest.TestCase):
+    """xszj (book 37677) re-served the previous page in front of some chapters:
+    the whole previous chapter (raw/0123.txt held all 72 paragraphs of
+    raw/0122.txt) or just its opening lines (raw/0036.txt held 9 of
+    raw/0035.txt's first 9)."""
+
+    def test_whole_previous_chapter_is_dropped(self):
+        prev = ["第一段。", "第二段。", "第三段。", "第四段。", "第五段。"]
+        new = ["半夜，也不知道是几点钟。", "陈闻突然感觉自己的腿被轻轻踩了一脚。",
+               "陈闻：“？”"]
+        self.assertEqual(crawl_cli.strip_previous_chapter_overlap(prev, prev + new), new)
+
+    def test_partial_opening_is_dropped(self):
+        prev = ["一。", "二。", "三。", "四。", "五。", "六。"]
+        own = ["又痛了？”陈闻皱眉。", "红糖水煮好了。"]
+        self.assertEqual(crawl_cli.strip_previous_chapter_overlap(prev, prev[:3] + own), own)
+
+    def test_two_shared_paragraphs_are_a_coincidence_not_a_duplicate(self):
+        prev = ["“早。”", "“早。”", "甲说乙说。"]
+        paras = ["“早。”", "“早。”", "新的一段。"]
+        self.assertEqual(crawl_cli.strip_previous_chapter_overlap(prev, paras), paras)
+
+    def test_a_chapter_that_repeats_all_of_its_neighbour_keeps_one_paragraph(self):
+        prev = ["一。", "二。", "三。", "四。"]
+        self.assertEqual(
+            crawl_cli.strip_previous_chapter_overlap(prev, list(prev)), ["四。"]
+        )
+
+    def test_nothing_to_compare_leaves_the_chapter_alone(self):
+        paras = ["一。", "二。", "三。", "四。"]
+        self.assertEqual(crawl_cli.strip_previous_chapter_overlap([], paras), paras)
+        self.assertEqual(crawl_cli.strip_previous_chapter_overlap(None, paras), paras)
 
 
 class TestStripLeadingBlob(unittest.TestCase):
