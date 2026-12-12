@@ -534,6 +534,17 @@ class TestDropHeadingParagraphs(unittest.TestCase):
             ["在陈拾安的一拖三下。"],
         )
 
+    def test_a_heading_with_stale_numbering_is_dropped(self):
+        # book 65837 (我和软萌女友的恋爱日常): the page heading still carried the
+        # numbering of an earlier revision ("第1183章…" over "第1186章 …").
+        self.assertEqual(
+            crawl_cli.drop_heading_paragraphs(
+                "第1186章 叶学长，你不是人啊！",
+                ["第1183章叶学长，你不是人啊！", "下午六点钟，天色已经有些昏沉。"],
+            ),
+            ["下午六点钟，天色已经有些昏沉。"],
+        )
+
     def test_story_text_that_merely_starts_like_the_heading_is_kept(self):
         paras = ["“六一书单推荐”这个标题是他起的，其实内容是别的东西。"]
         self.assertEqual(crawl_cli.drop_heading_paragraphs("第419章 六一书单推荐", paras), paras)
@@ -667,6 +678,24 @@ class TestXszjChapter(unittest.TestCase):
                 "虽然这个未婚妻张成已经十年没见了，年底就是婚期了。",
                 "众人都看呆了。",
             ],
+        )
+
+    def test_strips_the_ad_tag_watermark_of_book_65837(self):
+        # 我和软萌女友的恋爱日常: 1 110 paragraph ends carry "xＳ壹贰" or
+        # "Ｘxs一②"; real text like "xs弹道" must survive.
+        html = """
+<html><head><meta charset="utf-8"><title>第1章 意外重生-我和软萌女友的恋爱日常第1章(1/1)-小说之家</title></head>
+<body><div id="id"><div id="booktxt">
+  <p>　　这会儿不是正在考试吗？xＳ壹贰</p>
+  <p>　　“……”Ｘxs一②</p>
+  <p>　　xs弹道也是最顶尖的。</p>
+  <p>　　正是叶凡和宁希认识的那一年。xＳ壹贰</p>
+</div></div></body></html>
+"""
+        paras, _nxt, _cut = xszj.parse_chapter_page(html)
+        self.assertEqual(
+            paras,
+            ["这会儿不是正在考试吗？", "“……”", "xs弹道也是最顶尖的。", "正是叶凡和宁希认识的那一年。"],
         )
 
     def test_drops_share_furniture_and_end_marker(self):

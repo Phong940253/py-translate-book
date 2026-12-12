@@ -38,10 +38,12 @@ _MAX_CHAPTER_PAGES = 20  # safety: no real chapter is longer than this
 _JUNK_PARAS = {"：", ":", "本站所有小说均搜集于互联网免费分享"}
 
 # Anti-copy watermark the site appends to random paragraphs: "M.Ι." (Latin M,
-# ASCII dots, Greek iota U+0399), a fullwidth "Ｅ", or a bare ASCII period.
-# Chinese text never ends a sentence with those, so trailing runs are safe to
-# strip.
-_WATERMARK_RE = re.compile(r"(?:M\.Ι\.|[.Ｅ])+\s*$")
+# ASCII dots, Greek iota U+0399), a fullwidth "Ｅ", a bare ASCII period, or one
+# of its rotating ad tags (book 65837 uses "xＳ壹贰" and "Ｘxs一②", each glued
+# to 500+ paragraph ends). Chinese text never ends a sentence with those, so
+# trailing runs are safe to strip; the real word "xs弹道" is not at the end and
+# keeps its "xs" because only whole trailing tags match.
+_WATERMARK_RE = re.compile(r"(?:M\.Ι\.|[.Ｅ]|xＳ壹贰|Ｘxs一②)+\s*$")
 
 # Whole paragraphs the site adds to some batches of books (287409, 重生之逆流十年):
 # two "share this book" lines and the book's own URL. They are never story text.

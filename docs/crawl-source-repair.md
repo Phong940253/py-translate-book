@@ -422,3 +422,48 @@ Kết quả: `重回海岛悠然人生` 308 chương / **1 465 085** chữ (305 
 + 番外·十年 + 完结感言); `贫道要考大学` 440 chương / **1 665 666** chữ (đang
 连载, tới 第440章). Cả hai: không cặp chương nào mở đầu trùng nhau, không hai
 chương trùng thân, không rác site, không đoạn nào còn dính tiêu đề.
+
+## 12. Sách dài nhất từ xszj: `我和软萌女友的恋爱日常` (bid 65837, 1338 chương)
+
+### 12a. Trang tác giả là chỗ tìm listing đúng (listing đầu có thể chỉ 10 chương)
+
+`/z/<tên tác giả>` (佛系和尚) liệt kê **hai** listing của cùng sách:
+`b/39723` chỉ có **10 chương** và `b/65837` (tiêu đề `叶凡宁希`) đủ **1338**
+(1→1338 liền mạch, không trùng tiêu đề). Crawl listing đủ rồi đặt lại tên:
+
+```bash
+$PY -m crawler.crawl --source xszj --bid 65837 --title 我和软萌女友的恋爱日常 --delay 1.5
+# 1338 chương, ~3 006 000 chữ, 75 phút
+```
+
+### 12b. Watermark quảng cáo **dán vào cuối đoạn** (1 110 lần)
+
+Book này có hai tag luân phiên: `xＳ壹贰` (572 lần) và `Ｘxs一②` (538 lần), luôn
+nằm ở **cuối** đoạn, dính liền câu: `这会儿不是正在考试吗？xＳ壹贰`. Chúng là chữ
+thật của site, không phải của truyện. Đã thêm vào `_WATERMARK_RE` của
+`crawler/xszj.py`; **chỉ khớp cả tag ở cuối câu** nên chữ thật `xs弹道`
+(hypersonic) vẫn nguyên.
+
+### 12c. Tiêu đề chương mang **số cũ** (2 chương)
+
+`raw/1186.txt` mở đầu bằng `第1183章叶学长，你不是人啊！` trong khi tiêu đề chương
+là `第1186章 …` (site sửa số nhưng quên heading). `drop_heading_paragraphs` nay bỏ
+cả đoạn mà **bỏ số của chính nó** rồi mới khớp với tiêu đề (không có số).
+
+### 12d. Hai bản của cùng một sách — biết mình đang có bản nào
+
+`xszj` giữ bản **起点/纵横**: chương 1 mở bằng
+`人生在世，最重要的是什么？钱？权？…亲人，爱人——` rồi mới vào cảnh bệnh viện.
+Bản **七猫** (`qimao.com/shuku/214789`) và các mirror phồn thể (`timotxt.com`) đã
+được biên tập lại: chương 1 vào thẳng `帝都，中心医院。` (93 đoạn thay vì 118), lời
+thoại khác. Từ **chương 5 trở đi hai bản trùng nhau** (chương 5: 122/123 đoạn
+cùng độ dài, chương 10: 100/102; tổng chữ lệch < 0,5 %).
+
+Vì thế: muốn kiểm chứng bằng mirror khác thì so **tổng số chữ mỗi chương + offset
+tích luỹ** (lệch 0–43 chữ trên chương 2 000–2 800 chữ là bình thường do mirror chia
+đoạn khác và thay chữ bằng PUA), đừng đòi khớp từng đoạn — và **đừng** dùng chương
+1–3 để kết luận "nguồn sai".
+
+Kết quả: 1338 chương, **3 005 772** chữ (七猫 ghi 300万字), không watermark, không
+cặp chương trùng mở đầu, không hai chương trùng thân, không đoạn nào còn dính
+tiêu đề.

@@ -129,8 +129,18 @@ def drop_heading_paragraphs(title, paras):
     if without_numbering(title) != title:
         forms.add(_heading_key(_NUMBER_ONLY_RE.search(title).group(0)))
     forms.discard("")
-    while paras and _heading_key(paras[0]) in forms:
-        paras = paras[1:]
+    while paras:
+        key = _heading_key(paras[0])
+        if key in forms:
+            paras = paras[1:]
+            continue
+        # a heading that arrived with *stale* numbering in front of it:
+        # "第1183章叶学长，你不是人啊！" above the title "第1186章 叶学长，你不是人啊！"
+        inner = _heading_key(without_numbering(paras[0]))
+        if inner and inner != key and inner in forms:
+            paras = paras[1:]
+            continue
+        break
     return paras
 
 
