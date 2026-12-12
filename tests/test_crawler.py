@@ -513,6 +513,27 @@ class TestDropHeadingParagraphs(unittest.TestCase):
             ["这话听的颜池醋心里一紧。"],
         )
 
+    def test_a_heading_split_over_two_paragraphs_is_dropped(self):
+        # book 443442 (贫道要考大学): <h1> arrives as "第78章" and then the
+        # rest of the title on its own line.
+        self.assertEqual(
+            crawl_cli.drop_heading_paragraphs(
+                "第78章 901家庭大合影", ["第78章", "901家庭大合影", "正文开始。"]
+            ),
+            ["正文开始。"],
+        )
+
+    def test_a_title_variant_with_a_star_still_counts(self):
+        # "第202章 班长和小知了4100米之战" over a body heading
+        # "第202章 班长和小知了4*100米之战"
+        self.assertEqual(
+            crawl_cli.drop_heading_paragraphs(
+                "第202章 班长和小知了4100米之战",
+                ["第202章 班长和小知了4*100米之战", "在陈拾安的一拖三下。"],
+            ),
+            ["在陈拾安的一拖三下。"],
+        )
+
     def test_story_text_that_merely_starts_like_the_heading_is_kept(self):
         paras = ["“六一书单推荐”这个标题是他起的，其实内容是别的东西。"]
         self.assertEqual(crawl_cli.drop_heading_paragraphs("第419章 六一书单推荐", paras), paras)
@@ -540,6 +561,17 @@ class TestStripGluedTitle(unittest.TestCase):
         # heading must survive whole
         paras2 = ["“你别问这个了！”陈闻摆了摆手，转身就走。"]
         self.assertEqual(crawl_cli.strip_glued_title("第7章 你别问这个了", paras2), paras2)
+
+    def test_the_heading_without_its_numbering_is_split_off(self):
+        # book 443442: <h1> "第79章 知知拍了拍你" over a body starting
+        # "知知拍了拍你 人果然不能一直闷在屋子里。"
+        self.assertEqual(
+            crawl_cli.strip_glued_title(
+                "第79章 知知拍了拍你",
+                ["知知拍了拍你 人果然不能一直闷在屋子里。", "下一段。"],
+            ),
+            ["人果然不能一直闷在屋子里。", "下一段。"],
+        )
 
     def test_a_heading_with_nothing_left_after_it_is_left_to_the_caller(self):
         paras = ["第50章 晚饭抢鸡腿", "下一段。"]

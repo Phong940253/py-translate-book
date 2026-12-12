@@ -357,3 +357,68 @@ Kết quả cuối: 438 chương, **1 703 055** chữ, không chương nào mở
 trước, không hai chương nào trùng thân, không rác site, không đoạn nào còn dính
 tiêu đề. 25 chương kết thúc bằng câu không có dấu câu — đều là ghi chú tác giả
 (`【扑街日记】`, `【米狐游工作室】`, dòng推书), không phải chương bị cắt.
+
+## 11. Hai sách nữa từ xszj: `重回海岛悠然人生` (399507) và `贫道要考大学` (443442)
+
+### 11a. Sách có **nhiều listing** trên xszj — listing chính có thể thiếu nửa sách
+
+`重回海岛悠然人生` có hai listing: `b/390985` (180 mục, dừng ở 第188章) và
+`b/399507` với tiêu đề `重回海岛悠然人生笔趣阁` (đủ 305 chương). Trang listing
+chính tự cảnh báo: *"因同一小说有多个标题，章节不全可查看其同名小说最新章节"*.
+Vì thế **đếm chương trước khi crawl**: đối chiếu với QQ阅读/完结状态, thiếu là
+đổi bid ngay. Crawl listing clone rồi đặt lại tên sách:
+
+```bash
+$PY -m crawler.crawl --source xszj --bid 399507 --title 重回海岛悠然人生 --delay 1.5
+```
+
+### 11b. Đuôi sách thiếu (番外/完结感言) — qiumotxt
+
+Listing clone dừng ở `第305章 一生都给你`; sách còn `第306章 最好的我们`,
+`第307章 番外·十年`, `完结感言`. `qiumotxt.com` có đủ, chữ giản thể, sạch:
+`/book/106542/<cid>.html` (`3008121`, `3008373`, `3008374`), chương dài bị chia
+trang `_2`, `_3`… và **mỗi trang kết thúc bằng "本章节未完，请点击下一页继续阅读。"**
+— đó là dấu hiệu phải lấy trang tiếp, không phải chữ của truyện. Rác cần bỏ:
+`尊贵特权，7天免广告…` (dòng đầu) và `喜欢…请大家收藏：(qiumotxt.com)…` (dòng cuối).
+
+Ghi thẳng vào `raw/0306.txt`…`raw/0308.txt` (**đúng tên 4 chữ số**, không phải
+`306.txt` — sai tên thì `--rebuild-only` bỏ qua và EPUB thiếu chương mà không báo),
+thêm 3 mục vào `chapters.json` + `progress.json`, rồi `--rebuild-only`.
+
+### 11c. xszj đăng trùng chương và bỏ hẳn 2 chương (贫道要考大学)
+
+TOC `b/443442` có **4 mục cho 2 chương**: `173, 174, 173, 174` (cùng nội dung,
+cid khác), và **thiếu hẳn** `第175章 婉音姐才是铁人` + `第176章 排名` — nhảy từ
+174 sang 177. Cách phát hiện (đừng tin "TOC đủ số"): so tiêu đề theo số chương và
+so **dãy độ dài đoạn** của từng mục với một mirror khác; mục trùng lộ ra ngay
+(2 cặp khớp 99–100 %), và số chương thiếu lộ ra ở chỗ offset nhảy.
+
+Sửa: lấy 2 chương thiếu từ `cn.ttkan.co`
+(`/novel/pagea/pindaoyaokaodaxue-zhuanjiaowenzhu_<số>.html`) — trang này có
+gatekeeper JS, `requests` nhận **403 challenge** và `chrome --headless
+--dump-dom` chỉ trả trang "正在验证浏览器"; phải dùng **Playwright thật**
+(`frontend/node_modules/playwright`, `waitForFunction` chờ `#content` dài >
+500 ký tự rồi `innerText`). Bỏ 3 dòng footer `章节报错` / `分享给朋友：` /
+`Twitter LINE WhatsApp Email`.
+
+### 11d. `<h1>` tách thành **hai** đoạn, hoặc lệch dấu
+
+Book này có 18 chương mà body mở đầu bằng `"第78章"` rồi `"901家庭大合影"` (tiêu
+đề bị chẻ đôi), và vài chương lệch dấu so với tiêu đề
+(`4*100米` vs `4100米`, `也曾并肩……加油过` vs `也曾并肩加油过`). Đã xử lý trong
+`drop_heading_paragraphs` (thêm dạng "chỉ có số chương" vào tập so khớp) và
+`strip_glued_title` (thử cả dạng tiêu đề **có** và **không** số chương, bỏ qua
+thêm `*×…`).
+
+### 11e. Kiểm chứng: `czbooks.net` để so cấu trúc, `cn.ttkan.co` để so từng chữ
+
+`czbooks` là phồn thể nên **chỉ so được cấu trúc** (độ dài đoạn) và bản của họ
+đôi khi sửa dấu/chia đoạn khác ⇒ điểm khớp 60–95 %, **không đủ để kết luận hỏng**.
+Muốn so từng chữ thì dùng mirror **giản thể** qua Playwright: `贫道要考大学`
+chương 60/150/240/300 khớp **100 %** đoạn-theo-đoạn với xszj; `重回海岛悠然人生`
+6 chương ngẫu nhiên khớp 96,9–98,7 % độ dài đoạn với czbooks (cùng thứ tự).
+
+Kết quả: `重回海岛悠然人生` 308 chương / **1 465 085** chữ (305 truyện + 最好的我们
++ 番外·十年 + 完结感言); `贫道要考大学` 440 chương / **1 665 666** chữ (đang
+连载, tới 第440章). Cả hai: không cặp chương nào mở đầu trùng nhau, không hai
+chương trùng thân, không rác site, không đoạn nào còn dính tiêu đề.

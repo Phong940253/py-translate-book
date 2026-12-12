@@ -103,7 +103,10 @@ def _normalized_with_map(text):
 
 
 # characters a heading may or may not carry ("年年姐姐亲亲~" vs "年年姐姐亲亲")
-_HEADING_NOISE_RE = re.compile(r"[\s《》〈〉【】\[\]()（）:：·|—\-－_、,，.。~～？！?!\"'“”]")
+_HEADING_NOISE_RE = re.compile(r"[\s《》〈〉【】\[\]()（）:：·|—\-－_、,，.。~～…？！?!*×\"'“”]")
+
+
+_NUMBER_ONLY_RE = re.compile(r"^\s*第\s*[0-9０-９零一二三四五六七八九十百千两]+\s*[章回节]")
 
 
 def _heading_key(text):
@@ -116,10 +119,15 @@ def drop_heading_paragraphs(title, paras):
     The mirror may repeat the heading with or without the catalogue's own
     numbering: "第419章 六一书单推荐" over a body that starts with
     "六一书单推荐". Both forms are the heading, not story text.
+
+    xszj also splits the heading across two paragraphs ("第78章" and then
+    "901家庭大合影"), so the numbering on its own counts as the heading too.
     """
     if not paras:
         return paras
     forms = {_heading_key(title), _heading_key(without_numbering(title))}
+    if without_numbering(title) != title:
+        forms.add(_heading_key(_NUMBER_ONLY_RE.search(title).group(0)))
     forms.discard("")
     while paras and _heading_key(paras[0]) in forms:
         paras = paras[1:]
@@ -141,18 +149,23 @@ def strip_glued_title(title, paras):
     if not paras or not title:
         return paras
     head = paras[0]
-    title_key, _ = _normalized_with_map(title)
     head_key, positions = _normalized_with_map(head)
-    if not title_key or not head_key.startswith(title_key):
-        return paras
-    if len(head_key) - len(title_key) < 2:  # the paragraph *is* the heading
-        return paras
-    # the title's closing wrappers/spaces are not story text (they were dropped
-    # from the normalized form above, so they are still in the raw string)
-    rest = head[positions[len(title_key) - 1] + 1:].lstrip(
-        " \t\u3000:：·|—-－_、,，.。;；)）】》」"
-    ).strip()
-    return [rest] + paras[1:] if rest else paras
+    # the heading may or may not carry the catalogue's numbering on the page
+    # ("第79章 知知拍了拍你" over a body starting "知知拍了拍你 人果然…")
+    for form in (title, without_numbering(title)):
+        key, _ = _normalized_with_map(form)
+        if not key or not head_key.startswith(key):
+            continue
+        if len(head_key) - len(key) < 2:  # the paragraph *is* the heading
+            continue
+        # the title's closing wrappers/spaces are not story text (they were
+        # dropped from the normalized form, so they are still in the raw string)
+        rest = head[positions[len(key) - 1] + 1:].lstrip(
+            " \t\u3000:：·|—-－_、,，.。;；)）】》」"
+        ).strip()
+        if rest:
+            return [rest] + paras[1:]
+    return paras
 
 
 def strip_previous_chapter_overlap(prev, paras):
