@@ -13,6 +13,8 @@ import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import androidx.core.content.ContextCompat;
+
 import org.json.JSONObject;
 
 import java.io.File;
@@ -87,13 +89,11 @@ public class UpdateBridge {
             }
         };
         // Runtime registration, not the manifest: the status only ever comes back
-        // to this process, and an exported receiver would be a way in.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(statusReceiver, new IntentFilter(ACTION_STATUS),
-                    Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            context.registerReceiver(statusReceiver, new IntentFilter(ACTION_STATUS));
-        }
+        // to this process, and an exported receiver would be a way in: another app
+        // could send a "confirm" intent of its own, which this one would start.
+        // ContextCompat closes it before Android 13 too, with a signature permission.
+        ContextCompat.registerReceiver(context, statusReceiver, new IntentFilter(ACTION_STATUS),
+                ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
     void release() {
@@ -243,7 +243,8 @@ public class UpdateBridge {
             if (!resuming) {
                 have = 0;
             }
-            long total = have + http.getContentLengthLong();
+            // Not getContentLengthLong(): Android 6 does not have it.
+            long total = have + http.getContentLength();
             state("downloading", "0");
             try (InputStream in = http.getInputStream();
                  OutputStream out = new FileOutputStream(partial, resuming)) {
