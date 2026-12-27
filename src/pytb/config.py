@@ -55,10 +55,16 @@ def save_config_text(text: str, path: str | None = None) -> dict:
     for section, new_sec in new_cfg.items():
         if not isinstance(new_sec, dict):
             continue
+        if new_sec.get("api_key") != MASKED:
+            continue
         old_sec = existing.get(section)
-        if isinstance(old_sec, dict) and old_sec.get("api_key"):
-            if new_sec.get("api_key") == MASKED:
-                new_sec["api_key"] = old_sec["api_key"]
+        if not isinstance(old_sec, dict) or not old_sec.get("api_key"):
+            # A renamed section has no stored key to restore; writing the mask
+            # would replace the real key with eight asterisks.
+            raise ValueError(
+                f"{section}.api_key is masked but this section has no saved key: "
+                "enter the real key (needed after renaming a section)")
+        new_sec["api_key"] = old_sec["api_key"]
 
     if os.path.exists(path):
         shutil.copy2(path, path + ".bak")

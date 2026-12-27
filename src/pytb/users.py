@@ -15,8 +15,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -35,6 +37,15 @@ SCRYPT_P = 1
 ROLES = ("owner", "reader")
 OWNER = "owner"
 READER = "reader"
+
+#: Serialises every read-change-write of the file: two logins at once used to
+#: save over each other, and one of the sessions was gone.
+_LOCK = threading.RLock()
+_READ_TRIES = 6
+
+
+class UsersFileError(RuntimeError):
+    """The accounts file exists but cannot be read, so it must not be rewritten."""
 
 
 def users_path() -> str:
@@ -59,14 +70,27 @@ def empty() -> dict:
     return {"version": 1, "users": {}, "sessions": {}}
 
 
-def load() -> dict:
-    try:
-        with open(users_path(), "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return empty()
+def _read() -> dict:
+    """The stored accounts; only a file that does not exist is an empty store.
+
+    Windows refuses to open the file for the instant it is being swapped, so a
+    refused read is retried before it counts as a failure.
+    """
+    for attempt in range(1, _READ_TRIES + 1):
+        try:
+            with open(users_path(), "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            break
+        except FileNotFoundError:
+            return empty()
+        except ValueError as exc:
+            raise UsersFileError(f"{users_path()} is damaged: {exc}") from exc
+        except OSError as exc:
+            if attempt == _READ_TRIES:
+                raise UsersFileError(f"cannot read {users_path()}: {exc}") from exc
+            time.sleep(0.02 * attempt)
     if not isinstance(data, dict):
-        return empty()
+        raise UsersFileError(f"{users_path()} is damaged: not an object")
     if not isinstance(data.get("users"), dict):
         data["users"] = {}
     if not isinstance(data.get("sessions"), dict):
@@ -75,17 +99,38 @@ def load() -> dict:
     return data
 
 
+def load() -> dict:
+    """Accounts for *reading*: an unreadable file means nobody is logged in.
+
+    Never save what this returns. Code that writes starts from ``_read()``,
+    which fails instead of handing back an empty store: saving that one erased
+    every account.
+    """
+    try:
+        return _read()
+    except UsersFileError as exc:
+        logging.warning("Accounts: %s", exc)
+        return empty()
+
+
 def save(data: dict) -> None:
     path = users_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".part"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=1)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.part"
     try:
-        os.chmod(tmp, 0o600)
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=1)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        replace_with_retry(tmp, path)
     except OSError:
-        pass
-    replace_with_retry(tmp, path)
+        try:
+            os.remove(tmp)      # it holds password hashes: leave no copy behind
+        except OSError:
+            pass
+        raise
 
 
 def _digest(password: str, salt: bytes, n: int, r: int, p: int) -> str:
@@ -161,9 +206,6 @@ def create_user(name: str, password: str, role: str = READER) -> dict:
         raise ValueError("mật khẩu phải có ít nhất 6 ký tự")
     if role not in ROLES:
         raise ValueError("vai trò không hợp lệ")
-    data = load()
-    if find_by_name(data, name):
-        raise ValueError("tên đăng nhập đã tồn tại")
     user = {
         "id": "u_" + secrets.token_hex(4),
         "name": name,
@@ -172,48 +214,61 @@ def create_user(name: str, password: str, role: str = READER) -> dict:
         "created_at": _now(),
         "last_login": None,
     }
-    data["users"][user["id"]] = user
-    save(data)
+    with _LOCK:
+        data = _read()
+        if find_by_name(data, name):
+            raise ValueError("tên đăng nhập đã tồn tại")
+        data["users"][user["id"]] = user
+        save(data)
     return public_user(user)
 
 
-def delete_user(user_id: str) -> bool:
-    data = load()
-    user = data["users"].pop(str(user_id), None)
-    if not user:
-        return False
-    # A deleted account must not keep a working cookie behind.
+def _drop_sessions(data: dict, user_id: str) -> None:
     for token, session in list(data["sessions"].items()):
         if session.get("user") == user_id:
             del data["sessions"][token]
-    save(data)
+
+
+def delete_user(user_id: str) -> bool:
+    with _LOCK:
+        data = _read()
+        if not data["users"].pop(str(user_id), None):
+            return False
+        # A deleted account must not keep a working cookie behind.
+        _drop_sessions(data, user_id)
+        save(data)
     return True
 
 
 def set_password(user_id: str, password: str) -> bool:
     if len(password or "") < 6:
         raise ValueError("mật khẩu phải có ít nhất 6 ký tự")
-    data = load()
-    user = find_by_id(data, user_id)
-    if not user:
-        return False
-    user["pw"] = hash_password(password)
-    # Changing the password logs every other device out.
-    for token, session in list(data["sessions"].items()):
-        if session.get("user") == user_id:
-            del data["sessions"][token]
-    save(data)
+    hashed = hash_password(password)
+    with _LOCK:
+        data = _read()
+        user = find_by_id(data, user_id)
+        if not user:
+            return False
+        user["pw"] = hashed
+        # Changing the password logs every other device out.
+        _drop_sessions(data, user_id)
+        save(data)
     return True
 
 
 def authenticate(name: str, password: str) -> dict | None:
-    data = load()
-    user = find_by_name(data, name)
+    # The slow hash runs outside the lock, so one login does not hold up others.
+    user = find_by_name(_read(), name)
     if not user or not verify_password(user.get("pw") or {}, password or ""):
         return None
-    user["last_login"] = _now()
-    save(data)
-    return public_user(user)
+    with _LOCK:
+        data = _read()
+        current = find_by_id(data, user["id"])
+        if not current or current.get("pw") != user.get("pw"):
+            return None         # deleted or changed while we were hashing
+        current["last_login"] = _now()
+        save(data)
+    return public_user(current)
 
 
 def session_days() -> int:
@@ -229,18 +284,19 @@ def _session_key(token: str) -> str:
 
 def create_session(user_id: str, ua: str = "") -> str:
     token = secrets.token_urlsafe(32)
-    data = load()
     now = _now()
-    for key, session in list(data["sessions"].items()):
-        if int(session.get("expires", 0) or 0) <= now:
-            del data["sessions"][key]
-    data["sessions"][_session_key(token)] = {
-        "user": user_id,
-        "created": now,
-        "expires": now + session_days() * 86400,
-        "ua": (ua or "")[:120],
-    }
-    save(data)
+    with _LOCK:
+        data = _read()
+        for key, session in list(data["sessions"].items()):
+            if int(session.get("expires", 0) or 0) <= now:
+                del data["sessions"][key]
+        data["sessions"][_session_key(token)] = {
+            "user": user_id,
+            "created": now,
+            "expires": now + session_days() * 86400,
+            "ua": (ua or "")[:120],
+        }
+        save(data)
     return token
 
 
@@ -252,8 +308,7 @@ def session_user(token: str) -> dict | None:
     if not isinstance(session, dict):
         return None
     if int(session.get("expires", 0) or 0) <= _now():
-        data["sessions"].pop(_session_key(token), None)
-        save(data)
+        destroy_session(token)
         return None
     user = find_by_id(data, str(session.get("user")))
     return public_user(user) if user else None
@@ -262,8 +317,12 @@ def session_user(token: str) -> dict | None:
 def destroy_session(token: str) -> bool:
     if not token:
         return False
-    data = load()
-    return data["sessions"].pop(_session_key(token), None) is not None and (save(data) or True)
+    with _LOCK:
+        data = _read()
+        if data["sessions"].pop(_session_key(token), None) is None:
+            return False
+        save(data)
+    return True
 
 
 def list_users() -> list[dict]:
@@ -273,8 +332,8 @@ def list_users() -> list[dict]:
 
 def ensure_owner(name: str, password: str) -> dict:
     """Create the owner account if the file has none (first-time setup)."""
-    data = load()
-    for user in data["users"].values():
-        if user.get("role") == OWNER:
-            return public_user(user)
-    return create_user(name, password, OWNER)
+    with _LOCK:
+        for user in _read()["users"].values():
+            if user.get("role") == OWNER:
+                return public_user(user)
+        return create_user(name, password, OWNER)

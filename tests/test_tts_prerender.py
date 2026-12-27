@@ -81,7 +81,8 @@ class _FollowCase(unittest.TestCase):
 
     def _job(self, eng, doc, workers=None, finished=None, chapters=0):
         eng.start_cache(doc, "v1", 1, chapters, book="book.epub",
-                        workers=workers, follow=True, is_finished=finished)
+                        workers=workers, follow=True, is_finished=finished,
+                        loader=lambda _path: doc)
         job = eng._job
         job.poll_interval = 0.02
         job.wait_timeout = 30          # the frontier must outlive a slow test
@@ -129,7 +130,7 @@ class TestFollowPreRender(_FollowCase):
         self.assertEqual(eng.inspect_cache(doc, 2, "v1")["cached"], 0,
                          "rendered a chapter the translator had not reached")
         self.assertEqual(job.state, "running")
-        self.assertEqual(job.waiting_chapter, 2)
+        self.assertTrue(self._wait_for(lambda: job.waiting_chapter == 2))
 
         self._translate(doc, {1, 2})
         self.assertTrue(
@@ -153,7 +154,8 @@ class TestFollowPreRender(_FollowCase):
         eng, _stub, _tmp = self._engine()
         doc = self._doc({n: [TEXT % n] for n in (1, 2, 3, 4)}, ready={1, 2, 3, 4})
         eng.start_cache(doc, "v1", 2, 2, book="book.epub", workers=1,
-                        follow=True, is_finished=lambda: True)
+                        follow=True, is_finished=lambda: True,
+                        loader=lambda _path: doc)
         job = eng._job
         job.poll_interval = 0.02
         job.wait_timeout = 30

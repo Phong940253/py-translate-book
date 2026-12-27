@@ -33,6 +33,7 @@ import tempfile
 import threading
 
 from .. import paths
+from ..epub_utils import replace_with_retry
 
 PACK_VER = 1
 QUALITY_DEFAULT = 24
@@ -65,6 +66,35 @@ def pack_key(book: str, voice: str, ch, kbps: int) -> str:
     """Cache key of one pack; a new voice or quality is a different file."""
     raw = "%s|%s|%s|%s|%s" % (PACK_VER, kbps, voice or "", book or "", int(ch))
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def _source_id(info: dict) -> str:
+    """Which text and audio a pack is made from.
+
+    The key only names the chapter, so without this a chapter that was
+    translated or rendered again kept serving its old pack.
+    """
+    rows = [[int(item["i"]), item.get("h") or "", item["file"],
+             int(item.get("off") or 0), int(item.get("len") or 0)]
+            for item in info.get("items") or []]
+    return hashlib.sha1(json.dumps(rows).encode("utf-8")).hexdigest()
+
+
+def _is_current(doc: dict, info: dict) -> bool:
+    """Was this pack built from ``info``?
+
+    Packs from before ``src`` was stored are compared by their sentence timing
+    (character span and sample count), so a good one is not encoded again.
+    """
+    if doc.get("src"):
+        return doc["src"] == _source_id(info)
+
+    def shape(items) -> list:
+        return [[int(item["i"]), [list(p) for p in item.get("parts") or []]]
+                for item in items or []]
+
+    wanted = [item for item in info.get("items") or [] if int(item.get("len") or 0) > 0]
+    return shape(doc.get("items")) == shape(wanted)
 
 
 def _decode_items(info: dict) -> tuple[list, list[dict]]:
@@ -222,26 +252,31 @@ class OfflinePacks:
 
     # -- building ----------------------------------------------------------
     def build(self, book: str, voice: str, ch, kbps: int, info: dict) -> dict | None:
-        """Return this chapter's pack timing, creating the pack when missing.
+        """Return this chapter's pack timing, creating it when missing or outdated.
 
         ``info`` is the online chapter's timing (``pytb.tts.chapter_audio``), the
         only thing that knows which bundle range holds which paragraph. Returns
         ``None`` when nothing could be encoded — the caller then serves the
         online file instead of failing.
         """
-        ready = self.meta(book, voice, ch, kbps)
-        audio = self.audio_path(book, voice, ch, kbps)
-        if ready is not None and audio is not None and os.path.isfile(audio):
+        ready = self._current(book, voice, ch, kbps, info)
+        if ready is not None:
             return ready
         key = pack_key(book, voice, ch, kbps)
         with self._lock:
             gate = self._builds.setdefault(key, threading.Lock())
         with gate:
-            ready = self.meta(book, voice, ch, kbps)
-            audio = self.audio_path(book, voice, ch, kbps)
-            if ready is not None and audio is not None and os.path.isfile(audio):
+            ready = self._current(book, voice, ch, kbps, info)
+            if ready is not None:
                 return ready
             return self._build_locked(book, voice, ch, kbps, info)
+
+    def _current(self, book: str, voice: str, ch, kbps: int, info: dict) -> dict | None:
+        """The stored pack's timing when it still matches ``info``."""
+        doc = self.meta(book, voice, ch, kbps)
+        if doc is None or not self.has(book, voice, ch, kbps):
+            return None
+        return doc if _is_current(doc, info) else None
 
     def _build_locked(self, book: str, voice: str, ch, kbps: int, info: dict) -> dict | None:
         """Encode one pack from ``info``; caller already holds the chapter gate."""
@@ -272,7 +307,12 @@ class OfflinePacks:
                 codec, ext = "mp3", _MP3_EXT
             else:
                 return None
-            os.replace(scratch[0] if ext == _OGG_EXT else scratch[1], base + ext)
+            replace_with_retry(scratch[0] if ext == _OGG_EXT else scratch[1], base + ext)
+            # A rebuild may use the other encoder; ``audio_path`` would go on
+            # finding the outdated file.
+            other = base + (_MP3_EXT if ext == _OGG_EXT else _OGG_EXT)
+            if os.path.isfile(other):
+                os.remove(other)
         finally:
             for path in [wav] + scratch:
                 try:
@@ -293,6 +333,7 @@ class OfflinePacks:
             "bytes": os.path.getsize(base + ext),
             "total": round(_total_seconds(timing), 3),
             "exact": True,
+            "src": _source_id(info),
             "items": timing,
         }
         _save_json(base + _META_EXT, doc)
@@ -359,7 +400,7 @@ def _save_json(path: str, doc: dict) -> None:
     part = path + _PART_EXT
     with open(part, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False)
-    os.replace(part, path)
+    replace_with_retry(part, path)
 
 
 #: Built lazily: importing the module must stay cheap (``pytb`` never imports Flask).

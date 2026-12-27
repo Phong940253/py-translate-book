@@ -10,7 +10,7 @@ import threading
 import time
 from collections import OrderedDict
 
-from ..checkpoint import checkpoint_info
+from ..checkpoint import chapter_done, checkpoint_info
 from .voices import PREFERRED_VOICE, CustomVoiceMixin
 from .cache import (
     TTSChapterCache,
@@ -200,8 +200,10 @@ class TTSEngine(CustomVoiceMixin):
         if size > _CACHE_MAX_BYTES // 4:   # one giant item must not evict all
             return
         with self._cache_lock:
+            replaced = self._cache.pop(key, None)
+            if replaced is not None:     # two threads rendered the same piece
+                self._cache_bytes -= replaced[2]
             self._cache[key] = (wav, segs, size)
-            self._cache.move_to_end(key)
             self._cache_bytes += size
             while self._cache and (
                 len(self._cache) > _CACHE_MAX_ENTRIES
@@ -458,7 +460,8 @@ class TTSEngine(CustomVoiceMixin):
 
     def start_cache(self, doc, voice, ch_from: int, chapters: int,
                     book: str = "", workers: int | None = None,
-                    follow: bool = False, is_finished=None) -> dict:
+                    follow: bool = False, is_finished=None,
+                    loader=None) -> dict:
         """Start the background pre-render job; returns its first status.
 
         The range is accepted as asked — nothing is validated up front. While
@@ -470,11 +473,17 @@ class TTSEngine(CustomVoiceMixin):
         ``chapters=0`` means "to the end of the book", the engine count is
         fixed, and chapters are queued as the translator finishes them.
 
+        ``loader(path)`` re-opens the book (``webui.reader.load_book``; this
+        package must not import the web layer). A job that waits for chapters
+        needs it: ``doc`` keeps the text it had when it was parsed.
+
         Raises RuntimeError while the model is not ready, ValueError when the
         disk cache is disabled or another job is already running.
         """
         if self.disk is None:
             raise ValueError("disk cache disabled")
+        if follow and loader is None:
+            raise ValueError("a follow job needs a loader to see new chapters")
         with self._job_lock:
             job = self._job
             if job is not None and job.state == "running":
@@ -483,7 +492,7 @@ class TTSEngine(CustomVoiceMixin):
             self._session(voice)          # RuntimeError while not ready
             job = TTSCacheJob(self, doc, voice, ch_from, chapters,
                               book=book, workers=workers, follow=follow,
-                              is_finished=is_finished)
+                              is_finished=is_finished, loader=loader)
             self._job = job
         threading.Thread(target=job.run, name="tts-cache", daemon=True).start()
         return job.status()
@@ -614,7 +623,7 @@ class TTSCacheJob:
 
     def __init__(self, engine, doc, voice, ch_from: int, chapters: int,
                  book: str = "", workers: int | None = None,
-                 follow: bool = False, is_finished=None):
+                 follow: bool = False, is_finished=None, loader=None):
         """*workers*: ``None`` = the engine default, ``0`` = auto-scale,
         ``n`` = exactly ``n`` engine instances.
 
@@ -631,6 +640,7 @@ class TTSCacheJob:
         self.book = book or os.path.basename(getattr(doc, "path", "") or "")
         self.follow = bool(follow)
         self.is_finished = is_finished
+        self.loader = loader
         self.ch_from = ch_from
         if self.follow and not chapters:
             chapters = max(1, len(getattr(doc, "chapters", []) or []) - ch_from + 1)
@@ -773,8 +783,7 @@ class TTSCacheJob:
                 self._next_ch = batch[-1] + 1
                 with self._plock:
                     self.waiting_chapter = None
-            if tasks:
-                if not self._render_tasks(eng, tasks):
+                if tasks and not self._render_tasks(eng, tasks):
                     self.state = "stopped"
                     return
                 with self._plock:
@@ -871,30 +880,29 @@ class TTSCacheJob:
         """True when chapter ``ch`` can never be translated any more.
 
         In follow mode the translation job is this process's own run, so its
-        "finished" flag is authoritative; otherwise the checkpoint decides (no
-        job ever wrote the book, or the finished job stopped before this
-        chapter). A chapter that stays untranslated while nothing moves for
-        ``wait_timeout`` seconds is given up on as well.
+        "finished" flag is authoritative; without one the checkpoint decides (no
+        job ever wrote the book, or the finished job left this chapter out). A
+        chapter for which nothing moves for ``wait_timeout`` s is given up too.
         """
+        # Read the flag first: the last chapter may land right before it is set.
+        over = self.is_finished is not None and self.is_finished()
         self._reload_doc()
         if self._chapter_is_ready(ch):
             return False
-        if self.is_finished is not None:
-            try:
-                if self.is_finished():
-                    return True
-            except Exception:  # noqa: BLE001 — a broken callback must not stall
-                pass
         info = checkpoint_info(getattr(self.doc, "path", ""))
         now = time.time()
-        hint = None if info is None else info["last_completed"]
+        hint = None if info is None else info["done_ranges"]
         if hint != self._frontier_hint:
             self._frontier_hint, self._frontier_moved = hint, now
-        if info is None:
+        if over or (self.is_finished is None and self._no_checkpoint()):
             return True
-        if info["completed"] and hint < ch:
+        if info and info["completed"] and not chapter_done(info, ch):
             return True
         return now - self._frontier_moved > self.wait_timeout
+
+    def _no_checkpoint(self) -> bool:
+        # The file, not a failed read: Windows refuses one during a swap.
+        return not os.path.exists(f"{getattr(self.doc, 'path', '')}.checkpoint.json")
 
     def _skip_chapter(self, ch) -> None:
         """Count an unreachable chapter as done and shrink the estimate."""
@@ -911,31 +919,37 @@ class TTSCacheJob:
                      "— skipped", ch)
 
     def _chapter_is_ready(self, ch) -> bool:
-        """True when chapter ``ch`` can be rendered from a translation."""
+        """True when ``ch`` is translated and ``self.doc`` holds that text.
+
+        Follow mode trusts the checkpoint alone: judging by the text calls every
+        chapter of an English source "translated". The re-open comes after the
+        check, because the book is written before the checkpoint; a parse from
+        before that would voice the source text.
+        """
+        if self.follow and not chapter_done(
+                checkpoint_info(getattr(self.doc, "path", "")), ch):
+            return False
         ready = getattr(self.doc, "chapter_ready", None)
-        if ready is None:                     # test doubles without the check
-            return True
-        try:
-            return bool(ready(ch))
+        try:                                  # test doubles have no check
+            done = ready is None or bool(ready(ch))
         except Exception:  # noqa: BLE001 — an unreadable chapter is not ready
             return False
+        return done and self._reload_doc()
 
-    def _reload_doc(self) -> None:
-        """Re-open the book so a chapter written since the last check counts.
+    def _reload_doc(self) -> bool:
+        """Re-open the book (cheap: ``load_book`` caches by path + mtime).
 
-        ``load_book`` caches by path+mtime, so this is a re-parse only when the
-        translation job rewrote the file.
+        False when it cannot be read right now, e.g. in the middle of a swap.
+        Without a loader the caller's ``doc`` is all there is.
         """
-        loader = globals().get("load_book")
         path = getattr(self.doc, "path", "")
-        if loader is None or not path:
-            return
+        if self.loader is None or not path:
+            return True
         try:
-            doc = loader(path)
-        except Exception:  # noqa: BLE001 — keep the current parse on a bad file
-            return
-        if doc is not None:
-            self.doc = doc
+            self.doc = self.loader(path) or self.doc
+        except Exception:  # noqa: BLE001 — a bad file is retried on the next poll
+            return False
+        return True
 
     def _wait_for_translation(self, ch) -> bool:
         """Poll until chapter ``ch`` has a translation; False when it won't.
@@ -946,17 +960,19 @@ class TTSCacheJob:
         arrive any more — no checkpoint at all, the finished job never covered
         this chapter, or nothing has changed for ``wait_timeout`` seconds.
         """
-        started = time.time()
-        last_hint, last_change = None, started
+        if self.loader is None:
+            logging.warning("TTS pre-render: no loader, so chapter %d can only be "
+                            "seen if the open book object changes", ch)
+        last_hint, last_change = None, time.time()
         while not self._stop.is_set():
             self._reload_doc()
             if self._chapter_is_ready(ch):
                 return True
             info = checkpoint_info(getattr(self.doc, "path", ""))
             now = time.time()
-            if info is None:
+            if self._no_checkpoint():
                 return False                  # no job ever wrote this book
-            hint = info["last_completed"]
+            hint = info and info["done_ranges"]
             if hint != last_hint:
                 last_hint, last_change = hint, now
             elif now - last_change > self.wait_timeout:
@@ -964,7 +980,7 @@ class TTSCacheJob:
                     "TTS pre-render: chapter %d still untranslated after %d s "
                     "without progress — skipped", ch, int(self.wait_timeout))
                 return False
-            if info["completed"] and hint < ch:
+            if info and info["completed"] and not chapter_done(info, ch):
                 return False                  # the job ended and never got here
             time.sleep(self.poll_interval)
         return False

@@ -6,6 +6,7 @@ deletes and listings never walk the 20 GB store."""
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -13,6 +14,7 @@ import struct
 import threading
 import time
 
+from ..epub_utils import replace_with_retry
 from .split import (
     MAX_TEXT,
     _CHUNK_CHARS,
@@ -86,6 +88,18 @@ CREATE TABLE IF NOT EXISTS total(
 );
 INSERT OR IGNORE INTO total(id, files, bytes) VALUES(1, 0, 0);
 """
+
+#: SQLite conditions that say nothing about the file's content. They share the
+#: ``DatabaseError`` base with real corruption, and dropping the manifest for a
+#: lock deleted it under the process that held the lock.
+_TRANSIENT_DB = ("locked", "busy", "unable to open", "disk", "readonly", "full")
+
+
+def _is_transient(exc: sqlite3.Error) -> bool:
+    text = str(exc).lower()
+    return (isinstance(exc, sqlite3.OperationalError)
+            and any(word in text for word in _TRANSIENT_DB))
+
 
 def _annotate_durations(items, paths) -> bool:
     """Give every item its exact playing time, and say whether all of them got it.
@@ -178,11 +192,15 @@ class TTSChapterCache:
             pass
         db = sqlite3.connect(self._db_path, timeout=_DB_TIMEOUT,
                              check_same_thread=False)
-        db.execute("PRAGMA journal_mode=WAL")
-        db.execute("PRAGMA synchronous=NORMAL")
-        db.execute(f"PRAGMA busy_timeout={int(_DB_TIMEOUT * 1000)}")
-        db.executescript(_DB_SQL)
-        db.commit()
+        try:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute(f"PRAGMA busy_timeout={int(_DB_TIMEOUT * 1000)}")
+            db.executescript(_DB_SQL)
+            db.commit()
+        except sqlite3.Error:
+            db.close()      # an open handle would block replacing a bad file
+            raise
         self._db = db
         return db
 
@@ -194,7 +212,9 @@ class TTSChapterCache:
             db = self._connect_locked()
             row = self._db.execute(
                 "SELECT value FROM meta WHERE key = 'schema'").fetchone()
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
+            if _is_transient(exc):
+                raise           # another process is busy with a healthy file
             # A torn/corrupt manifest is disposable: the bundles and their
             # JSON indexes are the truth, so rebuild from them.
             self._drop_db_locked()
@@ -572,42 +592,26 @@ class TTSChapterCache:
             parts_doc = [[int(s), int(e), int(np.asarray(x).size)]
                          for (_p, s, e), x in zip(pieces, samples)]
             try:
-                existed_audio = os.path.isfile(audio_path)
-                try:
-                    index_before = os.path.getsize(index_path)
-                except OSError:
-                    index_before = 0
-                os.makedirs(os.path.dirname(base), exist_ok=True)
-                off = os.path.getsize(audio_path) if existed_audio else 0
-                with open(audio_path, "ab") as fh:
-                    fh.write(blob)
-                entry = {
-                    "off": off,
-                    "len": len(blob),
-                    # Written by the duplicate-guard path. The loader prefers a
-                    # repaired copy over an older, unmarked entry for the same
-                    # content in another chapter.
-                    "ok": 1,
-                    "parts": parts_doc,
-                }
-                doc = None
-                try:
-                    with open(index_path, encoding="utf-8") as fh:
-                        doc = json.load(fh)
-                    if not isinstance(doc, dict) or doc.get("v") != _CACHE_VER:
-                        doc = None
-                except (OSError, ValueError):
-                    doc = None
-                if doc is None:
-                    doc = {"v": _CACHE_VER, "voice": voice, "book": book,
-                           "ch": int(ch), "sr": int(sr), "items": {}}
-                doc.setdefault("items", {})[h] = entry
-                tmp = index_path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(doc, fh, separators=(",", ":"))
-                os.replace(tmp, index_path)
-                index_after = os.path.getsize(index_path)
+                # The web server and a job's worker both write bundles, and
+                # ``self._lock`` only covers one process. SQLite's write lock
+                # covers both: without it two appends recorded the same offset
+                # and the JSON index lost entries.
+                self._db.execute("BEGIN IMMEDIATE")
+                if self._db.execute(
+                        "SELECT 1 FROM para WHERE voice = ? AND hash = ?",
+                        (voice, h)).fetchone() is not None:
+                    self._db.rollback()
+                    return False                # the other process was faster
+            except sqlite3.Error:
+                return False
+            try:
+                entry, existed_audio, index_before, index_after = _append_bundle(
+                    audio_path, index_path, blob, h, parts_doc,
+                    {"v": _CACHE_VER, "voice": voice, "book": book,
+                     "ch": int(ch), "sr": int(sr), "items": {}})
+                off = entry["off"]
             except (OSError, ValueError, TypeError):
+                self._db.rollback()
                 return False
 
             # Manifest: one transaction per paragraph.
@@ -673,14 +677,16 @@ class TTSChapterCache:
             if row is None or not self._bundle_present_locked(row[0]):
                 return None
             rows = {}
+            hashes = {}
             for index, text in pairs:
                 if not text:
                     continue
+                hashes[index] = self._para_hash(text)
                 hit = self._db.execute(
                     "SELECT c.audio, p.off, p.len, p.parts, c.sr"
                     " FROM para AS p JOIN chapter AS c ON c.id = p.chap"
                     " WHERE p.voice = ? AND p.hash = ?",
-                    (voice or "", self._para_hash(text)),
+                    (voice or "", hashes[index]),
                 ).fetchone()
                 if hit is not None:
                     rows[index] = hit
@@ -700,7 +706,7 @@ class TTSChapterCache:
                 continue
             audio_rel, off, length, _parts, row_sr = hit
             sr = sr or float(row_sr or _SAMPLE_RATE)
-            items.append({"i": index, "file": audio_rel,
+            items.append({"i": index, "file": audio_rel, "h": hashes[index],
                           "off": int(off or 0), "len": int(length or 0),
                           "parts": [list(p) for p in pieces]})
         if missing:
@@ -775,6 +781,7 @@ class TTSChapterCache:
         voice = voice or ""
         with self._lock:
             self._ensure_ready_locked()
+            self._db.execute("BEGIN IMMEDIATE")     # keep other processes' appends out
             row = self._db.execute(
                 "SELECT id, audio FROM chapter"
                 " WHERE book = ? AND voice = ? AND ch = ? AND ver = ?",
@@ -827,6 +834,7 @@ class TTSChapterCache:
         lo, hi = sorted((int(ch_from), int(ch_to)))
         with self._lock:
             self._ensure_ready_locked()
+            self._db.execute("BEGIN IMMEDIATE")     # keep other processes' appends out
             rows = self._db.execute(
                 "SELECT audio FROM chapter"
                 " WHERE book = ? AND voice = ? AND ver = ?"
@@ -886,6 +894,7 @@ class TTSChapterCache:
         with self._lock:
             self._ensure_ready_locked()
             self._present.clear()
+            self._db.execute("BEGIN IMMEDIATE")     # keep other processes' appends out
             try:
                 for dirpath, _dirs, names in os.walk(self.root):
                     for name in names:
@@ -906,6 +915,41 @@ class TTSChapterCache:
                 except sqlite3.Error:
                     pass
         return self.stats()
+
+def _append_bundle(audio_path: str, index_path: str, blob: bytes, key: str,
+                   parts: list, fresh: dict) -> tuple:
+    """Append one paragraph to a bundle and file it in the JSON index.
+
+    ``fresh`` is the index document of a chapter that has none yet. Returns
+    ``(entry, audio existed, index bytes before, index bytes after)``. The
+    caller holds the manifest's write lock.
+    """
+    existed_audio = os.path.isfile(audio_path)
+    try:
+        index_before = os.path.getsize(index_path)
+    except OSError:
+        index_before = 0
+    os.makedirs(os.path.dirname(audio_path), exist_ok=True)
+    with open(audio_path, "ab") as fh:
+        off = fh.seek(0, os.SEEK_END)
+        fh.write(blob)
+    # "ok": written by the duplicate-guard path. The loader prefers a repaired
+    # copy over an older, unmarked entry for the same content in another chapter.
+    entry = {"off": off, "len": len(blob), "ok": 1, "parts": parts}
+    try:
+        with open(index_path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict) or doc.get("v") != _CACHE_VER:
+            doc = fresh
+    except (OSError, ValueError):
+        doc = fresh
+    doc.setdefault("items", {})[key] = entry
+    tmp = index_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, separators=(",", ":"))
+    # Few tries: the manifest's write lock is held meanwhile.
+    replace_with_retry(tmp, index_path, tries=4)
+    return entry, existed_audio, index_before, os.path.getsize(index_path)
 
 def _pack_parts(parts) -> bytes:
     """Pack ``[[start, end, frames], …]`` as little-endian u32 triplets."""

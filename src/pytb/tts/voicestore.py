@@ -18,10 +18,12 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 import unicodedata
 
 from .. import paths
+from ..epub_utils import replace_with_retry
 
 MANIFEST_NAME = "voices.json"
 REF_NAME = "ref.wav"
@@ -34,6 +36,9 @@ MAX_BYTES = 25 * 1024 * 1024
 LABEL_MAX = 40
 _SLUG_MAX = 20
 _ID_RE = re.compile(r"^custom-[a-z0-9-]{1,24}-[0-9a-f]{8}$")
+
+#: One manifest change at a time (enrolling takes seconds, so two uploads overlap).
+_LOCK = threading.RLock()
 
 
 class VoiceError(ValueError):
@@ -53,16 +58,37 @@ def _empty() -> dict:
     return {"version": MANIFEST_VERSION, "voices": {}}
 
 
-def _load_manifest() -> dict:
-    try:
-        with open(manifest_path(), encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return _empty()
+def _read_manifest() -> dict:
+    """The stored voices. Raises unless the file is readable or simply absent.
+
+    Changes start from here: taking a failed read for "no voices yet" and
+    saving that would drop every voice from the list.
+    """
+    for attempt in range(1, 6):
+        try:
+            with open(manifest_path(), encoding="utf-8") as handle:
+                data = json.load(handle)
+            break
+        except FileNotFoundError:
+            return _empty()
+        except ValueError as exc:
+            raise VoiceError("Danh sách giọng (voices.json) bị hỏng.") from exc
+        except OSError as exc:      # Windows: caught while the file is swapped
+            if attempt == 5:
+                raise VoiceError("Không đọc được danh sách giọng, hãy thử lại.") from exc
+            time.sleep(0.02 * attempt)
     if not isinstance(data, dict) or not isinstance(data.get("voices"), dict):
-        return _empty()
+        raise VoiceError("Danh sách giọng (voices.json) bị hỏng.")
     data.setdefault("version", MANIFEST_VERSION)
     return data
+
+
+def _load_manifest() -> dict:
+    """For listing only: an unreadable manifest shows no voices."""
+    try:
+        return _read_manifest()
+    except VoiceError:
+        return _empty()
 
 
 def _save_manifest(data: dict) -> None:
@@ -71,7 +97,7 @@ def _save_manifest(data: dict) -> None:
     tmp = f"{path}.part"
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=1)
-    os.replace(tmp, path)      # atomic: a crash never leaves half a manifest
+    replace_with_retry(tmp, path)      # atomic: a crash never leaves half a manifest
 
 
 def _clean_label(label: str) -> str:
@@ -169,7 +195,7 @@ def add_voice(label: str, payload: bytes, enroll, unenroll=None) -> dict:
     digest = hashlib.blake2b(wav, digest_size=4).hexdigest()
     voice_id = f"custom-{_slug(clean)}-{digest}"
 
-    data = _load_manifest()
+    _read_manifest()        # refuse before the slow enrolment, not after it
     entry = {
         "label": clean,
         "wav": REF_NAME,
@@ -180,6 +206,7 @@ def add_voice(label: str, payload: bytes, enroll, unenroll=None) -> dict:
     }
     root = voices_dir()
     folder = os.path.join(root, voice_id)
+    is_new = not os.path.isdir(folder)
     os.makedirs(folder, exist_ok=True)
     target = os.path.join(folder, REF_NAME)
     if not (os.path.isfile(target) and os.path.getsize(target) == len(wav)):
@@ -190,11 +217,19 @@ def add_voice(label: str, payload: bytes, enroll, unenroll=None) -> dict:
     try:
         enroll(voice_id, target)
     except (RuntimeError, ValueError, OSError) as exc:   # model rejected the clip
-        shutil.rmtree(folder, ignore_errors=True)
+        if is_new:      # re-adding a stored clip must not delete it on failure
+            shutil.rmtree(folder, ignore_errors=True)
         raise VoiceError(f"Không tạo được giọng từ đoạn thu này: {exc}") from exc
 
-    replaced = [vid for vid, item in data["voices"].items()
-                if vid != voice_id and item.get("label") == clean]
+    with _LOCK:
+        data = _read_manifest()
+        replaced = [vid for vid, item in data["voices"].items()
+                    if vid != voice_id and item.get("label") == clean]
+        for old in replaced:
+            data["voices"].pop(old, None)
+        data["voices"][voice_id] = entry
+        data["version"] = MANIFEST_VERSION
+        _save_manifest(data)
     for old in replaced:
         if unenroll is not None:
             try:
@@ -202,24 +237,19 @@ def add_voice(label: str, payload: bytes, enroll, unenroll=None) -> dict:
             except (KeyError, ValueError, RuntimeError):
                 pass
         shutil.rmtree(os.path.join(root, old), ignore_errors=True)
-        data["voices"].pop(old, None)
-
-    data["voices"][voice_id] = entry
-    data["version"] = MANIFEST_VERSION
-    _save_manifest(data)
     return _public(voice_id, entry)
 
 
 def remove_voice(voice_id: str, unenroll=None) -> dict:
     """Forget a voice: unenrol it, delete its clip, drop it from the manifest."""
-    data = _load_manifest()
-    entry = data["voices"].get(voice_id)
-    if entry is None or not _ID_RE.match(voice_id):
-        raise VoiceError("Không tìm thấy giọng này.")
-    folder = os.path.join(voices_dir(), voice_id)
-    shutil.rmtree(folder, ignore_errors=True)
-    data["voices"].pop(voice_id, None)
-    _save_manifest(data)
+    with _LOCK:
+        data = _read_manifest()
+        entry = data["voices"].get(voice_id)
+        if entry is None or not _ID_RE.match(voice_id):
+            raise VoiceError("Không tìm thấy giọng này.")
+        data["voices"].pop(voice_id, None)
+        _save_manifest(data)
+    shutil.rmtree(os.path.join(voices_dir(), voice_id), ignore_errors=True)
     if unenroll is not None:
         try:
             unenroll(voice_id)

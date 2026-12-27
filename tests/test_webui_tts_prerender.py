@@ -251,7 +251,11 @@ class TtsPrerenderTests(WebUITestCase):
                 with gate:
                     state["now"] += 1
                     state["max"] = max(state["max"], state["now"])
-                time.sleep(0.02)
+                # Give the other instance time to join: on a busy disk the cache
+                # writes between renders outlast any short fixed render time.
+                deadline = time.time() + 0.5
+                while state["max"] < 2 and time.time() < deadline:
+                    time.sleep(0.005)
                 with gate:
                     state["now"] -= 1
                 return _fake_take(text)

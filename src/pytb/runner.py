@@ -16,6 +16,7 @@ JSON / ``.log`` files rather than in-memory objects.
 import atexit
 import logging
 import multiprocessing
+import multiprocessing.connection
 import os
 import threading
 import time
@@ -24,6 +25,7 @@ from . import paths, tts
 from .chaplog import ChapterLog
 from .logging_utils import set_text_sink
 from .job import run_translation, read_config
+from .runclaim import process_started
 from .translator import _TranslationStopped
 
 
@@ -106,10 +108,20 @@ class TtsPreRender:
         self.finished.set()
 
     def stop(self) -> None:
-        """Stop the pool and wait for its thread (engines are released)."""
+        """Release the pool: after the queue is drained, or right now.
+
+        ``signal_finished()`` means the translation succeeded, so the chapters
+        still queued are rendered first; a stop request ends that at once.
+        Without the signal (error, stop) the pool is cancelled immediately.
+        """
+        thread = self._thread
+        if self.finished.is_set() and thread is not None and thread.is_alive():
+            self.log("Translation finished; the job stays open while the TTS "
+                     "pre-render works through the chapters still queued")
+            while thread.is_alive() and not self.should_stop():
+                thread.join(timeout=1.0)
         self.finished.set()
         self.request_stop()
-        thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=30)
 
@@ -174,6 +186,7 @@ class TtsPreRender:
                 workers=self.workers,
                 follow=True,
                 is_finished=self.finished.is_set,
+                loader=reader.load_book,
             )
             while True:
                 status = tts.ENGINE.cache_status().get("job") or {}
@@ -302,6 +315,7 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
     # to make Resume answer 409 "cannot resume a running job" forever.
     try:
         job.worker_pid = os.getpid()
+        job.worker_started = process_started(job.worker_pid)
     except Exception:  # noqa: BLE001
         pass
     registry.save(job)
@@ -375,16 +389,19 @@ def _run(registry, job, params, engine=None, should_stop=None, launched=None):
         set_text_sink(None)
         chapter_log.clear()
         if prerender is not None:
-            # Nothing more will be translated: the pool drains the chapters it
-            # already has and exits on its own (a stop request ends it now).
-            prerender.signal_finished()
+            # Nothing more will be translated: after a good run the pool drains
+            # the chapters it already has (a stop request ends it now), and the record says
+            # "running" until then: Stop has to reach this process.
+            if job.status == "done":
+                prerender.signal_finished()
             prerender.stop()
         root.removeHandler(handler)
-        job.worker_pid = None
+        job.worker_pid = job.worker_started = None
         registry.save(job)
 
 
-def _run_proc(job_dir: str, job_id: str, params: dict, engine=None, launched=None):
+def _run_proc(job_dir: str, job_id: str, params: dict, engine=None, launched=None,
+              claim=None):
     """Subprocess entry point. Re-opens the registry from disk (it cannot share
     the parent's in-memory objects under spawn) and reads the cooperative stop
     flag from the persisted JSON, since ``job.stop_requested`` is not shared
@@ -399,41 +416,84 @@ def _run_proc(job_dir: str, job_id: str, params: dict, engine=None, launched=Non
     job = registry.get(job_id)
     if job is None:
         return
+    # The server claimed the run for us. If it died before we got here, another
+    # one may have started the job again: then this worker is the extra one.
+    if claim is not None and not registry.adopt_run(job_id, claim):
+        logging.warning("Job %s: another worker owns this run, not starting", job_id)
+        return
     # A run's boundary: stop requests older than this belong to a previous run.
     since = launched if launched is not None else time.time()
-    _run(
-        registry,
-        job,
-        params,
-        engine,
-        # The marker file is checked first: the worker rewrites the JSON flag
-        # with its own copy on every progress event, which used to lose a Stop
-        # pressed while a request was in flight. Only a request *after* this
-        # run started counts — a stale marker that reappears in the folder
-        # (see `paths.migrate_jobs`) used to stop every resumed job.
-        should_stop=lambda: registry.stop_requested_after(job_id, since),
-        launched=launched,
-    )
+    try:
+        _run(
+            registry,
+            job,
+            params,
+            engine,
+            # The marker file is checked first: the worker rewrites the JSON flag
+            # with its own copy on every progress event, which used to lose a Stop
+            # pressed while a request was in flight. Only a request *after* this
+            # run started counts — a stale marker that reappears in the folder
+            # (see `paths.migrate_jobs`) used to stop every resumed job.
+            should_stop=lambda: registry.stop_requested_after(job_id, since),
+            launched=launched,
+        )
+    finally:
+        registry.release_run(job_id, claim)
+
+
+class RunAlreadyClaimed(RuntimeError):
+    """Another worker (perhaps another server's) is running this job."""
+
+
+def _release_when_dead(registry, job_id: str, process, claim: str) -> None:
+    """Free the claim of a worker that was killed before it could do so itself."""
+    multiprocessing.connection.wait([process.sentinel])
+    process.join(timeout=5)
+    registry.release_run(job_id, claim)
 
 
 def start_job(registry, job, engine=None):
-    """Start a translation job. Returns the worker (Thread or Process)."""
+    """Start a translation job. Returns the worker (Thread or Process).
+
+    Uses the claim the caller took with ``registry.claim_run``, or takes one;
+    raises ``RunAlreadyClaimed`` when the job is already being run.
+    """
+    claim = registry.claim_token(job.id)
+    if claim is None:
+        if not registry.claim_run(job.id):
+            raise RunAlreadyClaimed(f"job {job.id} is already running")
+        claim = registry.claim_token(job.id)
     launched = time.time()
-    if _USE_PROCESS:
-        p = multiprocessing.Process(
-            target=_run_proc,
-            args=(registry.job_dir, job.id, dict(job.params), engine, launched),
-            daemon=True,
-        )
-        p.start()
-        _PROCS[job.id] = p
-        return p
-    t = threading.Thread(
-        target=_run,
-        args=(registry, job, dict(job.params), engine),
-        kwargs={"launched": launched},
+    try:
+        if _USE_PROCESS:
+            return _start_process(registry, job, engine, launched, claim)
+        return _start_thread(registry, job, engine, launched, claim)
+    except BaseException:
+        registry.release_run(job.id, claim)
+        raise
+
+
+def _start_process(registry, job, engine, launched, claim):
+    p = multiprocessing.Process(
+        target=_run_proc,
+        args=(registry.job_dir, job.id, dict(job.params), engine, launched, claim),
         daemon=True,
     )
+    p.start()
+    _PROCS[job.id] = p
+    threading.Thread(target=_release_when_dead, args=(registry, job.id, p, claim),
+                     name="job-claim", daemon=True).start()
+    return p
+
+
+def _start_thread(registry, job, engine, launched, claim):
+    def body():
+        try:
+            _run(registry, job, dict(job.params), engine, launched=launched)
+        finally:
+            registry.release_run(job.id, claim)
+
+    t = threading.Thread(target=body, daemon=True)
     _THREADS[job.id] = t
     t.start()
     return t

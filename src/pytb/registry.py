@@ -5,7 +5,9 @@ progress, result, error) lives in ``<id>.json`` so jobs survive a server
 reload. A small per-job lock guards the in-memory log buffer.
 """
 
+import copy
 import json
+import logging
 import os
 import re
 import threading
@@ -20,6 +22,8 @@ from .diff import diff_chunk, chunk_structure
 # previous version left behind.
 from . import paths
 from .chaplog import ChapterLog
+from .epub_utils import replace_with_retry
+from .runclaim import RunClaims, pid_alive
 
 JOB_DIR = paths.job_dirs()[0]
 
@@ -31,6 +35,11 @@ MAX_EVENTS = 3000
 LOG_TAIL_LINES = 1000
 # On-disk log cap: truncate to this many newest lines when the file exceeds it.
 MAX_DISK_LOG_LINES = 4000
+
+# Swap attempts while a job is still going (~1.5 s): the next progress event
+# writes the record again, so a locked file must not stall the translation. The
+# last write of a run gets the full patience of ``replace_with_retry``.
+_LIVE_SAVE_TRIES = 6
 
 # A job id becomes a filename, so it is validated here as well as at the HTTP
 # boundary: an id of "..\\..\\package" used to make Delete remove any .json on
@@ -58,7 +67,12 @@ class Job:
         # and cleared when it ends. A second server process (or the same one
         # after a restart) uses it to tell a live run from a dead record.
         self.worker_pid = None
+        # Start time of that process: ids are reused, above all after a reboot.
+        self.worker_started = None
         self._lock = threading.Lock()
+        # Saves of one job go out one at a time: a retried swap must not land
+        # an older snapshot on top of a newer one.
+        self._save_lock = threading.Lock()
 
     def meta(self) -> dict:
         return {
@@ -71,6 +85,7 @@ class Job:
             "error": self.error,
             "stop_requested": self.stop_requested,
             "worker_pid": self.worker_pid,
+            "worker_started": self.worker_started,
         }
 
 
@@ -83,6 +98,7 @@ class JobRegistry:
             paths.migrate_jobs()
         self.jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        self._claims = RunClaims(job_dir)
         self._load_all()
 
     def _meta_path(self, jid: str) -> str:
@@ -121,13 +137,16 @@ class JobRegistry:
                 job = Job(m["id"], m.get("params", {}))
                 job.created_at = m.get("created_at", job.created_at)
                 loaded_status = m.get("status", "queued")
-                # Any job that was "running" (or still "queued") when this
-                # process last ran can no longer have a live worker thread after
-                # a restart, so it is definitively dead. Relabel it "interrupted"
-                # so the UI reflects reality instead of showing a stuck "running".
+                # A "running" or "queued" record whose worker is gone is dead:
+                # relabel it "interrupted" so the UI does not show a stuck
+                # "running". One with a live owner belongs to another server on
+                # the same folder (or to a worker that outlived its server);
+                # relabelling it invited a Resume and a second worker.
                 # (Skipped for workers started by this very process: a child
-                # re-opening the registry must not relabel its own "running" job.)
-                if self.relabel_stale and loaded_status in ("running", "queued"):
+                # re-opening the registry must not relabel its own job.)
+                if (self.relabel_stale and loaded_status in ("running", "queued")
+                        and not self._has_live_owner(m)):
+                    m["worker_pid"] = m["worker_started"] = None
                     loaded_status = "interrupted"
                 job.status = loaded_status
                 job.progress = m.get("progress", {}) or {}
@@ -138,10 +157,50 @@ class JobRegistry:
                     job.worker_pid = int(m.get("worker_pid") or 0) or None
                 except (TypeError, ValueError):
                     job.worker_pid = None
+                job.worker_started = m.get("worker_started")
                 self.jobs[job.id] = job
-                self.save(job)
+                # Only a relabelled record changed. Every worker opens the
+                # registry too, and rewriting all records there could undo what
+                # another job's worker had just saved.
+                if loaded_status != m.get("status"):
+                    self.save(job)
             except Exception:  # noqa: BLE001
                 pass
+
+    # -- run ownership -----------------------------------------------------
+    @staticmethod
+    def _worker_alive(meta: dict | None) -> bool:
+        """Does the record name a worker process that still exists?"""
+        meta = meta or {}
+        return (meta.get("status") in ("running", "queued")
+                and pid_alive(meta.get("worker_pid"), meta.get("worker_started")))
+
+    def _has_live_owner(self, meta: dict) -> bool:
+        # The claim covers the moment before a new worker has written its PID.
+        return self._worker_alive(meta) or self._claims.held(str(meta.get("id")))
+
+    def claim_run(self, jid: str) -> bool:
+        """Reserve the right to start this job; True for exactly one caller.
+
+        Holds across threads and across servers sharing the folder. After True,
+        either ``runner.start_job`` (which then releases the claim when the run
+        ends or cannot start) or ``release_run`` must follow.
+        """
+        if not valid_job_id(jid):
+            raise ValueError("invalid job id")
+        return self._claims.take(jid, lambda: self._worker_alive(self.load_meta(jid)))
+
+    def claim_token(self, jid: str) -> str | None:
+        """Token of the claim this process holds on ``jid``, if any."""
+        return self._claims.token(jid)
+
+    def adopt_run(self, jid: str, token: str) -> bool:
+        """Worker side: take over the claim its server made for it."""
+        return self._claims.adopt(jid, token)
+
+    def release_run(self, jid: str, token: str | None = None) -> None:
+        """End a claim. Safe to repeat, and never ends a later run's claim."""
+        self._claims.release(jid, token)
 
     def create(self, params: dict) -> Job:
         jid = uuid.uuid4().hex[:8]
@@ -161,11 +220,15 @@ class JobRegistry:
         Used by the SSE stream and by cross-process (subprocess) workers, which
         cannot share the parent process's in-memory Job objects.
         """
-        try:
-            with open(self._meta_path(jid), "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:  # noqa: BLE001
-            return None
+        for attempt in range(3):
+            try:
+                with open(self._meta_path(jid), "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except PermissionError:
+                time.sleep(0.02 * (attempt + 1))  # Windows: caught mid-swap
+            except Exception:  # noqa: BLE001
+                return None
+        return None
 
     def reload(self, jid: str):
         """Re-read one job's state from disk into the cached Job object.
@@ -187,6 +250,8 @@ class JobRegistry:
             job.result = meta.get("result", job.result)
             job.error = meta.get("error", job.error)
             job.stop_requested = meta.get("stop_requested", job.stop_requested)
+            job.worker_pid = meta.get("worker_pid")
+            job.worker_started = meta.get("worker_started")
         return job
 
     def all(self) -> list:
@@ -202,18 +267,31 @@ class JobRegistry:
         process died mid-write). ``os.replace`` makes the swap atomic: readers
         see either the old file or the new one.
         """
-        self._write_meta(job.id, job.meta())
+        final = job.status not in ("queued", "running")
+        with job._save_lock:
+            with job._lock:
+                meta = copy.deepcopy(job.meta())
+            self._write_meta(job.id, meta, final=final)
 
-    def _write_meta(self, jid: str, meta: dict) -> None:
+    def _write_meta(self, jid: str, meta: dict, final: bool = True) -> None:
+        """Swap the record in, waiting out a reader that holds the old one.
+
+        On Windows the replace is refused while the UI has the file open. A
+        dropped write used to leave a finished job "running" for good.
+        """
         path = self._meta_path(jid)
-        tmp = f"{path}.{os.getpid()}.tmp"
+        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
         try:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(meta, f, ensure_ascii=False, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except Exception:  # noqa: BLE001
+            if final:
+                replace_with_retry(tmp, path)
+            else:
+                replace_with_retry(tmp, path, tries=_LIVE_SAVE_TRIES)
+        except Exception as exc:  # noqa: BLE001 — a record must not stop a job
+            logging.warning("Job %s: its record could not be saved: %s", jid, exc)
             try:
                 os.remove(tmp)
             except OSError:
@@ -236,6 +314,11 @@ class JobRegistry:
 
 
     def request_stop(self, job: Job) -> None:
+        """Ask the run to stop, keeping the progress its worker has saved."""
+        # A subprocess worker reports to the file only, so this process's copy
+        # is as old as the launch; saving it as is erased the job's progress.
+        if (self.load_meta(job.id) or {}).get("worker_pid") != os.getpid():
+            self.reload(job.id)
         job.stop_requested = True
         self.save(job)
         try:
@@ -451,8 +534,14 @@ class JobRegistry:
         # ``ChapterLog.remove`` swallows its own I/O errors, so a permission
         # problem on one file cannot block the delete.
         ChapterLog(self.job_dir, jid).remove()
-        for path in (self._meta_path(jid), self._log_path(jid),
-                     self._stop_path(jid)):
+        doomed = [self._meta_path(jid), self._log_path(jid), self._stop_path(jid),
+                  self._claims.path(jid)]
+        current, legacy = paths.job_dirs()
+        if os.path.realpath(self.job_dir) == os.path.realpath(current):
+            # migrate_jobs() copies, so the original is still there and would
+            # bring the deleted job back at the next start.
+            doomed += [os.path.join(legacy, jid + ext) for ext in (".json", ".log")]
+        for path in doomed:
             try:
                 os.remove(path)
                 removed = True

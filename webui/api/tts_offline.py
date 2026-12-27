@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import threading
 
 from flask import Blueprint, Response, jsonify, request
@@ -65,6 +66,21 @@ def _chapter_range(doc, args) -> tuple[int, int]:
 def _chapter_info(doc, n: int, voice: str) -> dict | None:
     """The online chapter's timing, which is the only list of paragraph ranges."""
     return tts.ENGINE.chapter_audio(doc, n, voice=voice or None, fill=1)
+
+
+def _pack_for(doc, book: str, voice: str, n: int, kbps: int) -> dict | None:
+    """The chapter's up-to-date pack timing, built if needed; None if it can't be.
+
+    A chapter whose online audio is gone cannot be checked, so an existing pack
+    is served as it is. One with paragraphs missing was translated again and has
+    no new audio yet: the old pack would read the old text.
+    """
+    info = _chapter_info(doc, n, voice)
+    if not info:
+        return offline.PACKS.meta(book, voice, n, kbps)
+    if "missing" in info:
+        return None
+    return offline.PACKS.build(book, voice, n, kbps, info)
 
 
 def _mimetype(path: str) -> str:
@@ -156,17 +172,10 @@ def api_tts_offline_chapter():
     voice = _voice(request.args.get("voice"))
     kbps = _quality(request.args.get("q"))
     book = os.path.basename(getattr(doc, "path", "") or "")
-    packs = offline.PACKS
-    doc_meta = packs.meta(book, voice, n, kbps)
-    path = packs.audio_path(book, voice, n, kbps)
+    doc_meta = _pack_for(doc, book, voice, n, kbps)
+    path = offline.PACKS.audio_path(book, voice, n, kbps)
     if doc_meta is None or path is None:
-        info = _chapter_info(doc, n, voice)
-        if not info or "missing" in info:
-            return jsonify({"available": False, "reason": "not-cached"}), 409
-        doc_meta = packs.build(book, voice, n, kbps, info)
-        path = packs.audio_path(book, voice, n, kbps)
-        if doc_meta is None or path is None:
-            return jsonify({"available": False, "reason": "not-encodable"}), 409
+        return jsonify({"available": False, "reason": "not-cached"}), 409
     if request.args.get("meta"):
         return jsonify(_payload(doc_meta, n))
     return _serve_file(path)
@@ -238,7 +247,8 @@ def api_tts_offline_build():
 def api_tts_offline_build_stop():
     """Ask a running build to stop after the chapter in flight."""
     body = request.get_json(silent=True) or {}
-    key = "%s|%s|%d" % (body.get("path", ""), _voice(body.get("voice")),
+    # Same key as the build itself, which goes by file name.
+    key = "%s|%s|%d" % (os.path.basename(body.get("path") or ""), _voice(body.get("voice")),
                         _quality(body.get("q")))
     with _JOBS_LOCK:
         job = _JOBS.get(key)
@@ -277,6 +287,19 @@ def _build_loop(key: str, job: dict) -> None:
     can still build in parallel because each one has its own job and thread.
     """
     try:
+        _build_chapters(job)
+    finally:
+        # Whatever ended the thread, the job must not stay "running": that
+        # refuses every later build of this book until the server restarts.
+        with _JOBS_LOCK:
+            if job["state"] == "running":
+                job["state"] = "error"
+                job["error"] = job["error"] or "build failed, see the server log"
+
+
+def _build_chapters(job: dict) -> None:
+    """The chapter loop of ``_build_loop``."""
+    try:
         doc = reader.load_book(job["path"])
     except (OSError, ValueError) as exc:
         with _JOBS_LOCK:
@@ -289,13 +312,8 @@ def _build_loop(key: str, job: dict) -> None:
                 return
             job["chapter"] = n
         try:
-            if offline.PACKS.has(job["book"], job["voice"], n, job["q"]):
-                doc_meta = offline.PACKS.meta(job["book"], job["voice"], n, job["q"])
-            else:
-                info = tts.ENGINE.chapter_audio(doc, n, voice=job["voice"] or None, fill=1)
-                doc_meta = (offline.PACKS.build(job["book"], job["voice"], n, job["q"], info)
-                            if info and "missing" not in info else None)
-        except (OSError, RuntimeError, ValueError) as exc:
+            doc_meta = _pack_for(doc, job["book"], job["voice"], n, job["q"])
+        except (OSError, RuntimeError, ValueError, KeyError, sqlite3.Error) as exc:
             doc_meta = None
             with _JOBS_LOCK:
                 job["error"] = "chapter %d: %s" % (n, exc)
