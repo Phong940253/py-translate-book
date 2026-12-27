@@ -134,10 +134,13 @@ test("mobile starts with AudioLines already enabled and still emits audio", asyn
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await page.addInitScript(() => {
+  // Any track this server has: a fixed id only exists in one music folder.
+  const { tracks } = await (await fetch(`${baseUrl}/api/music`)).json();
+  assert.ok(tracks?.length, "this test needs a server with at least one track");
+  await page.addInitScript((currentId) => {
     localStorage.setItem("v2.bgm", JSON.stringify({
       state: {
-        currentId: "9e0df60fec17ebc2",
+        currentId,
         volume: 0.28,
         loop: "all",
         shuffle: false,
@@ -146,7 +149,7 @@ test("mobile starts with AudioLines already enabled and still emits audio", asyn
       },
       version: 2,
     }));
-  });
+  }, tracks[0].id);
   await page.goto(`${baseUrl}/music`);
   const player = page.locator('[role="progressbar"]').locator("xpath=..");
   await player.getByRole("button", { name: "Phát", exact: true }).click();

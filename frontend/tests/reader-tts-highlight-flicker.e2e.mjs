@@ -104,7 +104,9 @@ async function openReader(browser, t) {
     route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ title: "Sách thử", author: "ai đó", total: 3, chapters: [], path: "test.epub" }),
+      // One chapter: every chapter here has the same text, so reading on into a
+      // second one would look like the highlight coming back.
+      body: JSON.stringify({ title: "Sách thử", author: "ai đó", total: 1, chapters: [], path: "test.epub" }),
     }),
   );
   await page.route("**/api/reader/chapter**", (route) =>

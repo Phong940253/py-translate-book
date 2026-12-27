@@ -56,7 +56,7 @@ async function openReader(browser, t) {
   const page = await context.newPage();
   const requests = [];
   page.on("request", (request) => {
-    if (request.url().includes("/api/tts/offline")) requests.push(request.url());
+    if (/\/api\/tts\/(offline|chapter-audio)/.test(request.url())) requests.push(request.url());
   });
 
   await page.route("**/api/reader/doc**", (route) =>
@@ -214,9 +214,14 @@ test("the player takes a downloaded pack instead of the server bundle", async (t
   requests.length = 0;
   await panel.getByRole("button", { name: "Đọc chương" }).click();
   await page.waitForTimeout(1500);
-  // The pack's timeline was asked for, which only happens on the offline path.
+  // The pack's audio is what the player opens. Its timeline is read straight
+  // from the Cache API, so no request shows for it.
   assert.ok(
-    requests.some((url) => url.includes("/api/tts/offline/chapter") && url.includes("meta=1")),
+    requests.some((url) => url.includes("/api/tts/offline/chapter")),
     `no pack was used: ${requests.join(" ")}`,
+  );
+  assert.ok(
+    !requests.some((url) => url.includes("/api/tts/chapter-audio")),
+    `the server bundle was used: ${requests.join(" ")}`,
   );
 });
