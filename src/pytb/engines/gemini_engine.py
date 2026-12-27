@@ -1,4 +1,5 @@
 import google.generativeai as genai
+from google.api_core.exceptions import GoogleAPIError
 from google.generativeai.types import HarmCategory, HarmBlockThreshold
 from .base import TranslationEngine
 from ..logging_utils import log_text
@@ -22,10 +23,9 @@ class GeminiEngine(TranslationEngine):
 
         self.model_name = model or "gemini-flash-lite"
         self.analysis_model_name = analysis_model or self.model_name
-        self.model = genai.GenerativeModel(
-            self.model_name,
-            system_instruction=self.system_prompt(),
-        )
+        # The SDK fixes the system prompt when the model object is built, and
+        # the translator switches prompt mode per request: one object per prompt.
+        self._models: dict[str, genai.GenerativeModel] = {}
         self.analysis_model = genai.GenerativeModel(self.analysis_model_name)
 
         self.safety = {
@@ -35,20 +35,40 @@ class GeminiEngine(TranslationEngine):
             HarmCategory.HARM_CATEGORY_HARASSMENT: HarmBlockThreshold.BLOCK_NONE,
         }
 
+    def _model_for_prompt(self, system_prompt: str) -> genai.GenerativeModel:
+        """The translation model carrying ``system_prompt``."""
+        if system_prompt not in self._models:
+            self._models[system_prompt] = genai.GenerativeModel(
+                self.model_name,
+                system_instruction=system_prompt,
+            )
+        return self._models[system_prompt]
+
+    def _generate(self, model, prompt: str, temperature: float, max_tokens: int) -> str:
+        """One request -> stripped text; every SDK failure is a RuntimeError,
+        which is what the translator retries."""
+        try:
+            response = model.generate_content(
+                prompt,
+                generation_config={
+                    "temperature": temperature,
+                    "max_output_tokens": max_tokens,
+                },
+                safety_settings=self.safety,
+            )
+            # ``.text`` raises ValueError on a blocked or empty candidate.
+            return (response.text or "").strip()
+        except (GoogleAPIError, ValueError) as error:
+            raise RuntimeError(f"Gemini request failed: {error}") from error
+
     def translate(self, text: str) -> str:
-        log_text("GEMINI_SYSTEM_PROMPT", self.system_prompt())
+        system_prompt = self.system_prompt()
+        log_text("GEMINI_SYSTEM_PROMPT", system_prompt)
         log_text("GEMINI_INPUT", text)
 
-        response = self.model.generate_content(
-            text,
-            generation_config={
-                "temperature": DEFAULT_TEMPERATURE,
-                "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
-            },
-            safety_settings=self.safety,
+        output = self._generate(
+            self._model_for_prompt(system_prompt), text, DEFAULT_TEMPERATURE, DEFAULT_MAX_OUTPUT_TOKENS
         )
-
-        output = (response.text or "").strip()
         if not output:
             raise RuntimeError("Empty Gemini response")
 
@@ -78,16 +98,9 @@ class GeminiEngine(TranslationEngine):
         analysis_prompt = self.chapter_consistency_prompt(chapter_excerpt)
         log_text("GEMINI_CONSISTENCY_ANALYSIS_INPUT", analysis_prompt)
 
-        response = self.analysis_model.generate_content(
-            analysis_prompt,
-            generation_config={
-                "temperature": 0.2,
-                "max_output_tokens": DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS,
-            },
-            safety_settings=self.safety,
+        output = self._generate(
+            self.analysis_model, analysis_prompt, 0.2, DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS
         )
-
-        output = (response.text or "").strip()
         if not output:
             raise RuntimeError("Empty Gemini consistency analysis response")
 
@@ -101,14 +114,8 @@ class GeminiEngine(TranslationEngine):
         prompt = self.name_repair_prompt(pending_names, excerpt)
         log_text("GEMINI_NAME_REPAIR_INPUT", prompt)
 
-        response = self.analysis_model.generate_content(
-            prompt,
-            generation_config={
-                "temperature": 0.1,
-                "max_output_tokens": DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS,
-            },
-            safety_settings=self.safety,
+        output = self._generate(
+            self.analysis_model, prompt, 0.1, DEFAULT_ANALYSIS_MAX_OUTPUT_TOKENS
         )
-        output = (response.text or "").strip()
         log_text("GEMINI_NAME_REPAIR_OUTPUT", output)
         return output

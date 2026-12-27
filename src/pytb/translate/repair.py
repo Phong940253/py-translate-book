@@ -159,12 +159,16 @@ class RepairMixin:
 
     # Target languages that legitimately use Han characters: for those the
     # checks below would reject a correct answer.
-    _HAN_TARGET = ("chinese", "zh", "中文", "japanese", "ja", "jp", "kana",
-                   "kanji", "korean", "ko", "kr")
+    _HAN_TARGET = ("chinese", "中文", "japanese", "kana", "kanji", "korean",
+                   "tiếng trung", "tiếng nhật", "tiếng hàn")
+    # Codes match whole words only ("ja" is also inside "Azerbaijani").
+    _HAN_TARGET_CODES = frozenset({"zh", "cn", "ja", "jp", "ko", "kr"})
 
     def _target_keeps_han(self) -> bool:
         lang = str(getattr(self.engine, "to_lang", "") or "").strip().lower()
-        return any(word in lang for word in self._HAN_TARGET)
+        return any(word in lang for word in self._HAN_TARGET) or not (
+            self._HAN_TARGET_CODES.isdisjoint(re.split(r"[^a-z]+", lang))
+        )
 
     def _cjk_output_is_a_leak(self, src_vis: str, out_vis: str) -> bool:
         """Chinese that survived *as Chinese* — no translation of that piece.
@@ -235,7 +239,9 @@ class RepairMixin:
             return False
 
         src_cjk = len(_CJK_RE.findall(src_vis))
-        if src_cjk >= UNTRANSLATED_CJK_MIN_SOURCE_CHARS:
+        # Han characters are the correct answer there, not a residue.
+        count_residue = not self._target_keeps_han()
+        if count_residue and src_cjk >= UNTRANSLATED_CJK_MIN_SOURCE_CHARS:
             out_cjk = len(_CJK_RE.findall(out_vis))
             if (
                 out_cjk > UNTRANSLATED_CJK_MAX_REMAIN_CHARS
@@ -255,7 +261,7 @@ class RepairMixin:
         # the reader still sees whole Chinese sentences in the book.
         out_cjk = len(_CJK_RE.findall(out_vis))
         visible = len(re.sub(r"\s+", "", out_vis))
-        if visible and out_cjk >= UNTRANSLATED_CJK_LEAK_MIN_CHARS:
+        if count_residue and visible and out_cjk >= UNTRANSLATED_CJK_LEAK_MIN_CHARS:
             ratio = out_cjk / visible
             if ratio > self.max_cjk_ratio:
                 logging.warning(

@@ -122,10 +122,10 @@ class TranslationEngine(ABC):
         chunk_index: int | None = None,
         total_chunks: int | None = None,
     ) -> str:
-        """Context wrapper for a segment (JSON) request.
+        """Context wrapper for a segment request.
 
         Same reference blocks as the HTML pipeline, but the payload is the
-        numbered segment JSON, so the model never sees markup.
+        numbered segment list, so the model never sees markup.
         """
         previous_translated = previous_translated or []
         next_source = next_source or []
@@ -142,7 +142,7 @@ class TranslationEngine(ABC):
 
         return (
             "Use the reference context to resolve pronouns and forms of address.\n"
-            "Translate only CURRENT_SEGMENTS and output the same JSON shape.\n"
+            "Translate only CURRENT_SEGMENTS and output the same numbered list.\n"
             "Do not output the REFERENCE sections.\n\n"
             "ADDRESSING CONSISTENCY (critical):\n"
             "- Resolve forms of address by speaker -> addressee for each utterance.\n"

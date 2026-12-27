@@ -1,3 +1,4 @@
+import http.client
 import json
 import logging
 import socket
@@ -215,7 +216,12 @@ class WebAIEngine(TranslationEngine):
         return response
 
     def _post_json(self, endpoint: str, payload: dict) -> dict:
-        url = urllib.parse.urljoin(f"{self.base_url}/", endpoint.lstrip("/"))
+        base = self.base_url
+        if base.endswith("/v1") and endpoint.startswith("/v1/"):
+            # Providers document their base URL with the version in it
+            # (https://api.groq.com/openai/v1) and the endpoint repeats it.
+            base = base[: -len("/v1")]
+        url = urllib.parse.urljoin(f"{base}/", endpoint.lstrip("/"))
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
         headers = {
@@ -245,6 +251,9 @@ class WebAIEngine(TranslationEngine):
                     f"WebAI request timed out after {self.timeout_seconds}s"
                 ) from error
             raise RuntimeError(f"WebAI request failed: {error.reason}") from error
+        except (http.client.HTTPException, UnicodeDecodeError) as error:
+            # The connection dropped mid-body: neither an OSError nor a URLError.
+            raise RuntimeError(f"WebAI response was cut off: {error!r}") from error
 
         try:
             return json.loads(raw)

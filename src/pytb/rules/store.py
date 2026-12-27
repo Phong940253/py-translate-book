@@ -10,6 +10,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field, asdict
 
+from ..epub_utils import replace_with_retry
 from .text import (  # noqa: F401  (name helpers)
     _CJK_RE,
     _PINYIN_SYLLABLES,
@@ -36,16 +37,23 @@ from .text import (  # noqa: F401  (name helpers)
     GlobalRulesState,
 )
 
+#: The list-valued fields of a glossary entry.
+GLOSSARY_LISTS = ("variants", "cn", "pinyin")
+
 
 class StoreMixin:
     """The rules file and the name resolution the prompt and repair paths share."""
 
     def load(self) -> None:
-        """Load state from disk.  Missing file → start empty."""
+        """Load state from disk.  Missing file → start empty.
+
+        A file that cannot be parsed (a typo in a hand edit) is moved aside and
+        one that cannot be opened blocks saving: the next chapter's save would
+        otherwise replace the whole dictionary with an empty one.
+        """
         try:
             if os.path.exists(self._path):
-                with open(self._path, encoding="utf-8") as f:
-                    data = json.load(f)
+                data = self._read_file()
                 self._state = GlobalRulesState.from_dict(data)
                 # JSON object keys are strings — normalise back to chapter numbers
                 # so a restarted job can still find (and reuse) past analyses.
@@ -76,29 +84,86 @@ class StoreMixin:
                         ", ".join(f"{k}={v}" for k, v in pruned.items() if v),
                     )
                     self.save()
-        except Exception as exc:
+            self._remember_synced()
+        except OSError as exc:
+            logging.warning("Cannot open global rules, they will not be saved: %s", exc)
+            self._state = GlobalRulesState()
+            self._save_blocked = True
+        except (ValueError, TypeError, AttributeError) as exc:
             logging.warning("Failed to load global rules: %s", exc)
             self._state = GlobalRulesState()
+            self._save_blocked = not self._set_aside()
 
-    def _refresh_user_fields_from_disk(self) -> None:
+    def _read_file(self) -> dict:
+        """The rules JSON; Notepad's UTF-8 BOM is accepted."""
+        with open(self._path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("the rules file is not a JSON object")
+        return data
+
+    def _set_aside(self) -> bool:
+        """Keep an unparsable rules file next to the new one."""
+        kept = f"{self._path}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}"
+        try:
+            os.replace(self._path, kept)
+        except OSError as exc:
+            logging.warning("Could not set the broken rules file aside: %s", exc)
+            return False
+        logging.warning("The broken rules file was kept as %s", kept)
+        return True
+
+    def _remember_synced(self) -> None:
+        """Snapshot what disk and memory agree on, so a later hand edit can be
+        told apart from what this process has learned since."""
+        self._synced_glossary = {
+            entry["canonical"]: {key: list(entry[key]) for key in GLOSSARY_LISTS}
+            for entry in self._state.name_glossary
+        }
+        self._synced_whitelist = set(self._state.name_whitelist)
+
+    def _add_learned(self, disk_glossary: list[dict]) -> list[dict]:
+        """The glossary on disk plus the names learned since the last sync."""
+        by_name = {entry["canonical"]: entry for entry in disk_glossary}
+        for entry in self._state.name_glossary:
+            name = entry["canonical"]
+            synced = self._synced_glossary.get(name)
+            target = by_name.get(name)
+            if target is None:
+                if synced is None:           # new here; otherwise the user removed it
+                    disk_glossary.append(entry)
+                continue
+            for key in GLOSSARY_LISTS:
+                known = (synced or {}).get(key, [])
+                target[key].extend(
+                    value for value in entry[key]
+                    if value not in known and value not in target[key]
+                )
+        return disk_glossary
+
+    def _refresh_user_fields_from_disk(self) -> bool:
         """Let hand-edits win: re-read ``name_glossary``/``name_whitelist`` and
         every character's ``relations`` from disk when the file changed under
         us, so saving the (machine owned) analyses never reverts an edit the
-        user made in their editor.  Lock held."""
+        user made in their editor.  Lock held.
+
+        False means the file must not be overwritten right now."""
         try:
             mtime = os.path.getmtime(self._path)
         except OSError:
-            return
+            return True
         if not self._disk_mtime or mtime == self._disk_mtime:
-            return
+            return True
         try:
-            with open(self._path, encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception as exc:
+            data = self._read_file()
+        except OSError as exc:
             logging.warning("Could not re-read user-owned fields: %s", exc)
-            return
+            return False
+        except ValueError as exc:
+            logging.warning("The edited rules file is not valid JSON: %s", exc)
+            return self._set_aside()
         if "name_glossary" in data:
-            disk_glossary = _norm_glossary(data.get("name_glossary"))
+            disk_glossary = self._add_learned(_norm_glossary(data.get("name_glossary")))
             if disk_glossary != self._state.name_glossary:
                 logging.info("Adopting hand-edited name_glossary from disk (%d entries)",
                              len(disk_glossary))
@@ -107,10 +172,19 @@ class StoreMixin:
             disk_whitelist = [
                 str(v).strip() for v in data.get("name_whitelist", []) if str(v).strip()
             ]
+            disk_whitelist += [
+                name for name in self._state.name_whitelist
+                if name not in self._synced_whitelist and name not in disk_whitelist
+            ]
             if disk_whitelist != self._state.name_whitelist:
                 logging.info("Adopting hand-edited name_whitelist from disk (%d entries)",
                              len(disk_whitelist))
                 self._state.name_whitelist = disk_whitelist
+        self._adopt_relations(data)
+        return True
+
+    def _adopt_relations(self, data: dict) -> None:
+        """Take over the relations of a rules file edited by someone else."""
         # Relationships live inside ``characters`` now, so they are adopted
         # per *pair*, never per map: replacing the whole map threw away the
         # relations this process had just merged (every rules file on this
@@ -158,16 +232,23 @@ class StoreMixin:
         """Persist state to disk."""
         try:
             with self._lock:
-                self._refresh_user_fields_from_disk()
+                if self._save_blocked or not self._refresh_user_fields_from_disk():
+                    logging.warning("Global rules not saved: %s is unreadable", self._path)
+                    return
                 self._state.updated_at = time.strftime("%Y-%m-%d %H:%M:%S")
                 data = self._state.to_dict()
                 data["_chapter_analyses"] = self._chapter_analyses
                 data["_analysis_hashes"] = self._analysis_hashes
                 data["_pending_names"] = self._pending_names
                 os.makedirs(os.path.dirname(self._path), exist_ok=True)
-                with open(self._path, "w", encoding="utf-8") as f:
+                # Swapped in whole: a worker killed mid-write used to leave a
+                # truncated file, which the next run then read as "no rules".
+                temp_path = f"{self._path}.tmp"
+                with open(temp_path, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
+                replace_with_retry(temp_path, self._path)
                 self._disk_mtime = os.path.getmtime(self._path)
+                self._remember_synced()
         except Exception as exc:
             logging.warning("Failed to save global rules: %s", exc)
 
@@ -411,11 +492,20 @@ class StoreMixin:
         if not canonical or has_cjk(canonical) or "," in canonical:
             return
         folded = fold_name(canonical)
-        entry = None
-        for candidate in self._state.name_glossary:
-            if fold_name(candidate["canonical"]) == folded:
-                entry = candidate
-                break
+        entry = next(
+            (e for e in self._state.name_glossary if e["canonical"] == canonical), None
+        )
+        if entry is None:
+            # Tone marks tell people apart (Trần Hà 陈河, Trần Hạ 陈夏): a
+            # different Chinese name is a different person, not a spelling.
+            entry = next(
+                (
+                    e for e in self._state.name_glossary
+                    if fold_name(e["canonical"]) == folded
+                    and (not cn or not e["cn"] or cn in e["cn"])
+                ),
+                None,
+            )
         if entry is None:
             entry = {"canonical": canonical, "variants": [], "cn": [], "pinyin": []}
             self._state.name_glossary.append(entry)
@@ -450,6 +540,8 @@ class StoreMixin:
         if value in self._state.name_whitelist:
             return value
 
+        if any(e["canonical"] == value for e in self._state.name_glossary):
+            return value                     # exact before "same without marks"
         folded = fold_name(value)
         for entry in self._state.name_glossary:
             surfaces = (
@@ -734,13 +826,14 @@ class StoreMixin:
             # every name we know: canonicals plus character keys; a surface
             # inside one of them would grow that name on each normalise pass
             known_names = [e["canonical"] for e in self._state.name_glossary]
+            canonicals = set(known_names)
             known_names += list(self._state.characters)
             for entry in self._state.name_glossary:
                 canonical = entry["canonical"]
                 if not _safe_to_rewrite(canonical):
                     continue
                 for surface in entry["variants"] + entry["pinyin"]:
-                    if not surface or surface == canonical:
+                    if not surface or surface in canonicals:
                         continue
                     if has_cjk(surface):
                         # mixed-script garble is safe to rewrite; pure Chinese
@@ -776,7 +869,7 @@ class StoreMixin:
             }
             for key in self._state.characters:
                 canonical = canonical_by_fold.get(fold_name(key))
-                if not canonical or canonical == key:
+                if not canonical or key in canonicals:
                     continue
                 if has_cjk(key):
                     # mixed-script key ("裴 Duật") -> same rule as variants
@@ -850,6 +943,7 @@ class StoreMixin:
 
             # 2) keys that only differ by diacritics/spacing but are not yet
             #    covered by the glossary
+            canonicals = {g["canonical"] for g in self._state.name_glossary}
             groups: dict[str, list[str]] = {}
             for key in self._state.characters:
                 groups.setdefault(fold_name(key), []).append(key)
@@ -871,7 +965,7 @@ class StoreMixin:
                     )
                 )
                 for key in keys:
-                    if key == canonical:
+                    if key == canonical or key in canonicals:
                         continue
                     self._add_glossary_entry_locked(canonical, variant=key)
                     self._merge_entry_locked(key, canonical)

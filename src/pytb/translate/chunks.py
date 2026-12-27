@@ -180,33 +180,7 @@ class ChunksMixin:
                 result = self._normalize_model_output(result, text)
                 result = _repair_wrapper_balance(text, result)
 
-                if not (result or "").strip():
-                    # An empty answer passes every tag guard when the
-                    # source carries no tag (a single text segment), so it must
-                    # be rejected explicitly or it would blank the chapter.
-                    raise ValueError("Model output is empty")
-                if self._is_html_tag_missing(text, result):
-                    raise ValueError("Model output lost HTML tags")
-                if self._has_paragraph_completeness_mismatch(text, result):
-                    raise ValueError("Model output lost too many paragraphs")
-                if self._has_untranslated_content(text, result):
-                    raise _UntranslatedOutput(
-                        "Model output left source text untranslated"
-                    )
-                pinyin_hits = self._detect_pinyin_names(text, result)
-                if pinyin_hits:
-                    raise _PinyinOutput(
-                        "Model output used pinyin for names: "
-                        + ", ".join(pinyin_hits),
-                        pinyin_hits,
-                    )
-                calque_hits = self._detect_hanviet_calque(text, result)
-                if calque_hits:
-                    raise _CalqueOutput(
-                        "Model output is a word-by-word Hán-Việt calque: "
-                        + ", ".join(calque_hits),
-                        calque_hits,
-                    )
+                self._check_chunk_output(text, result)
 
                 log_text("AI_RESPONSE", result)
                 self.stats["chunks_translated"] += 1
@@ -479,6 +453,46 @@ class ChunksMixin:
         if progress_callback is not None:
             progress_callback(chunk_index, total_chunks, chapter_number)
         return text
+
+    def _check_chunk_output(self, text: str, result: str | None) -> None:
+        """Raise when a (normalised) chunk answer must not reach the book."""
+        if not (result or "").strip():
+            # An empty answer passes every tag guard when the source carries no
+            # tag (a single text segment), so it must be rejected explicitly or
+            # it would blank the chapter.
+            raise ValueError("Model output is empty")
+        if self._is_html_tag_missing(text, result):
+            raise ValueError("Model output lost HTML tags")
+        if self._has_paragraph_completeness_mismatch(text, result):
+            raise ValueError("Model output lost too many paragraphs")
+        if self._has_untranslated_content(text, result):
+            raise _UntranslatedOutput("Model output left source text untranslated")
+        pinyin_hits = self._detect_pinyin_names(text, result)
+        if pinyin_hits:
+            raise _PinyinOutput(
+                "Model output used pinyin for names: " + ", ".join(pinyin_hits),
+                pinyin_hits,
+            )
+        calque_hits = self._detect_hanviet_calque(text, result)
+        if calque_hits:
+            raise _CalqueOutput(
+                "Model output is a word-by-word Hán-Việt calque: "
+                + ", ".join(calque_hits),
+                calque_hits,
+            )
+
+    def _accept_batch_answer(self, text: str, answer: str | None) -> str | None:
+        """A batch answer after the usual repairs, or None when it fails the
+        checks every live answer goes through (the chunk is then requested
+        again on its own)."""
+        result = self._normalize_model_output(answer or "", text)
+        result = _repair_wrapper_balance(text, result)
+        try:
+            self._check_chunk_output(text, result)
+        except ValueError as error:
+            logging.warning("Batch answer rejected, retrying the chunk: %s", error)
+            return None
+        return result
 
     def _translate_parts(
         self,

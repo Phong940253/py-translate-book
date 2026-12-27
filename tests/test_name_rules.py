@@ -438,7 +438,8 @@ class TestPersistence(unittest.TestCase):
         )
         # machine-owned data is written too
         self.assertIn("6", on_disk["_chapter_analyses"])
-        self.assertNotIn(
+        # ...and so is a name learned after the edit: the user never removed it
+        self.assertIn(
             "Long Lân Đông", [e["canonical"] for e in on_disk["name_glossary"]]
         )
 

@@ -47,13 +47,14 @@ class PromptMixin:
                 # dictionary instead of an empty <CHAPTER_RULES> block.
                 scope = None
                 names = self._ordered_names(None)
-            tail = self._tail_text()
+            tail = self._tail_text(budget)
 
             reserve = (len(tail) + 1) if tail else 0
             limit = None if budget is None else max(0, int(budget) - reserve)
 
             lines = self._header_lines(names, limit)
-            used = sum(len(line) + 1 for line in lines) + reserve
+            # ``limit`` already leaves room for the tail.
+            used = sum(len(line) + 1 for line in lines)
             for line in self._rule_lines(scope):
                 size = len(line) + 1
                 if limit is not None and used + size > limit:
@@ -131,13 +132,24 @@ class PromptMixin:
                 return []
         return ["Characters: " + ", ".join(keep), "", rule_head]
 
-    def _tail_text(self) -> str:
+    def _tail_text(self, budget: int | None = None) -> str:
+        fallback = ""
+        if self._state.fallback:
+            fallback = f"Default fallback: {self._state.fallback}"
         lines = []
         if self._state.narration_defaults:
-            lines.append("Narration defaults:")
+            head = "Narration defaults:"
+            # At most half the budget: the names and rules need the rest.
+            room = None if budget is None else int(budget) // 2 - len(fallback) - len(head) - 3
             for ctx, pronoun in self._state.narration_defaults.items():
-                lines.append(f"  {ctx}: {pronoun}")
-            lines.append("")
-        if self._state.fallback:
-            lines.append(f"Default fallback: {self._state.fallback}")
+                line = f"  {ctx}: {pronoun}"
+                if room is not None:
+                    room -= len(line) + 1
+                    if room < 0:
+                        break
+                lines.append(line)
+            if lines:
+                lines = [head, *lines, ""]
+        if fallback:
+            lines.append(fallback)
         return "\n".join(lines)

@@ -116,4 +116,8 @@ class GlobalRulesManager(StoreMixin, PromptMixin, AnalysisMixin):
         # and the names report instead of teaching the model a wrong spelling.
         self._pending_names: dict[str, str] = {}     # name -> reason
         self._disk_mtime: float = 0.0                # of our last load/save
+        self._save_blocked = False                   # the file could not be read
+        # What the last load/save left both on disk and in memory.
+        self._synced_glossary: dict[str, dict[str, list[str]]] = {}
+        self._synced_whitelist: set[str] = set()
 

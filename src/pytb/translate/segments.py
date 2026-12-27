@@ -208,10 +208,9 @@ class SegmentsMixin:
 
         # Per-chapter state: list of (translatable, chunk_text, split_tag, cache_key)
         chapter_entries: list[list[tuple[bool, str, str, str | None]]] = []
-        queued_texts: list[str] = []
-        queued_text_set: set[str] = set()
-        # cache_key -> chunk text (needed to map batch results back to keys)
-        chunk_text_for_key: dict[str, str] = {}
+        chapter_rules_list: list[str] = []
+        # cache_key -> (chunk text, prompt sent for it)
+        queued: dict[str, tuple[str, str]] = {}
 
         for soup, chapter_number, chapter_file_name, chapter_title in zip(
             soups, chapter_numbers, chapter_file_names, chapter_titles
@@ -244,6 +243,8 @@ class SegmentsMixin:
             if chapter_rules:
                 log_consistency_event("CHAPTER_RULES_READY", f"{len(chapter_rules)} chars")
 
+            chapter_rules_list.append(chapter_rules)
+
             for chunk_index, chunk in enumerate(chunks):
                 if not chunk.strip() or self._is_tag_only_chunk(chunk):
                     # keep original text, not translatable
@@ -261,33 +262,23 @@ class SegmentsMixin:
                         (True, chunk, effective_split_tag, cache_key)
                     )
                     continue
-                if cache_key not in chunk_text_for_key:
-                    chunk_text_for_key[cache_key] = chunk
-                    if chunk not in queued_text_set:
-                        queued_text_set.add(chunk)
-                        queued_texts.append(chunk)
+                if cache_key not in queued:
+                    # Same context a live request gets: the chapter's rules
+                    # were paid for above and are useless unless they are sent.
+                    queued[cache_key] = (
+                        chunk,
+                        self.engine.build_contextual_input(
+                            current_chunk=chunk,
+                            chapter_rules=chapter_rules,
+                            next_source=next_source,
+                        ),
+                    )
                 chapter_entries[-1].append((True, chunk, effective_split_tag, cache_key))
 
-        if queued_texts:
-            logging.info(f"Submitting {len(queued_texts)} unique chunks to batch API")
-            self.stats["batch_submitted"] += len(queued_texts)
-            batch_results = self.engine.translate_batch(queued_texts)
-
-            if len(batch_results) != len(queued_texts):
-                raise RuntimeError("Batch result size does not match request size")
-
-            for source, translated in zip(queued_texts, batch_results):
-                self.stats["batch_results"] += 1
-                self.stats["chunks_translated"] += 1
-                self.stats["source_chars"] += len(source)
-                self.stats["translated_chars"] += len(translated or "")
-                # Store the result under every cache key that maps to this text.
-                for key, text in chunk_text_for_key.items():
-                    if text == source:
-                        self._translation_cache[key] = translated
+        self._run_batch(queued)
 
         translated_chapters: list[str] = []
-        for chapter_offset, entries in enumerate(chapter_entries, start=1):
+        for chapter_offset, entries in enumerate(chapter_entries):
             translated: list[str] = []
             split_tag = self.split_tag
             for translatable, chunk, effective_split_tag, cache_key in entries:
@@ -300,10 +291,11 @@ class SegmentsMixin:
                 if cached_result is None:
                     cached_result = self._translate_chunk(
                         chunk,
-                        chapter_rules="",
-                        chapter_number=chapter_offset,
-                        chapter_file_name=chapter_file_names[chapter_offset - 1],
-                        chapter_title=chapter_titles[chapter_offset - 1],
+                        chapter_rules=chapter_rules_list[chapter_offset],
+                        chapter_number=chapter_numbers[chapter_offset],
+                        chapter_file_name=chapter_file_names[chapter_offset],
+                        chapter_title=chapter_titles[chapter_offset],
+                        should_stop=should_stop,
                     )
                     self._translation_cache[cache_key] = cached_result
                 else:
@@ -316,14 +308,40 @@ class SegmentsMixin:
                     translated_chunks=translated,
                     source_chunks=[c for _, c, _, _ in entries],
                     split_tag=split_tag,
-                    chapter_number=chapter_offset,
-                    chapter_file_name=chapter_file_names[chapter_offset - 1],
-                    chapter_title=chapter_titles[chapter_offset - 1],
+                    chapter_number=chapter_numbers[chapter_offset],
+                    chapter_file_name=chapter_file_names[chapter_offset],
+                    chapter_title=chapter_titles[chapter_offset],
                 )
 
             translated_chapters.append(assemble_html(translated, split_tag))
 
         return translated_chapters
+
+    def _run_batch(self, queued: dict[str, tuple[str, str]]) -> None:
+        """Send the queued prompts as one batch and cache the good answers.
+
+        A rejected answer is simply not cached: the caller then translates that
+        chunk with a live request and its retry ladder.
+        """
+        if not queued:
+            return
+        prompts = list(dict.fromkeys(prompt for _, prompt in queued.values()))
+        logging.info(f"Submitting {len(prompts)} unique chunks to batch API")
+        self.stats["batch_submitted"] += len(prompts)
+        answers = self.engine.translate_batch(prompts)
+        if len(answers) != len(prompts):
+            raise RuntimeError("Batch result size does not match request size")
+        self.stats["batch_results"] += len(answers)
+
+        answer_for = dict(zip(prompts, answers))
+        for key, (chunk, prompt) in queued.items():
+            accepted = self._accept_batch_answer(chunk, answer_for[prompt])
+            if accepted is None:
+                continue
+            self._translation_cache[key] = accepted
+            self.stats["chunks_translated"] += 1
+            self.stats["source_chars"] += len(chunk)
+            self.stats["translated_chars"] += len(accepted)
 
     def _translate_html_segments(
         self,
@@ -541,22 +559,31 @@ class SegmentsMixin:
                         attempts_by_id.get(seg_id),
                     )
                     handed_off = True
-                    results[seg_id] = self._translate_chunk(
+                    position = {
+                        "chapter_number": chapter_number,
+                        "chapter_file_name": chapter_file_name,
+                        "chapter_title": chapter_title,
+                        "chunk_index": chunk_index,
+                        "total_chunks": total_chunks,
+                        "chunk_path": f"{chunk_index}.{seg_id}",
+                    }
+                    answer = self._translate_chunk(
                         sources[seg_id].core,
                         chapter_rules=chapter_rules,
-                        chunk_index=chunk_index,
-                        total_chunks=total_chunks,
-                        chunk_path=f"{chunk_index}.{seg_id}",
-                        chapter_number=chapter_number,
-                        chapter_file_name=chapter_file_name,
-                        chapter_title=chapter_title,
                         should_stop=should_stop,
+                        **position,
+                    )
+                    results[seg_id] = self._plain_handoff_answer(
+                        sources[seg_id].core, answer, position
                     )
                 pending = [seg_id for seg_id in pending if seg_id not in results]
                 continue
 
             payload = build_payload([sources[seg_id] for seg_id in pending])
-            prepared = self.engine.build_contextual_input(
+            # Asked for by name: the engine is only in segment mode while the
+            # request itself runs, so the generic builder returned the HTML
+            # wrapper ("copy every tag") around a list that has no tags.
+            prepared = self.engine.build_segment_context_input(
                 current_chunk=payload,
                 chapter_rules=chapter_rules,
                 previous_translated=previous_translated,
@@ -752,6 +779,32 @@ class SegmentsMixin:
                 "segment fell back to the chunk pipeline",
             )
         return results
+
+    def _plain_handoff_answer(self, source: str, answer: str, position: dict) -> str:
+        """Fit a chunk-pipeline answer back into one text segment.
+
+        That pipeline expects HTML, so it accepts the two things a segment was
+        just rejected for. A segment is plain text: markup the model added is
+        dropped, unless the source itself shows escaped tags. A sentence that is
+        still cut off is kept (the chapter must finish) but queued for review.
+        """
+        if "&lt;" in source:
+            answer = HTML_TAG_PATTERN.sub(
+                lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"), answer
+            )
+        else:
+            answer = HTML_TAG_PATTERN.sub("", answer).strip() or source
+        if _looks_truncated(source, answer):
+            self.stats["manual_review_skips"] += 1
+            self._record_manual_translation_task(
+                source_text=source,
+                prepared_prompt="",
+                last_attempt_prompt="",
+                error_message="Translation still stops mid-sentence",
+                attempt=SEGMENT_HANDOFF_AFTER,
+                **position,
+            )
+        return answer
 
     def _request_segments(
         self,

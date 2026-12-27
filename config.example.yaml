@@ -110,18 +110,17 @@ translation:
   # Reject a translated segment that is still more than this share Chinese
   # (half-translated paragraphs keep whole Chinese sentences otherwise).
   max_cjk_ratio: 0.2
-  max_tries: 1000 # 0 = use engine default cap (30 retries)
+  max_tries: 1000 # 0 = retry until it works
   custom_prompt: "" # optional global prompt override
 
   # --- Segment mode (default) ---
-  # The chapter is cut into numbered text segments, sent as JSON
-  # {"segments":[{"id":1,"text":"..."}]} and put back into the untouched
-  # HTML by id. No tag ever reaches the model, and a missing/extra/duplicate
+  # The chapter is cut into numbered text segments, sent as "**1** ..." lines
+  # and put back into the untouched HTML by id. No tag ever reaches the model, and a missing/extra/duplicate
   # id is detected and retried instead of corrupting the chapter.
   segment_translation:
     enabled: true # false = legacy raw-HTML chunk pipeline
-    max_chars: 2000 # max source characters per JSON request
-    max_segments: 80 # max segments per JSON request
+    max_chars: 2000 # max source characters per request
+    max_segments: 80 # max segments per request
 
   illustration:
     enabled: false

@@ -237,7 +237,16 @@ class SegmentedHtml:
 
 
 def _tag_end(content: str, start: int) -> int:
-    """Index just past the ``>`` that closes the tag at *start* (quote-aware)."""
+    """Index just past the ``>`` that closes the tag at *start* (quote-aware).
+
+    Quotes only mean something inside a real tag: an apostrophe in a comment
+    (``<!-- don't -->``) used to swallow the rest of the chapter as markup.
+    """
+    if content.startswith("<!--", start):
+        end = content.find("-->", start + 4)
+        return end + 3 if end != -1 else -1
+    if content.startswith("<?", start):
+        return content.find(">", start) + 1 or -1
     quote = ""
     index = start + 1
     length = len(content)
@@ -361,22 +370,21 @@ def build_requests(
         current: list[Segment] = []
         size = 0
         block_cut = 0
-        hard_cut = 0
+        full = False
         for offset, segment in enumerate(pending):
             cost = len(segment.core) + SEGMENT_LINE_OVERHEAD
             if current and (size + cost > max_chars or len(current) >= max_segments):
+                full = True
+                # The next paragraph starts here: everything taken so far fits.
+                block_cut = offset if segment.starts_block else block_cut
                 break
             current.append(segment)
             size += cost
-            hard_cut = offset + 1
-            if segment.starts_block and offset > 0:
-                block_cut = offset + 1
+            if segment.starts_block:
+                block_cut = offset               # cut *before* this paragraph
 
-        if not current:                          # one segment larger than the cap
-            current = [pending[0]]
-            hard_cut = 1
-
-        take = block_cut or hard_cut or 1
+        # A paragraph longer than the cap has no boundary to cut at.
+        take = (block_cut if full else 0) or len(current)
         groups.append(current[:take])
         pending = pending[take:]
 
@@ -520,14 +528,11 @@ def _normalize_payload(data) -> tuple[dict[int, str], set[int]]:
     return mapping, duplicates
 
 
-# Strong markers only: a shape a translation never produces by accident.
-# ``3.``/``3)``/``3:`` are deliberately absent — a date or a list at the start
-# of a sentence must stay text.
-_INLINE_MARKER_RE = re.compile(
-    r"\*\*\s*(\d{1,7})\s*[:.\-–]?\s*\*\*"     # **12** or **12:**
-    r"|\[\s*(\d{1,7})\s*\]"                   # [12]
-    r"|(?<![\w*])#\s*(\d{1,7})(?![\w])"       # #12
-)
+# The marker we ask for, and the only one honoured in the middle of a line: a
+# translation never produces it by accident. ``[12]`` and ``#12`` do occur in
+# prose (footnotes, room numbers, years) and only count at the start of a line.
+_INLINE_MARKER_RE = re.compile(r"\*\*\s*(\d{1,7})\s*[:.\-–]?\s*\*\*")
+_LOOSE_MARKER_RE = re.compile(r"\[\s*(\d{1,7})\s*\]|(?<![\w*])#\s*(\d{1,7})(?![\w])")
 
 
 def _split_inline(line: str, limit: int) -> list[tuple[int | None, str]] | None:
@@ -552,7 +557,7 @@ def _split_inline(line: str, limit: int) -> list[tuple[int | None, str]] | None:
     current: int | None = None
     for match in marks:
         chunks.append((current, line[pos:match.start()]))
-        seg_id = int(match.group(1) or match.group(2) or match.group(3))
+        seg_id = int(match.group(1))
         current = seg_id if 1 <= seg_id <= limit else None
         pos = match.end()
     chunks.append((current, line[pos:]))
@@ -686,6 +691,14 @@ def _load_payload(
     return {}, set(), 0
 
 
+def _leaks_marker(value: str, loose_ids: set[int]) -> bool:
+    """Does a parsed value still hold a segment marker?"""
+    return bool(_INLINE_MARKER_RE.search(value)) or any(
+        int(match.group(1) or match.group(2)) in loose_ids
+        for match in _LOOSE_MARKER_RE.finditer(value)
+    )
+
+
 def parse_segment_output(
     output: str,
     expected_ids: Iterable[int],
@@ -711,6 +724,9 @@ def parse_segment_output(
     expected = list(expected_ids)
     mapping, duplicates, blocks = _load_payload(output, expected)
 
+    # An answer written with ``[N]``/``#N`` markers may still join two lines;
+    # one that uses ``**N**`` has no reason to, so there they are plain text.
+    loose_ids = set() if _INLINE_MARKER_RE.search(output or "") else set(expected)
     values: dict[int, str] = {}
     missing: list[int] = []
     empty: list[int] = []
@@ -726,7 +742,7 @@ def parse_segment_output(
         if re.search(r"</?[A-Za-z][^>]*>", value):
             invalid.append(seg_id)
             continue
-        if _INLINE_MARKER_RE.search(value):
+        if _leaks_marker(value, loose_ids):
             # A marker that survived parsing would be printed in the book.
             invalid.append(seg_id)
             continue

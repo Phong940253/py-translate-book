@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import datetime
 from typing import Callable, Optional
 
 from ebooklib import epub
 
+from .checkpoint import done_ranges, merge_ranges
 from .translator import Translator, _TranslationStopped
 from .html_utils import detect_split_tag
 from .segmenter import (
@@ -33,6 +35,9 @@ from .epub_utils import (
 )
 from .discord_notifier import DiscordNotifier
 from .illustration import IllustrationManager
+
+#: Attempts at opening the existing output (a scanner or reader lets go fast).
+OUTPUT_READ_TRIES = 4
 
 # ---------------------------------------------------------------------------
 # Config / checkpoint helpers
@@ -80,66 +85,226 @@ def _save_checkpoint(checkpoint_path: str, checkpoint_data: dict) -> None:
         raise
 
 
+def _read_output_book(output_path: str):
+    """The existing output EPUB, or an error that stops the job.
+
+    Continuing without it would save the source text over chapters that are
+    already translated, so a lock is waited out and anything else is reported.
+    """
+    delay = 0.2
+    for attempt in range(1, OUTPUT_READ_TRIES + 1):
+        try:
+            return epub.read_epub(output_path)
+        except Exception as exc:  # noqa: BLE001
+            if attempt == OUTPUT_READ_TRIES:
+                raise RuntimeError(
+                    f"cannot read the existing output EPUB {output_path}: {exc}. "
+                    "It may hold translated chapters, so it was not overwritten. "
+                    "Close the app that has it open, or move the file away, and "
+                    "run the job again."
+                ) from exc
+            time.sleep(delay)
+            delay *= 2
+
+
+def _same_book(input_book, output_book) -> bool:
+    """Was this output made from this input?
+
+    Asked when no checkpoint vouches for the pair: copying chapters out of an
+    unrelated EPUB would mix two books. ``save_epub`` keeps the source's
+    metadata and file names, so both must agree.
+    """
+
+    def _meta(book, field):
+        entries = book.metadata.get(epub.NAMESPACES["DC"], {}).get(field, [])
+        return [value for value, _ in entries]
+
+    names = [
+        [getattr(item, "file_name", None) for item in iter_chapters(book)]
+        for book in (input_book, output_book)
+    ]
+    common = min(len(names[0]), len(names[1]))
+    if not common or names[0][:common] != names[1][:common]:
+        return False
+    return any(
+        _meta(input_book, field) and _meta(input_book, field) == _meta(output_book, field)
+        for field in ("identifier", "title")
+    )
+
+
 def _restore_existing_output_content(
     input_book,
     output_path: str,
     translate_from: Optional[int] = None,
     translate_to: Optional[int] = None,
+    pending: Optional[list[int]] = None,
+    output_book=None,
 ) -> None:
     """Copy chapter documents from the existing output EPUB into ``input_book``.
 
-    ``translate_from``/``translate_to`` (1-based, inclusive) mark the chapters
-    this run is about to translate: those keep the ORIGINAL text of the input
-    epub, every other chapter (already finished, or outside the selected range)
-    is taken from the output file so a later ``save_epub`` does not wipe it.
+    ``pending`` (1-based numbers), or ``translate_from``/``translate_to``
+    (1-based, inclusive), mark the chapters this run is about to translate:
+    those keep the ORIGINAL text of the input epub, every other chapter
+    (already finished, or outside the selected range) is taken from the output
+    file so a later ``save_epub`` does not wipe it.
 
     The output copy of a chapter that still has to be done can be interrupted,
     over-limit or simply bad — translating from it would feed the model an
     already-translated text, so the diff pane shows the book compared with
     itself and the untranslated/echo guard retries forever.
     """
-    if not os.path.exists(output_path):
-        return
-
-    try:
-        output_book = epub.read_epub(output_path)
-    except Exception as exc:  # noqa: BLE001
-        logging.warning(
-            "Cannot read existing output EPUB for resume (%s): %s", output_path, exc
-        )
-        return
+    if output_book is None:
+        if not os.path.exists(output_path):
+            return
+        output_book = _read_output_book(output_path)
 
     input_chapters = list(iter_chapters(input_book))
     output_chapters = list(iter_chapters(output_book))
 
-    # 0-based [first, last) of the chapters to be translated — never restored.
-    # No bounds given at all → nothing is pending, so restore everything.
-    if translate_from is None and translate_to is None:
-        first, last = 0, 0
-    else:
-        first = 0 if translate_from is None else max(0, int(translate_from) - 1)
-        last = (
-            len(input_chapters)
-            if translate_to is None
-            else max(0, int(translate_to))
-        )
+    if pending is None:
+        # No bounds given at all → nothing is pending, so restore everything.
+        if translate_from is None and translate_to is None:
+            pending = []
+        else:
+            pending = range(
+                translate_from or 1, (translate_to or len(input_chapters)) + 1
+            )
+    keep = set(pending)
 
     restored = 0
-    for index, (input_item, output_item) in enumerate(
-        zip(input_chapters, output_chapters)
+    for number, (input_item, output_item) in enumerate(
+        zip(input_chapters, output_chapters), start=1
     ):
-        if first <= index < last:
+        if number in keep:
             continue  # still to translate → keep the source text
         input_item.content = output_item.content
         restored += 1
 
     logging.info(
         "Restored %s chapter documents from existing output EPUB "
-        "(left chapters %s-%s untouched)",
+        "(%s chapters left to translate)",
         restored,
-        translate_from,
-        translate_to,
+        len(keep),
     )
+
+
+def _checkpoint_ranges(data: dict) -> list[list[int]]:
+    """Finished chapters of a raw checkpoint, as ``[first, last]`` pairs.
+
+    ``last_completed_chapter`` is the field people lower by hand to have the
+    end of a book translated again, so ranges beyond it no longer count.
+    """
+    try:
+        last = int(data.get("last_completed_chapter") or 0)
+    except (TypeError, ValueError):
+        return []
+    return merge_ranges([[a, min(b, last)] for a, b in done_ranges(data)])
+
+
+def _without_range(ranges: list[list[int]], start: int, end: int) -> list[list[int]]:
+    """``ranges`` minus the chapters ``start``-``end``."""
+    kept = []
+    for first, last in ranges:
+        kept.append([first, min(last, start - 1)])
+        kept.append([max(first, end + 1), last])
+    return merge_ranges(kept)
+
+
+class _Progress:
+    """The finished chapters of a run and the checkpoint file they go to."""
+
+    def __init__(self, path: str, base: dict, done: list[list[int]]):
+        self.path = path
+        self.base = base
+        self.done = done
+
+    def save(self, **extra) -> None:
+        """Write the checkpoint. The high-water mark stays for old readers."""
+        _save_checkpoint(
+            self.path,
+            {
+                **self.base,
+                "last_completed_chapter": self.done[-1][1] if self.done else 0,
+                "done_ranges": self.done,
+                **extra,
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+            },
+        )
+
+    def mark(self, chapter: int) -> None:
+        """Record one more finished chapter."""
+        self.done = merge_ranges([*self.done, [chapter, chapter]])
+        self.save()
+
+    def forget_redone(self) -> None:
+        """Before redoing chapters on request: stop calling them finished, so
+        an interrupted run resumes with them instead of skipping them."""
+        if self.done:
+            self.save()
+        elif os.path.exists(self.path):
+            os.remove(self.path)
+
+
+def _plan_chapters(
+    book,
+    output: str,
+    checkpoint_data: dict,
+    signature: dict,
+    start: int,
+    end: int,
+    redo: bool,
+) -> tuple[list[int], list[list[int]]]:
+    """``(chapters to translate, ranges already finished)`` for this run.
+
+    Every chapter that is not going to be translated is loaded from the
+    existing output into ``book``: the save writes the whole book, so whatever
+    is not loaded here comes back in the source language. ``redo`` translates
+    the whole requested range again; chapters outside it are kept either way.
+    """
+    done = _checkpoint_ranges(checkpoint_data)
+    # Name the field that differs: "signature mismatch" alone is not actionable.
+    changed = [
+        f"{key}: {checkpoint_data.get(key)!r} -> {value!r}"
+        for key, value in signature.items()
+        if checkpoint_data.get(key) != value
+    ]
+    if checkpoint_data and changed and not redo:
+        logging.warning(
+            "Checkpoint signature mismatch (%s): chapters %s-%s will be "
+            "translated again, the other chapters in the output EPUB are kept.",
+            ", ".join(changed), start, end,
+        )
+    if redo or changed:
+        inside, done = [], _without_range(done, start, end)
+    else:
+        inside = done
+
+    if not os.path.exists(output):
+        if done:
+            logging.warning(
+                "The checkpoint lists finished chapters but %s is gone: "
+                "translating chapters %s-%s from the source.", output, start, end,
+            )
+        return list(range(start, end + 1)), []
+
+    pending = [
+        number
+        for number in range(start, end + 1)
+        if not any(first <= number <= last for first, last in inside)
+    ]
+    if len(pending) == len(list(iter_chapters(book))):
+        return pending, []                  # the whole book: nothing to keep
+    output_book = _read_output_book(output)
+    vouched = all(checkpoint_data.get(k) == signature[k] for k in ("input", "output"))
+    if not vouched and not _same_book(book, output_book):
+        logging.warning(
+            "%s holds a different book: its content will be replaced", output
+        )
+        return pending, []
+    _restore_existing_output_content(
+        book, output, pending=pending, output_book=output_book
+    )
+    return pending, done
 
 
 # ---------------------------------------------------------------------------
@@ -344,10 +509,6 @@ def run_translation(
     import subprocess
 
     cb = progress_cb or _noop_cb
-    # ``translator`` is created later (below); ``cb_with_stats`` is (re)bound to
-    # ``cb`` once it exists so every emitted event carries a live stats snapshot
-    # (API timing, current chunk, etc.) for UIs/monitors.
-    cb_with_stats = cb
     started_at = datetime.now()
 
     consistency_config = (
@@ -431,23 +592,17 @@ def run_translation(
     if end > total_chapters:
         raise ValueError(f"--to-chapter exceeds total chapters ({total_chapters})")
 
-    selected_chapters = chapters[start - 1:end]
     logging.info("Translating chapters %s-%s of %s total chapters", start, end, total_chapters)
 
     _checkpoint_file = checkpoint_file or _default_checkpoint_file(output)
-    resume_enabled = not disable_resume
-
-    if reset_checkpoint and os.path.exists(_checkpoint_file):
-        os.remove(_checkpoint_file)
-        logging.info("Deleted checkpoint file: %s", _checkpoint_file)
-
-    checkpoint_data = _load_checkpoint(_checkpoint_file) if resume_enabled else {}
+    # Both options mean "translate this range again even if it is done".
+    redo = reset_checkpoint or disable_resume
+    checkpoint_data = _load_checkpoint(_checkpoint_file)
     # What makes a checkpoint usable *for this job*. The model is deliberately
     # not in here: switching model is a decision about the rest of the book, not
     # a different job, and treating it as one threw away a checkpoint of 345
-    # finished chapters (and, because the resume then looked like a fresh start,
-    # the chapter copy-out from the existing output EPUB as well). The model is
-    # still recorded so the log and the checkpoint say which one wrote which part.
+    # finished chapters. The model is still recorded so the log and the
+    # checkpoint say which one wrote which part.
     checkpoint_signature = {
         "input": os.path.abspath(input),
         "output": os.path.abspath(output),
@@ -455,76 +610,47 @@ def run_translation(
         "from_lang": from_lang,
         "to_lang": to_lang,
     }
+    pending, finished = _plan_chapters(
+        book, output, checkpoint_data, checkpoint_signature, start, end, redo
+    )
+    effective_start = pending[0] if pending else end + 1
+    progress = _Progress(
+        _checkpoint_file,
+        {
+            **checkpoint_signature,
+            "model": model or checkpoint_data.get("model"),
+            "from_chapter": start,
+            "to_chapter": end,
+        },
+        finished,
+    )
 
-    if checkpoint_data and model is not None and checkpoint_data.get("model") not in (None, model):
+    if pending and model is not None and checkpoint_data.get("model") not in (None, model):
         logging.info(
             "Continuing at chapter %s with a different model (%s -> %s): the chapters "
             "already translated keep the model that wrote them.",
-            int(checkpoint_data.get("last_completed_chapter", 0) or 0) + 1,
+            effective_start,
             checkpoint_data.get("model"),
             model,
         )
-
-    if checkpoint_data:
-        # Name the field that differs: "signature mismatch" alone is not
-        # actionable on its own.
-        changed = [
-            f"{key}: {checkpoint_data.get(key)!r} -> {value!r}"
-            for key, value in checkpoint_signature.items()
-            if checkpoint_data.get(key) != value
-        ]
-        if changed:
-            logging.warning(
-                "Checkpoint signature mismatch (%s). Ignoring previous checkpoint at %s "
-                "- the job will start at chapter %s and the chapters already in the "
-                "output EPUB will be translated again.",
-                ", ".join(changed),
-                _checkpoint_file,
-                start,
-            )
-            checkpoint_data = {}
-
-    last_completed_chapter = int(checkpoint_data.get("last_completed_chapter", 0) or 0)
-
-    effective_start = (
-        max(start, last_completed_chapter + 1) if resume_enabled else start
-    )
-
-    if resume_enabled and effective_start > end:
-        # Nothing left in the requested range: never touch the checkpoint again
-        # (writing it would move last_completed_chapter backwards and make the
-        # next run re-translate chapters that are already done).
+    if not pending:
+        # The checkpoint is left alone: there is nothing to add to it.
         logging.info(
-            "Nothing to translate: chapters %s-%s are already done "
-            "(checkpoint at chapter %s). Pass reset_checkpoint to redo them.",
+            "Nothing to translate: chapters %s-%s are already done. "
+            "Pass reset_checkpoint to redo them.",
             start,
             end,
-            last_completed_chapter,
         )
-
-    # Reuse what the output file already holds — but only for chapters this
-    # run does NOT translate. The chapters from effective_start on must be
-    # read from the original input epub: their copy in the output can be
-    # truncated/half-written (interrupted job, limit hit) or an older, worse
-    # translation, and translating from that copy would diff the translation
-    # against itself and loop the echo guard forever.
-    if resume_enabled and last_completed_chapter >= start and os.path.exists(output):
-        _restore_existing_output_content(
-            book,
-            output,
-            translate_from=effective_start,
-            translate_to=end,
-        )
-
-    selected_chapters = chapters[effective_start - 1:end]
-
-    if resume_enabled and effective_start > start:
+    elif len(pending) < end - start + 1:
         logging.info(
-            "Resuming from chapter %s (checkpoint file: %s)",
+            "Resuming from chapter %s, %s chapters to go (checkpoint file: %s)",
             effective_start,
+            len(pending),
             _checkpoint_file,
         )
         print(f"Resume enabled: skip to chapter {effective_start}/{total_chapters}")
+
+    selected_chapters = [chapters[number - 1] for number in pending]
 
     preview_soup = load_soup(selected_chapters[0]) if selected_chapters else None
     split_tag = detect_split_tag(preview_soup) if preview_soup is not None else "<br>"
@@ -574,6 +700,25 @@ def run_translation(
         manager = getattr(translator, "global_rules", None)
         return manager.mapping() if manager else {}
 
+    def _store(chapter_number: int, item, translated: str) -> None:
+        """Write one finished chapter to the book, then to the checkpoint."""
+        translated, fixed_names = normalize_names_in_html(translated, _name_map())
+        if fixed_names:
+            logging.info(
+                "Chapter %s: normalized %d name occurrences",
+                chapter_number, fixed_names,
+            )
+        item.content = translated.encode("utf-8")
+        save_epub(book, output, source_path=input)
+        progress.mark(chapter_number)
+        cb("chapter_done", {"chapter_number": chapter_number})
+
+    # Segment requests cannot go through the batch endpoint; taking that path
+    # anyway would hold the whole book in memory with nothing saved.
+    use_batch = engine == "openai" and openai_batch and not segment_enabled
+    if openai_batch and segment_enabled:
+        logging.info("openai_batch has no effect in segment mode")
+
     cb(
         "job_started",
         {
@@ -587,16 +732,15 @@ def run_translation(
     )
 
     try:
+        if redo and pending:
+            progress.forget_redone()
         if not selected_chapters:
             logging.info("No chapters to translate in selected range after resume filtering")
             save_epub(book, output, source_path=input)
-        elif engine == "openai" and openai_batch:
+        elif use_batch:
             soups = [preview_soup] if preview_soup is not None else []
             soups.extend(load_soup(item) for item in selected_chapters[1:])
 
-            batch_chapter_numbers = list(
-                range(effective_start, effective_start + len(selected_chapters))
-            )
             batch_file_names = [
                 getattr(item, "file_name", None) for item in selected_chapters
             ]
@@ -606,48 +750,21 @@ def run_translation(
             ]
             translated_chapters = translator.translate_book_html_batch(
                 soups,
-                chapter_numbers=batch_chapter_numbers,
+                chapter_numbers=pending,
                 chapter_file_names=batch_file_names,
                 chapter_titles=batch_titles,
                 should_stop=should_stop,
             )
 
-            for offset, (item, translated) in enumerate(
-                zip(selected_chapters, translated_chapters), start=0
+            for number, item, translated in zip(
+                pending, selected_chapters, translated_chapters
             ):
-                chapter_number = effective_start + offset
-                translated, fixed_names = normalize_names_in_html(
-                    translated, _name_map()
-                )
-                if fixed_names:
-                    logging.info(
-                        "Chapter %s: normalized %d name occurrences",
-                        chapter_number, fixed_names,
-                    )
-                item.content = translated.encode("utf-8")
-                save_epub(book, output, source_path=input)
-
-                if resume_enabled:
-                    _save_checkpoint(
-                        _checkpoint_file,
-                        {
-                            **checkpoint_signature,
-                            "model": model or checkpoint_data.get("model"),
-                            "from_chapter": start,
-                            "to_chapter": end,
-                            # never move the marker backwards (a run that resumes
-                            # inside a finished range must not lose progress)
-                            "last_completed_chapter": max(
-                                chapter_number, last_completed_chapter
-                            ),
-                            "updated_at": datetime.now().isoformat(timespec="seconds"),
-                        },
-                    )
-                cb("chapter_done", {"chapter_number": chapter_number})
+                _store(number, item, translated)
         else:
             total = len(selected_chapters)
-            for offset, item in enumerate(selected_chapters, start=0):
-                chapter_number = effective_start + offset
+            for offset, (chapter_number, item) in enumerate(
+                zip(pending, selected_chapters)
+            ):
                 title = getattr(item, "title", None) or getattr(item, "id", None)
                 file_name = getattr(item, "file_name", None)
                 cb(
@@ -672,32 +789,7 @@ def run_translation(
                         {"index": i, "total": n, "chapter": ch},
                     ),
                 )
-                translated, fixed_names = normalize_names_in_html(
-                    translated, _name_map()
-                )
-                if fixed_names:
-                    logging.info(
-                        "Chapter %s: normalized %d name occurrences",
-                        chapter_number, fixed_names,
-                    )
-                item.content = translated.encode("utf-8")
-                save_epub(book, output, source_path=input)
-
-                if resume_enabled:
-                    _save_checkpoint(
-                        _checkpoint_file,
-                        {
-                            **checkpoint_signature,
-                            "model": model or checkpoint_data.get("model"),
-                            "from_chapter": start,
-                            "to_chapter": end,
-                            "last_completed_chapter": max(
-                                chapter_number, last_completed_chapter
-                            ),
-                            "updated_at": datetime.now().isoformat(timespec="seconds"),
-                        },
-                    )
-                cb("chapter_done", {"chapter_number": chapter_number})
+                _store(chapter_number, item, translated)
 
         # Self-heal pass: chapters restored from a previous run (or written
         # before the glossary existed) get the canonical spellings too.
@@ -707,19 +799,8 @@ def run_translation(
         save_epub(book, output, source_path=input)
         logging.info("Saved translated EPUB to %s", output)
 
-        if resume_enabled and effective_start <= end:
-            _save_checkpoint(
-                _checkpoint_file,
-                {
-                    **checkpoint_signature,
-                    "model": model or checkpoint_data.get("model"),
-                    "from_chapter": start,
-                    "to_chapter": end,
-                    "last_completed_chapter": max(end, last_completed_chapter),
-                    "completed": True,
-                    "updated_at": datetime.now().isoformat(timespec="seconds"),
-                },
-            )
+        if pending:
+            progress.save(completed=True)
 
         finished_at = datetime.now()
         elapsed = finished_at - started_at

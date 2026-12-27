@@ -150,9 +150,11 @@ class NamesMixin:
         ]
         if not todo:
             return {}
+        # Only what is asked now counts as attempted; the rest waits its turn.
+        todo = todo[:12]
         self._name_repair_attempted.update(todo)
         try:
-            reply = self.engine.repair_names(todo[:12], excerpt) or ""
+            reply = self.engine.repair_names(todo, excerpt) or ""
         except Exception as error:
             logging.warning("Name repair failed: %s", error)
             log_consistency_event("NAME_REPAIR_FAILED", str(error))
@@ -163,7 +165,7 @@ class NamesMixin:
         self.global_rules.save()
         log_consistency_event(
             "NAME_REPAIR",
-            f"asked={min(len(todo), 12)} fixes={len(fixes)} "
+            f"asked={len(todo)} fixes={len(fixes)} "
             f"whitelist={len(self.global_rules.whitelist)}",
         )
         return fixes

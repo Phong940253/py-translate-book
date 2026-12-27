@@ -16,6 +16,23 @@ from .text import (  # noqa: F401  (name helpers)
     GlobalRulesState,
 )
 
+#: Key of a narration default that names no character ("tôi / cậu").
+NARRATION_GENERAL = "Mặc định"
+
+
+def _heading_body(line: str) -> list[str]:
+    """Rules written on the same line as their section heading.
+
+    ``5) Relationships: A -> B: bạn thân; B -> C: anh em`` -> one item per rule.
+    The prompt asks for some sections as "one short line", so this is common.
+    """
+    head, _, body = line.partition(":")
+    if "->" in head or "→" in head:              # "2) A -> B: …", no title at all
+        body = re.sub(r"^\d+\)\s*", "", line)
+    if body.count("->") > 1:
+        return [part.strip() for part in body.split(";") if part.strip()]
+    return [body.strip()] if body.strip() else []
+
 
 class AnalysisMixin:
     """Reads and parses the per-chapter analysis, gated by the chapter hash."""
@@ -145,24 +162,26 @@ class AnalysisMixin:
         """Extract '2) Address rules:' section."""
         result: dict[str, dict[str, str]] = {}
         in_section = False
+
+        def add(rule: str) -> None:
+            # parse "A -> B: xung ho"
+            match = re.match(r"(.+?)\s*->\s*(.+?):\s*(.+)", rule)
+            if match:
+                speaker, target, form = (part.strip() for part in match.groups())
+                result.setdefault(speaker, {})[target] = form
+
         for line in text.splitlines():
             stripped = line.strip()
             if stripped.lower().startswith("2)") or stripped.lower().startswith("address"):
                 in_section = True
+                for rule in _heading_body(stripped):
+                    add(rule)
                 continue
             if in_section:
                 # stop at next section
                 if re.match(r"^\d+\)", stripped) or stripped.lower().startswith("narration"):
                     break
-                # parse "A -> B: xung ho"
-                match = re.match(r"(.+?)\s*->\s*(.+?):\s*(.+)", stripped)
-                if match:
-                    speaker = match.group(1).strip()
-                    target = match.group(2).strip()
-                    form = match.group(3).strip()
-                    if speaker not in result:
-                        result[speaker] = {}
-                    result[speaker][target] = form
+                add(stripped)
         return result
 
     @staticmethod
@@ -170,10 +189,24 @@ class AnalysisMixin:
         """Extract '3) Narration' section."""
         result = {}
         in_section = False
+
+        def add(rule: str) -> bool:
+            # parse "char: pronoun" or "char → pronoun"
+            match = re.match(r"(.+?):\s*(.+)", rule) or re.match(
+                r"(.+?)\s*(?:→|->)\s*(.+)", rule
+            )
+            if match:
+                result[match.group(1).strip()] = match.group(2).strip()
+            return bool(match)
+
         for line in text.splitlines():
             stripped = line.strip()
             if stripped.lower().startswith("3)") or stripped.lower().startswith("narration"):
                 in_section = True
+                for rule in _heading_body(stripped):
+                    if not add(rule):
+                        # "tôi / cậu": a default for the whole narration
+                        result[NARRATION_GENERAL] = rule
                 continue
             if in_section:
                 low = stripped.lower()
@@ -185,14 +218,7 @@ class AnalysisMixin:
                     or low.startswith("quan hệ")
                 ):
                     break
-                # parse "char: pronoun" or "char → pronoun"
-                match = re.match(r"(.+?):\s*(.+)", stripped)
-                if not match:
-                    match = re.match(r"(.+?)\s*→\s*(.+)", stripped)
-                if match:
-                    key = match.group(1).strip()
-                    val = match.group(2).strip()
-                    result[key] = val
+                add(stripped)
         return result
 
     @staticmethod
@@ -212,6 +238,19 @@ class AnalysisMixin:
         """
         result: dict[str, dict[str, dict[str, str]]] = {}
         in_section = False
+
+        def add(rule: str) -> None:
+            match = re.match(r"(.+?)\s*->\s*(.+?):\s*(.+)", rule)
+            if not match:
+                return                       # section title / blank line
+            owner, target, value = (part.strip() for part in match.groups())
+            if owner.lower().startswith(("relationship", "quan hệ")):
+                return
+            result.setdefault(owner, {})[target] = {
+                "type": value.split(":", 1)[0].strip(),
+                "label": value,
+            }
+
         for line in text.splitlines():
             stripped = line.strip()
             low = stripped.lower()
@@ -220,21 +259,12 @@ class AnalysisMixin:
                     "quan hệ"
                 ):
                     in_section = True
+                    for rule in _heading_body(stripped):
+                        add(rule)
                 continue
             if re.match(r"^\d+\)", stripped):
                 break                        # next numbered section ends it
-            match = re.match(r"(.+?)\s*->\s*(.+?):\s*(.+)", stripped)
-            if not match:
-                continue                     # section title / blank line
-            owner, target, value = (part.strip() for part in match.groups())
-            if not owner or not target or not value:
-                continue
-            if owner.lower().startswith(("relationship", "quan hệ")):
-                continue
-            result.setdefault(owner, {})[target] = {
-                "type": value.split(":", 1)[0].strip(),
-                "label": value,
-            }
+            add(stripped)
         return result
 
     @staticmethod

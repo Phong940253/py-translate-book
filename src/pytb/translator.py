@@ -120,7 +120,10 @@ class Translator(
         # segment (see UNTRANSLATED_CJK_LEAK_RATIO).
         self.max_cjk_ratio = min(
             1.0,
-            max(0.0, float(max_cjk_ratio or UNTRANSLATED_CJK_LEAK_RATIO)),
+            # 0 is a real setting (no Chinese tolerated), only None is "unset".
+            max(0.0, float(
+                UNTRANSLATED_CJK_LEAK_RATIO if max_cjk_ratio is None else max_cjk_ratio
+            )),
         )
         self.paragraph_completeness_ratio = min(
             1.0,

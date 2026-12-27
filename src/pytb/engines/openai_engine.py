@@ -4,7 +4,7 @@ import os
 import tempfile
 import time
 
-from openai import OpenAI
+from openai import OpenAI, OpenAIError
 from .base import TranslationEngine
 from ..logging_utils import log_text
 
@@ -33,10 +33,15 @@ class OpenAIEngine(TranslationEngine):
 
         messages = self._build_messages(system_prompt, text)
 
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-        )
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+            )
+        except OpenAIError as error:
+            # RuntimeError is what the translator retries; the SDK's own
+            # classes would end the whole job on one timeout.
+            raise RuntimeError(f"OpenAI request failed: {error}") from error
 
         output = (response.choices[0].message.content or "").strip()
         if not output:

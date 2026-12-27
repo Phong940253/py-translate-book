@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup
 import errno
 import re
 import os
+import posixpath
 import shutil
 import time
 import zipfile
@@ -129,18 +130,57 @@ def _to_bytes(content):
     return bytes(content)
 
 
-def _resolve_archive_name(archive_names, file_name):
+def _opf_name(source_zip) -> str | None:
+    """Archive name of the package file, as ``container.xml`` declares it."""
+    names = source_zip.namelist()
+    if "META-INF/container.xml" in names:
+        container = source_zip.read("META-INF/container.xml").decode("utf-8", "ignore")
+        match = re.search(r"""\bfull-path\s*=\s*["']([^"']+)["']""", container)
+        if match and match.group(1) in names:
+            return match.group(1)
+    return next((name for name in names if name.lower().endswith(".opf")), None)
+
+
+def _archive_name(opf_dir: str, file_name: str) -> str:
+    """Where a manifest href lives in the zip: hrefs are relative to the OPF."""
+    return posixpath.normpath(posixpath.join(opf_dir, file_name))
+
+
+def _resolve_archive_name(archive_names, file_name, opf_dir=""):
+    exact = _archive_name(opf_dir, file_name)
+    if exact in archive_names:
+        return exact
     if file_name in archive_names:
         return file_name
 
+    # Sorted: the names come from a set, and "whichever is first" picked a
+    # different file from one process to the next.
     suffix = f"/{file_name}"
     matches = [name for name in archive_names if name.endswith(suffix)]
-    if len(matches) == 1:
-        return matches[0]
-    if matches:
-        return matches[0]
+    return min(matches, key=lambda name: (len(name), name), default=None)
 
-    return None
+
+_SVG_RE = re.compile(r"<svg\b.*?</svg\s*>", re.IGNORECASE | re.DOTALL)
+_CAMEL_NAME_RE = re.compile(r"(?:</?|\s)([a-z]+[A-Z][A-Za-z]*)(?=[\s=/>])")
+
+
+def _restore_svg_case(soup, original_content) -> None:
+    """Undo ``html.parser`` lower-casing names inside inline SVG.
+
+    SVG is case-sensitive: with ``viewbox`` a cover page loses its scaling.
+    """
+    original = _to_bytes(original_content).decode("utf-8", errors="ignore")
+    names = {
+        name.lower(): name
+        for svg in _SVG_RE.findall(original)
+        for name in _CAMEL_NAME_RE.findall(svg)
+    }
+    if not names:
+        return
+    for svg in soup.find_all("svg"):
+        for tag in [svg, *svg.find_all(True)]:
+            tag.name = names.get(tag.name, tag.name)
+            tag.attrs = {names.get(key, key): val for key, val in tag.attrs.items()}
 
 
 def _merge_translated_document(original_content, translated_content):
@@ -157,6 +197,7 @@ def _merge_translated_document(original_content, translated_content):
     for child in list(translated_container.contents):
         original_container.append(child)
 
+    _restore_svg_case(original_soup, original_content)
     return original_soup.encode("utf-8")
 
 
@@ -356,6 +397,8 @@ def save_epub(book, path, source_path=None):
 
     with zipfile.ZipFile(source_path, "r") as source_zip:
         archive_names = set(source_zip.namelist())
+        opf_name = _opf_name(source_zip)
+        opf_dir = posixpath.dirname(opf_name or "")
         replacements = {}
         additions = {}
 
@@ -365,7 +408,7 @@ def save_epub(book, path, source_path=None):
             if not file_name or content is None:
                 continue
 
-            archive_name = _resolve_archive_name(archive_names, file_name)
+            archive_name = _resolve_archive_name(archive_names, file_name, opf_dir)
             if archive_name is None:
                 additions[file_name] = _to_bytes(content)
                 continue
@@ -387,16 +430,16 @@ def save_epub(book, path, source_path=None):
         # New items (e.g. generated illustrations) are added to the zip but the
         # original OPF manifest does not know about them. Inject manifest entries
         # so readers render them and the EPUB stays valid.
-        if additions:
-            opf_names = [n for n in archive_names if n.lower().endswith(".opf")]
-            if opf_names:
-                opf_name = opf_names[0]
-                opf_bytes = source_zip.read(opf_name)
-                updated_opf = _inject_manifest_entries(
-                    opf_bytes.decode("utf-8", errors="ignore"),
-                    additions,
-                )
-                replacements[opf_name] = updated_opf.encode("utf-8")
+        if additions and opf_name:
+            opf_bytes = source_zip.read(opf_name)
+            updated_opf = _inject_manifest_entries(
+                opf_bytes.decode("utf-8", errors="ignore"),
+                additions,
+            )
+            replacements[opf_name] = updated_opf.encode("utf-8")
+        additions = {
+            _archive_name(opf_dir, name): data for name, data in additions.items()
+        }
 
         _rewrite_archive(source_zip, archive_names, path, replacements, additions)
         return

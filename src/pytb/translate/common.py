@@ -298,7 +298,8 @@ def _repair_surplus_closes(source: str, out: str) -> str:
         )
     return result
 
-_BARE_P_CLOSE_RE = re.compile(r"(?<![</;])p(?:>|&gt;)", re.IGNORECASE)
+# A letter before the "p" means another word or tag: "</sup>" is not a "</p>".
+_BARE_P_CLOSE_RE = re.compile(r"(?<![A-Za-z0-9</;])p(?:>|&gt;)", re.IGNORECASE)
 
 def _repair_bare_p_close(source: str, out: str) -> str:
     """Restore ``</p>`` where the model emitted a mangled ``p>``/``p&gt;``.

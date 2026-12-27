@@ -99,8 +99,11 @@ class TestSaveEpubWritesManifest(unittest.TestCase):
                 opf = zf.read(opf_names[0]).decode("utf-8")
                 self.assertIn("images/generated/ch1-x.jpg", opf)
                 self.assertIn("image/jpeg", opf)
-                # image file is actually present
-                self.assertIn("images/generated/ch1-x.jpg", zf.namelist())
+                # the file is where that href points: next to the OPF
+                self.assertIn(
+                    os.path.dirname(opf_names[0]) + "/images/generated/ch1-x.jpg",
+                    zf.namelist(),
+                )
 
             os.unlink(out_path)
         finally:
