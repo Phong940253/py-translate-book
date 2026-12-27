@@ -1,0 +1,67 @@
+# Builds the Android app and keeps the APK as a workflow artifact.
+#
+# This is a debug build, signed with a throwaway key: a phone refuses to install
+# it over the released app. The release key never leaves the owner's machine.
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, "fix/**"]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build the web app
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npx cap sync android
+
+      - name: Build the APK
+        working-directory: frontend/android
+        run: bash ./gradlew assembleDebug testDebugUnitTest --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: py-translate-book-debug-apk
+          path: frontend/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      # Informative only: lint reports old code as well, so it must not hide the APK.
+      - name: Android lint
+        working-directory: frontend/android
+        continue-on-error: true
+        run: bash ./gradlew :app:lintDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lint
+          path: frontend/android/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
