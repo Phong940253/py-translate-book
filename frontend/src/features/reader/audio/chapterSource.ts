@@ -166,7 +166,11 @@ export async function requestBundle(options: {
       // already, so a second press is cheap.
       await startTtsCache(path, chapter, 1, voice || undefined);
       started = true;
-    } catch {
+    } catch (error) {
+      // Only a model that is still loading gets better by waiting. A refusal
+      // (no permission, no such chapter, no server) used to be retried too:
+      // the reader pressed play and heard nothing for a minute and a half.
+      if (!/tts not ready \(state=(idle|loading)\)/.test(String(error))) return null;
       onProgress?.(null);
       await new Promise((resolve) => setTimeout(resolve, RENDER_POLL_MS));
       await getTtsStatus().catch(() => null);

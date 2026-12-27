@@ -11,7 +11,7 @@ const offlineAudio = await load("lib/offlineAudio.ts");
 const { apiUrl } = await load("lib/apiBase.mjs");
 const { loadDocHtml } = await load("lib/readerDoc.mjs");
 const { cachedResponse } = await load("lib/offlineFallback.mjs");
-const { resolveChapterSource } = await load("features/reader/audio/chapterSource.ts");
+const { requestBundle, resolveChapterSource } = await load("features/reader/audio/chapterSource.ts");
 
 function bookServer({ total = 5, doc }) {
   const seen = [];
@@ -139,4 +139,26 @@ test("audio build is asked for on the API host and a lost job ends the wait (H27
   } finally {
     globalThis.setTimeout = realTimeout;
   }
+});
+
+test("a refused render falls back at once, a loading model is waited for", async () => {
+  installBrowser();
+  const ask = async (status, error) => {
+    let starts = 0;
+    globalThis.fetch = async (request) => {
+      if (String(request.url || request).includes("/tts/cache/start")) starts += 1;
+      return json({ error }, status);
+    };
+    const source = await requestBundle({
+      path: "b.epub", chapter: 1, voice: "", index: 0,
+      loadBundle: async () => null,
+      cancelled: () => starts >= 2,
+    });
+    assert.equal(source, null);
+    return starts;
+  };
+  assert.equal(await ask(401, "cần đăng nhập"), 1);
+  assert.equal(await ask(502, "bad gateway"), 1);
+  assert.equal(await ask(503, "tts not ready (state=error)"), 1);
+  assert.equal(await ask(503, "tts not ready (state=loading)"), 2);
 });

@@ -160,7 +160,10 @@ export function useChapterBundle({
         playResolveRef.current = finish;
         setCurrentItem(itemIndex);
         if (!pausedRef.current) {
-          void audio.play().catch(fail);
+          // Pausing before the sound starts rejects play(); see playBundle.
+          void audio.play().catch(() => {
+            if (!pausedRef.current) fail();
+          });
         }
       }),
     [frameRef, pausedRef, setCurrentItem, takeOverPainting, tokenRef],
@@ -442,6 +445,10 @@ export function useChapterBundle({
             }
           }
           void audio.play().catch(() => {
+            // A pause pressed before the sound starts rejects this promise too.
+            // Taken for a broken file, it sent a paused reader to the sentence
+            // stream, which ran on through the chapter and into the next one.
+            if (pausedRef.current && token === tokenRef.current) return;
             cleanup();
             resolve("failed");
           });

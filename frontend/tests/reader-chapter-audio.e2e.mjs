@@ -345,9 +345,38 @@ test("stopping during a bundled chapter does not advance it", async (t) => {
   // The synthetic chapter is 9 s long; stop after a moment and then wait past
   // the point where it would have ended. Resolving a pending play as "ended"
   // is the bug that made every stop jump one chapter forward.
-  await page.getByRole("button", { name: "Dừng đọc" }).first().click();
+  // `exact`: the name is also the tail of "Tạm dừng đọc".
+  await page.getByRole("button", { name: "Dừng đọc", exact: true }).click();
   await page.waitForTimeout(10_000);
   assert.match(page.url(), /[?&]n=1(&|$)/, `the reader moved to another chapter: ${page.url()}`);
+});
+
+test("pausing before the sound starts pauses, and resuming continues", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const { page, requests } = await openReader(browser, t);
+  // Hold play() open, as a slow device does: the pause always lands in the gap.
+  await page.evaluate(() => {
+    const native = HTMLMediaElement.prototype.play;
+    let held = false;
+    HTMLMediaElement.prototype.play = function play(...args) {
+      if (held) return native.apply(this, args);
+      held = true;
+      return new Promise((_, reject) => {
+        this.addEventListener("pause-pressed", () => reject(new DOMException("x", "AbortError")), { once: true });
+        const pause = this.pause.bind(this);
+        this.pause = () => { delete this.pause; pause(); this.dispatchEvent(new Event("pause-pressed")); };
+      });
+    };
+  });
+  await startReading(page);
+  await page.getByRole("button", { name: "Tạm dừng đọc" }).click();
+  await page.waitForTimeout(3000);
+  assert.ok(!requests.includes("STREAM"), "a paused reader must not start the sentence stream");
+  assert.match(page.url(), /[?&]n=1(&|$)/);
+  await page.getByRole("button", { name: "Tiếp tục đọc" }).click();
+  await page.getByRole("button", { name: "Tạm dừng đọc" }).waitFor({ timeout: 5000 });
+  assert.ok(!requests.includes("STREAM"), "resuming plays the same file");
 });
 
 /** Select a few characters inside one paragraph of the reader iframe. */
