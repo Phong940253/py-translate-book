@@ -334,6 +334,15 @@ export function LibraryPage() {
             })}
           </div>
         </section>
+      ) : showShelf ? (
+        // Same box as the placeholder: dropping it for a reader with nothing in
+        // progress pulled the whole page up by the shelf's height (0.10 CLS).
+        <section className="h-[126px] space-y-2" data-testid="continue-shelf-empty">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">{t("Tiếp tục đọc")}</h2>
+          <p className="flex h-[98px] items-center justify-center rounded-xl border border-dashed border-line px-4 text-center text-xs text-muted">
+            {t("Sách bạn đang đọc sẽ hiện ở đây.")}
+          </p>
+        </section>
       ) : null}
 
       <div className="card space-y-3 p-4">

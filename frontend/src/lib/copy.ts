@@ -323,6 +323,7 @@ const EXTRA: [string, string][] = [
   ["Đang đọc aloud", "Reading aloud"],
   ["Tiếp tục đọc", "Continue reading"],
   ["Dừng đọc", "Stop reading"],
+  ["Sách bạn đang đọc sẽ hiện ở đây.", "Books you are reading will show up here."],
   ["Tạm dừng đọc", "Pause reading"],
   ["Mở điều khiển TTS", "Open TTS controls"],
   ["Đóng TTS", "Close TTS"],
