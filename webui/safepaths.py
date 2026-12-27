@@ -144,6 +144,10 @@ def _job_paths_error(params: dict) -> str | None:
     if not allowed(os.path.dirname(out) or "."):
         return "output is outside the folders this app may write"
 
+    if os.path.normcase(os.path.realpath(inp)) == os.path.normcase(os.path.realpath(out)):
+        # The worker rewrites the output after every chapter, from the input.
+        return "output must be a different file from input"
+
     cfg = str(params.get("config_path") or "").strip()
     if cfg and (
         not os.path.isfile(cfg)

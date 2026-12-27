@@ -121,8 +121,12 @@ LAN-only thì rủi ro thấp; nếu publish thì cần rate limit.
 | Rule | Trần | Khoá theo |
 |---|---|---|
 | `login` | 5 lần / 5 phút | IP (`remote_addr`) |
-| `write` | 120 lần / 60 giây | IP |
-| `tts` | 180 lần / 60 giây | IP |
+| `write` | 120 lần / 60 giây | IP, chỉ request ghi từ ngoài LAN |
+| `tts` | 180 lần / 60 giây | IP, `POST /api/tts` và `/api/tts/stream` từ ngoài LAN |
+
+IP là `remote_addr`, hoặc địa chỉ trong `X-Forwarded-For` khi `PYTB_TRUST_PROXY=1` (nếu
+không mọi khách sau proxy dùng chung một bộ đếm). `write` và `tts` được áp trong
+`guards._rate_gate`. Request GET nặng (`/api/library/search`) **chưa** bị giới hạn.
 
 `POST /api/auth/login` trả **429 + `Retry-After`**; lần bị từ chối **vẫn được ghi**
 nên spam tiếp tục bị khoá, còn đăng nhập thành công thì xoá bộ đếm của IP đó.
@@ -154,6 +158,11 @@ cuộc tấn công nó chặn):
 | F4 | `_same_origin_only()`: method ghi có `Sec-Fetch-Site` khác `same-origin`/`none`, hoặc `Origin` khác `Host` → 403 | cross-site → 403, UI thật → 200 |
 | F5 | `_job_paths_error()` cho tạo job và PATCH: `input` phải là `.epub` có thật, `output` phải là `.epub` trong thư mục cho phép (`PROJECT_ROOT`, temp, `PYTB_JOB_ROOTS`), `config_path` là `.yaml`, rules là `.json` | input `win.ini` → 400, output `C:\Windows\evil.epub` → 400, job thường → 201 |
 | F6 | `_guard_endpoints()` chạy trước mọi lần lưu config: link-local/metadata luôn bị chặn; loopback/RFC1918 chỉ được giữ nếu **đã** có trong config (Ollama/webai), thêm mới thì bị từ chối trừ khi `PYTB_ALLOW_PRIVATE_ENDPOINTS=1` | `169.254.169.254` → 400, `10.1.2.3` mới → 400, `127.0.0.1:8080` đang dùng → 200 |
+
+F6 còn chặn các cách viết khác của cùng địa chỉ: IP dạng số nguyên/rút gọn
+(`http://2852039166/`, `127.1`), dấu chấm cuối, IPv4 bọc trong IPv6, và tên miền kiểu
+`10.0.0.1.nip.io`. Tên miền khác **không** được phân giải: một tên do kẻ tấn công quản lý
+trỏ về địa chỉ nội bộ vẫn lọt.
 
 F7 (rate limit) đã đóng bằng `webui/rate_limit.py` (xem trên).
 

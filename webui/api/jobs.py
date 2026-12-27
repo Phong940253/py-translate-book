@@ -64,12 +64,14 @@ from pytb.job import (
     list_supported_engines,
     list_engine_models,
 )
+from pytb.checkpoint import done_ranges, merge_ranges
 from pytb.model_lister import fetch_models
 
 from flask import Blueprint
 
 bp = Blueprint('jobs', __name__)
 from webui.safepaths import _job_paths_error
+from webui.services import _chapter_range_error, whole_number
 from webui.services import _as_bool, _as_int, _as_optional_positive_int, _job_meta, _job_payload, _live_job, _precache_range_error, _takeover_stale_run
 from webui import runtime
 
@@ -205,7 +207,8 @@ def api_job_create():
         "segment_max_chars": _as_optional_positive_int(payload.get("segment_max_chars")),
         "segment_max_segments": _as_optional_positive_int(payload.get("segment_max_segments")),
     }
-    error = _job_paths_error(params) or _precache_range_error(params)
+    error = (_job_paths_error(params) or _chapter_range_error(params)
+             or _precache_range_error(params))
     if error:
         return jsonify({"error": error}), 400
     job = runtime.registry().create(params)
@@ -232,6 +235,23 @@ def api_job_state(job_id: str):
         "error": meta.get("error"),
     })
 
+def _translated_ranges(params: dict, progress: dict) -> tuple[int, list[list[int]]]:
+    """``(last completed chapter, [[first, last], ...])`` of a job's output.
+
+    The checkpoint outlives the job record, so it decides when it exists. The
+    record alone only vouches for this run, which starts at ``from_chapter``:
+    the chapters before it are still the source text.
+    """
+    last = whole_number(progress.get("last_completed"))
+    output = str(params.get("output") or "")
+    checkpoint = book_store._read_checkpoint(output + ".checkpoint.json") if output else None
+    if checkpoint:
+        last = max(last, whole_number(checkpoint.get("last_completed_chapter")))
+        return last, done_ranges(checkpoint)
+    first = max(1, whole_number(params.get("from_chapter")))
+    return last, merge_ranges([[first, last]])
+
+
 @bp.get("/api/jobs/<job_id>/chapters")
 def api_job_chapters(job_id: str):
     """Per-chapter view of a job: title, length, done?, cached audio?
@@ -254,23 +274,7 @@ def api_job_chapters(job_id: str):
     source = str(params.get("input") or "")
     output = str(params.get("output") or "")
 
-    def _last_completed() -> int:
-        value = 0
-        try:
-            value = int(progress.get("last_completed") or 0)
-        except (TypeError, ValueError):
-            value = 0
-        # The checkpoint outlives the job record: a restart or a page reload
-        # must not lose the fact that chapters 1..N are translated.
-        checkpoint = book_store._read_checkpoint(output + ".checkpoint.json") if output else None
-        if isinstance(checkpoint, dict):
-            try:
-                value = max(value, int(checkpoint.get("last_completed_chapter") or 0))
-            except (TypeError, ValueError):
-                pass
-        return value
-
-    last_completed = _last_completed()
+    last_completed, translated = _translated_ranges(params, progress)
     chapters: list[dict] = []
     error = None
     book_path = output if output and os.path.exists(output) else source
@@ -314,7 +318,7 @@ def api_job_chapters(job_id: str):
             "n": item["n"],
             "title": item["title"],
             "chars": item["chars"],
-            "translated": item["n"] <= last_completed,
+            "translated": any(first <= item["n"] <= last for first, last in translated),
             "has_log": item["n"] in logged,
             "audio_pieces": int((audio.get(item["n"]) or {}).get("cached") or 0),
             "audio_bytes": int((audio.get(item["n"]) or {}).get("bytes") or 0),
@@ -423,7 +427,8 @@ def api_job_update(job_id: str):
 
     if not params.get("input"):
         return jsonify({"error": "input is required"}), 400
-    error = _job_paths_error(params) or _precache_range_error(params)
+    error = (_job_paths_error(params) or _chapter_range_error(params)
+             or _precache_range_error(params))
     if error:
         return jsonify({"error": error}), 400
     if not params.get("output"):
@@ -444,9 +449,12 @@ def api_job_stop(job_id: str):
     if proc is not None:
         proc.join(timeout=2)
         runtime.get("core_runner")._PROCS.pop(job_id, None)
-        meta = runtime.registry().load_meta(job_id) or {}
-        if meta.get("status") in ("running", "queued"):
+        # The worker kept its progress in the JSON; this process's copy is from
+        # the launch, and saving it as it is would wipe that progress.
+        runtime.registry().reload(job_id)
+        if job.status in ("running", "queued"):
             job.status = "stopped"
+            job.stop_requested = True
             runtime.registry().save(job)
     meta = _job_meta(job_id) or job.meta()
     return jsonify({"job": _job_payload(meta)})
@@ -465,6 +473,13 @@ def api_job_delete(job_id: str):
         return jsonify({"error": "job not found"}), 404
     return jsonify({"deleted": job_id})
 
+#: A run in one of these states has ended and may be continued.
+_RESUMABLE = ("stopped", "interrupted", "error")
+
+#: How long Resume waits for the previous worker to finish exiting.
+_WORKER_EXIT_SECS = 5.0
+
+
 @bp.post("/api/jobs/<job_id>/resume")
 def api_job_resume(job_id: str):
     job = _live_job(job_id)
@@ -473,14 +488,58 @@ def api_job_resume(job_id: str):
     # A record left at "running" by a worker that no longer exists is a dead
     # run, not a live one: take it over instead of refusing to resume.
     _takeover_stale_run(job)
-    if job.status not in ("stopped", "interrupted", "error"):
-        # Return the live state with the refusal so a page holding a stale
-        # "stopped" snapshot can refresh itself instead of retrying forever.
-        meta = _job_meta(job_id) or job.meta()
-        return jsonify({
-            "error": f"cannot resume a {job.status} job",
-            "job": _job_payload(meta),
-        }), 409
+    if job.status not in _RESUMABLE:
+        return _resume_refused(job, job.status)
+    # The status alone cannot decide: two quick clicks, or two servers sharing
+    # the folder, both read "stopped" and both started a worker on one output.
+    if not _claim_finished_run(job_id):
+        return _resume_refused(job, "running")
+    try:
+        # Another run may have started and ended between the check and the claim.
+        job = _live_job(job_id)
+        if job is None or job.status not in _RESUMABLE:
+            runtime.registry().release_run(job_id)
+            if job is None:
+                return jsonify({"error": "job not found"}), 404
+            return _resume_refused(job, job.status)
+        _restart(job)
+    except BaseException:
+        runtime.registry().release_run(job_id)
+        raise
+    meta = _job_meta(job_id) or job.meta()
+    return jsonify({"job": _job_payload(meta)})
+
+
+def _claim_finished_run(job_id: str) -> bool:
+    """Claim a job that reads as ended, waiting briefly for its worker to exit.
+
+    A worker saves "stopped" a moment before it is gone, and Stop followed by
+    Resume is a normal thing to click. The wait ends as soon as the job runs
+    again, i.e. when another request won the claim.
+    """
+    deadline = time.monotonic() + _WORKER_EXIT_SECS
+    while not runtime.registry().claim_run(job_id):
+        job = _live_job(job_id)
+        if job is None or job.status not in _RESUMABLE or time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def _resume_refused(job, status: str):
+    """409 with the live state, so a page holding a stale "stopped" snapshot can
+    refresh itself instead of retrying forever."""
+    meta = _job_meta(job.id) or job.meta()
+    return jsonify({
+        "error": f"cannot resume a {status} job",
+        "job": _job_payload(meta),
+    }), 409
+
+
+def _restart(job) -> None:
+    """Start a worker for a finished run (the caller holds the run claim)."""
+    job_id = job.id
+    before = job.status
     job.stop_requested = False
     runtime.registry().clear_stop_request(job_id)
     job.error = None
@@ -493,9 +552,13 @@ def api_job_resume(job_id: str):
     job.params = params
     job.status = "running"
     runtime.registry().save(job)
-    runtime.get("core_runner").start_job(runtime.registry(), job)
-    meta = _job_meta(job_id) or job.meta()
-    return jsonify({"job": _job_payload(meta)})
+    try:
+        runtime.get("core_runner").start_job(runtime.registry(), job)
+    except BaseException:
+        # Nothing is running: leave the record resumable, not stuck at "running".
+        job.status = before
+        runtime.registry().save(job)
+        raise
 
 
 @bp.route("/api/jobs/<job_id>/stream")

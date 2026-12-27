@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
+from tests import app_env  # noqa: F401  (before webui.app)
 from pytb import paths, users
 from webui import rate_limit
 from webui.app import create_app
@@ -63,7 +64,10 @@ class AuthTest(unittest.TestCase):
         users.create_user("chủ", "bí mật 123", users.OWNER)
         for path in ("/api/reader/state", "/api/reader/annotations", "/api/reading/sync"):
             response = self.request("PUT" if path.endswith("state") else "POST", path, addr=PUBLIC, json={})
-            self.assertNotEqual(response.status_code, 403, f"{path} was refused to a reader")
+            # Not "forbidden": the browser may ask them to sign in, and until then
+            # it keeps their place itself. The files on disk are the owner's.
+            self.assertEqual(response.status_code, 401, path)
+            self.assertTrue(response.json["login_required"], path)
 
     def test_having_accounts_does_not_open_the_port(self):
         """Remote access is a decision, not a side effect of creating a user.

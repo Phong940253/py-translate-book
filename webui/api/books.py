@@ -23,6 +23,9 @@ import threading
 import time
 import urllib.parse
 import uuid
+import zipfile
+
+from ebooklib.epub import EpubException
 
 # Allow running as a bare script (python webui/app.py): ensure the project root
 # is importable so `from webui.xxx import ...` resolves regardless of CWD.
@@ -69,7 +72,7 @@ from pytb.model_lister import fetch_models
 from flask import Blueprint
 
 bp = Blueprint('books', __name__)
-from webui.services import _validate_epub
+from webui.services import _book_image, _validate_epub
 from webui import runtime
 
 
@@ -93,20 +96,20 @@ def api_book_cover():
     """
     path = request.args.get("path", "")
     try:
-        _validate_epub(path)
+        path = _validate_epub(path)
     except ValueError:
         return send_from_directory(runtime.dist(), "cover-placeholder.svg", max_age=3600)
     cover = get_cover(path)
     if not cover:
         return send_from_directory(runtime.dist(), "cover-placeholder.svg", max_age=3600)
     data, mime = cover
-    return send_file(io.BytesIO(data), mimetype=mime, max_age=3600)
+    return _book_image(data, mime, 3600)
 
 @bp.get("/api/books/preview")
 def api_book_preview():
     path = request.args.get("path", "")
     try:
-        _validate_epub(path)
+        path = _validate_epub(path)
         chapter = int(request.args.get("chapter", "1"))
         max_chars = int(request.args.get("max_chars", "4000"))
     except (TypeError, ValueError) as exc:
@@ -115,6 +118,9 @@ def api_book_preview():
         text, total = book_store.preview_chapter(path, chapter, max_chars)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+    except (zipfile.BadZipFile, EpubException, SyntaxError, KeyError, OSError) as exc:
+        # SyntaxError: lxml's XMLSyntaxError for a broken OPF.
+        return jsonify({"error": f"cannot read this EPUB: {exc}"}), 422
     return jsonify({
         "path": path,
         "chapter": chapter,
@@ -128,7 +134,7 @@ def api_reader_chapter():
     """Chapter items for v2 TTS/search clients (same backend as v1)."""
     path = request.args.get("path", "")
     try:
-        _validate_epub(path)
+        path = _validate_epub(path)
         n = int(request.args.get("n", "1"))
         doc = reader.load_book(path)
         chapter = doc.chapter(n)

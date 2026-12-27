@@ -14,6 +14,9 @@ import time
 _LOCK = threading.Lock()
 _HITS: dict[tuple[str, str], list[float]] = {}
 
+#: Sweep forgotten addresses once this many are remembered.
+_MAX_KEYS = 1000
+
 #: (limit, window seconds) per rule name.
 RULES: dict[str, tuple[int, int]] = {
     "login": (5, 300),
@@ -39,11 +42,23 @@ def hit(rule: str, who: str) -> tuple[bool, int]:
     with _LOCK:
         stamps = [t for t in _HITS.get(key, []) if now - t < window]
         stamps.append(now)
+        # The newest limit+1 decide; a flood must not grow the list without end.
+        stamps = stamps[-(limit + 1):]
+        if len(_HITS) > _MAX_KEYS:
+            _drop_stale(now)
         _HITS[key] = stamps
         if len(stamps) <= limit:
             return True, 0
         retry = max(1, int(window - (now - stamps[0])) + 1)
         return False, retry
+
+
+def _drop_stale(now: float) -> None:
+    """Forget addresses with nothing left in their window (holds ``_LOCK``)."""
+    for key in list(_HITS):
+        window = RULES.get(key[0], RULES["write"])[1]
+        if now - _HITS[key][-1] >= window:
+            del _HITS[key]
 
 
 def reset(rule: str | None = None, who: str | None = None) -> None:

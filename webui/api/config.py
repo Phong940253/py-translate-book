@@ -197,7 +197,10 @@ def api_settings():
 
 @bp.put("/api/config/settings")
 def api_settings_save():
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not payload:
+        # A broken or missing body used to count as a form with every box empty.
+        return jsonify({"error": "a JSON object with the settings is required"}), 400
     values = payload.get("values", payload)
     if not isinstance(values, dict):
         return jsonify({"error": "values must be an object"}), 400

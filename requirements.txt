@@ -5,6 +5,7 @@
 # --- Core: EPUB read/write + HTML parsing ---
 EbookLib>=0.18
 beautifulsoup4>=4.12
+lxml>=5.0
 requests>=2.0
 
 # --- Crawler source "shu69" (69shuba is behind Cloudflare) ---
@@ -20,7 +21,16 @@ tqdm>=4.66
 PyYAML>=6.0
 
 # --- Web UI (Flask pulls in Werkzeug + Jinja2 automatically) ---
-Flask>=3,<4
+# 3.1: per-request upload limit (request.max_content_length)
+Flask>=3.1,<4
+# Sanitizes book HTML before the reader shows it
+nh3>=0.2.17
 
 # --- WebUI v2: YouTube music import (ffmpeg must be on PATH for MP3 output) ---
 yt-dlp>=2024.1.1
+
+# --- Read aloud (TTS). The rest of the app runs without vieneu: its model engine
+# is loaded on first use. ---
+numpy>=1.26
+soundfile>=0.12
+# Optional, large (downloads a model):  pip install vieneu

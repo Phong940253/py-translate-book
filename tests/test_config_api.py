@@ -15,6 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tests import app_env  # noqa: F401  (before webui.app)
 from webui import app as webui_app
 
 

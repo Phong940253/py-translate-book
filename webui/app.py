@@ -86,6 +86,7 @@ from translator import paths
 import webui.guards as guards
 import webui.services as services
 from webui.api import register_all
+from webui.sidecar import SidecarUnreadable
 from pytb.registry import JobRegistry
 
 # ---------------------------------------------------------------------------
@@ -123,7 +124,19 @@ registry = JobRegistry()
 TOKEN_ENV = guards.TOKEN_ENV
 TOKEN_COOKIE = guards.TOKEN_COOKIE
 JOB_STALE_SECS = services.JOB_STALE_SECS
-_probe_quiet = _ProbeQuietHandler if "_ProbeQuietHandler" in globals() else None
+
+
+def _install_error_handlers(app: Flask) -> None:
+    """JSON answers for failures any route can meet."""
+
+    @app.errorhandler(SidecarUnreadable)
+    def _sidecar_unreadable(exc):
+        # 503, not an empty list: the browser must not take "locked" for "none".
+        return jsonify({"error": str(exc)}), 503
+
+    @app.errorhandler(413)
+    def _too_large(exc):
+        return jsonify({"error": "file or request is too large"}), 413
 
 
 def create_app() -> Flask:
@@ -132,6 +145,7 @@ def create_app() -> Flask:
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
     cors.install(app)
     guards.install(app)
+    _install_error_handlers(app)
     register_all(app)
     app.register_blueprint(music_bp)
     app.register_blueprint(voices_bp)

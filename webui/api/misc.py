@@ -76,7 +76,11 @@ from webui import runtime
 def set_lang(code):
     if code not in i18n.SUPPORTED:
         abort(400)
-    resp = redirect(request.args.get("next") or "/")
+    target = request.args.get("next") or "/"
+    # Only a path of this app: "//host" and "/\\host" are other sites to a browser.
+    if not re.fullmatch(r"/(?![/\\])[^\\\x00-\x20]*", target):
+        target = "/"
+    resp = redirect(target)
     resp.set_cookie("lang", code, max_age=60 * 60 * 24 * 365)
     return resp
 
@@ -88,7 +92,11 @@ def serve_image(filename):
                           what="image")
     except ValueError:
         abort(404)
-    return send_file(path)
+    resp = send_file(path)
+    if path.lower().endswith(".svg"):
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+    return resp
 
 @bp.route("/download")
 def download():

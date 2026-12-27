@@ -104,7 +104,10 @@ class MusicImportTests(unittest.TestCase):
 
     def test_import_then_stream_and_delete(self):
         fake_yt_dlp = types.SimpleNamespace(YoutubeDL=FakeYoutubeDL)
-        with mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}):
+        # The fake never runs ffmpeg, so its absence must not fail the test.
+        with mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}), \
+                mock.patch.object(music.shutil, "which", return_value="ffmpeg-not-used"), \
+                mock.patch.object(music, "_probe_duration", return_value=None):
             job = music.start_import("https://youtu.be/fakeid")
             deadline = time.time() + 5
             while time.time() < deadline:
@@ -154,7 +157,10 @@ class MusicImportTests(unittest.TestCase):
 
     def test_cancel_slow_import_leaves_no_track(self):
         fake_yt_dlp = types.SimpleNamespace(YoutubeDL=SlowFakeYoutubeDL)
-        with mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}):
+        # The fake never runs ffmpeg, so its absence must not fail the test.
+        with mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}), \
+                mock.patch.object(music.shutil, "which", return_value="ffmpeg-not-used"), \
+                mock.patch.object(music, "_probe_duration", return_value=None):
             job = music.start_import("https://youtu.be/slow")
             deadline = time.time() + 3
             while time.time() < deadline:

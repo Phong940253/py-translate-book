@@ -23,6 +23,7 @@ from bs4 import XMLParsedAsHTMLWarning
 
 from webui.books import is_translation_output
 from webui.reader_state import _atomic_write
+from webui.sidecar import read_json
 
 # The NCX/XHTML navigation files are XML; html.parser handles them fine (we only
 # read structure) but warns loudly. lxml itself is available for the OPF.
@@ -52,15 +53,18 @@ def ann_path_for(path: str) -> str:
     return os.path.splitext(path)[0] + ".ann.json"
 
 
-def load_anns(path: str) -> list:
-    try:
-        with open(ann_path_for(path), encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return []
+def load_anns(path: str, *, for_write: bool = False) -> list:
+    """The saved annotations, ``[]`` when there are none.
+
+    Raises ``SidecarUnreadable`` instead of answering ``[]`` for a file that is
+    only locked: the next save would replace every highlight with the new one.
+    """
+    data = read_json(ann_path_for(path), (dict, list), for_write=for_write)
     if isinstance(data, dict):
         data = data.get("anns")
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    return [ann for ann in data if isinstance(ann, dict)]
 
 
 def save_anns(path: str, anns: list) -> None:
@@ -69,6 +73,7 @@ def save_anns(path: str, anns: list) -> None:
     raw = json.dumps({"v": 1, "anns": anns}, ensure_ascii=False)
     if len(raw.encode("utf-8")) > _ANN_FILE_MAX:
         raise ValueError("annotations too large")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     _atomic_write(ann_path_for(path), raw)
 
 

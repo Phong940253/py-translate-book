@@ -5,8 +5,9 @@ Identity has three shapes (see docs/login-plan.md):
 
 * a request from the LAN is the owner — one person, many devices, no password;
 * a request from outside with a valid session cookie is that account;
-* anything else is a reader: it may look and listen, and keep its own reading
-  position, notes and statistics, but may not change the app.
+* anything else is a reader: it may look and listen. With a session it also
+  keeps its own reading position, notes and statistics (separate from the
+  owner's, see ``services.sidecar_base``); it may never change the app.
 """
 """Flask server for py-translate-book: one JSON API plus the React WebUI.
 
@@ -89,14 +90,19 @@ _TOKEN_FREE_PATHS = {"/health"}
 
 _TOKEN_FREE_PREFIXES = ("/assets/",)
 
-#: Writes a reader is allowed to make: their own place in the book, their own
-#: notes, and their own statistics. Everything else that changes the app is the
-#: owner's.
+#: Writes a signed-in reader is allowed to make: their own place in the book,
+#: their own notes, and their own statistics. Everything else that changes the
+#: app is the owner's. Anonymous visitors have no "own", so they get a 401 and
+#: the browser keeps their place locally.
 READER_WRITES = (
     "/api/reader/state",
     "/api/reader/annotations",
     "/api/reading/sync",
 )
+
+#: Reading aloud is a POST only because the text goes in the body; it changes
+#: nothing. Exact paths: ``/api/tts/cache/...`` below them does.
+_LISTEN_PATHS = {"/api/tts", "/api/tts/stream"}
 
 #: Answered before anyone is identified (otherwise the login page cannot render,
 #: because the shell, its assets and the manifest all come from here).
@@ -172,6 +178,8 @@ def _identity():
     forwarded = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
     if trusted_proxy and forwarded:
         addr = forwarded
+    #: Whom to rate-limit: behind a trusted proxy every visitor shares its address.
+    g.client_addr = addr or "?"
     g.lan = _is_lan(addr)
     g.user = None
     g.role = user_store.READER
@@ -204,11 +212,48 @@ def _role_gate():
         return jsonify({"error": "cần quyền quản trị", "role": g.get("role")}), 403
     if request.method not in _UNSAFE_METHODS:
         return
-    if any(request.path == path or request.path.startswith(path + "/") for path in READER_WRITES):
+    if request.path in _LISTEN_PATHS:
+        return
+    if g.get("user") and any(
+            request.path == path or request.path.startswith(path + "/")
+            for path in READER_WRITES):
         return
     if not g.get("user") and request.path.startswith("/api/"):
         return jsonify({"error": "cần đăng nhập", "login_required": True}), 401
     return jsonify({"error": "cần quyền quản trị", "role": g.get("role")}), 403
+
+def _rate_gate():
+    """Slow down writes and speech from outside the LAN (429 + Retry-After).
+
+    The home network is left alone: it is the owner, and one person reading
+    aloud while a book is edited must never be throttled.
+    """
+    if g.get("lan") or request.method not in _UNSAFE_METHODS:
+        return
+    if request.path.startswith("/api/auth/"):  # login has its own, tighter rule
+        return
+    rule = "tts" if request.path in _LISTEN_PATHS else "write"
+    allowed, retry = rate_limit.hit(rule, g.client_addr)
+    if allowed:
+        return
+    response = jsonify({"error": f"quá nhiều yêu cầu. Thử lại sau {retry} giây.",
+                        "retry_after": retry})
+    response.status_code = 429
+    response.headers["Retry-After"] = str(retry)
+    return response
+
+
+def _json_object_only():
+    """Every JSON body of this API is an object; routes call ``.get`` on it.
+
+    A list or a string used to reach that call and answer an HTML 500.
+    """
+    if request.method not in _UNSAFE_METHODS or not request.is_json:
+        return
+    body = request.get_json(silent=True)
+    if body is not None and not isinstance(body, dict):
+        return jsonify({"error": "the JSON body must be an object"}), 400
+
 
 def _same_origin_only():
     """Reject state-changing requests a browser marks as cross-site.
@@ -258,7 +303,8 @@ def _token_gate():
         or request.cookies.get(TOKEN_COOKIE)
         or ""
     ).strip()
-    if supplied and hmac.compare_digest(supplied, expected):
+    if supplied and hmac.compare_digest(
+            supplied.encode("utf-8", "replace"), expected.encode("utf-8", "replace")):
         g.token_ok = True
         return
     if request.path.startswith("/api/"):
@@ -312,12 +358,14 @@ def _no_cache(resp):
 
 def install(app) -> None:
     """Attach every guard to ``app`` (order matters: LAN, identity, origin,
-    role, token, id)."""
+    role, token, rate, id, body)."""
     app.before_request(_lan_only)
     app.before_request(_identity)
     app.before_request(_role_gate)
     app.before_request(_same_origin_only)
     app.before_request(_token_gate)
+    app.before_request(_rate_gate)
     app.before_request(_job_id_gate)
+    app.before_request(_json_object_only)
     app.after_request(_no_cache)
     app.after_request(_token_cookie)

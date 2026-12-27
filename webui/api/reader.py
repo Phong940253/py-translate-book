@@ -71,6 +71,7 @@ from flask import Blueprint
 from webui import runtime
 
 bp = Blueprint('reader', __name__)
+from webui.services import _book_image, sidecar_base
 from webui.services import _doc_error_page, _reader_doc, _reader_doc_for, _reader_path, _validate_epub_path
 
 
@@ -90,7 +91,7 @@ def api_reader_image():
     data, mime = reader.read_image(doc.path, src)
     if not data:
         abort(404)
-    return send_file(io.BytesIO(data), mimetype=mime, max_age=86400)
+    return _book_image(data, mime, 86400)
 
 @bp.route("/api/reader/toc")
 def api_reader_toc():
@@ -140,19 +141,13 @@ def api_reader_res():
         data, mime = None, None
     if not data:
         abort(404)
-    headers = {"X-Content-Type-Options": "nosniff"}
-    if mime == "image/svg+xml":
-        # SVG opened as a document could run scripts; force a no-op CSP.
-        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
-    resp = send_file(io.BytesIO(data), mimetype=mime, max_age=86400)
-    resp.headers.update(headers)
-    return resp
+    return _book_image(data, mime, 86400)
 
 @bp.route("/api/reader/state", methods=["GET", "PUT"])
 def api_reader_state():
     """Per-book reading state (position + settings) sidecar <book>.reader.json."""
     if request.method == "GET":
-        path = _reader_path()
+        path = sidecar_base(_reader_path())
         state = reader.load_state(path)
         # `rev` rides on top of the state (not inside a wrapper) so a cached
         # older client still finds `pos`/`settings` where it expects them.
@@ -162,7 +157,7 @@ def api_reader_state():
     state = payload.get("state")
     if not isinstance(state, dict):
         return jsonify({"error": "state object is required"}), 400
-    path = _validate_epub_path(str(payload.get("path", "")))
+    path = sidecar_base(_validate_epub_path(str(payload.get("path", ""))))
     try:
         rev = reader.update_state(path, state)
     except ValueError as e:
@@ -197,14 +192,14 @@ def api_reader_search():
 def api_reader_annotations():
     """Highlights/notes CRUD on the sidecar ``<book>.ann.json``."""
     if request.method == "GET":
-        path = _reader_path()
+        path = sidecar_base(_reader_path())
         return jsonify({"anns": reader.load_anns(path)})
 
     if request.method == "DELETE":
-        path = _validate_epub_path(request.args.get("path", ""))
+        path = sidecar_base(_validate_epub_path(request.args.get("path", "")))
         ann_id = request.args.get("id", "")
         with reader._ANN_LOCK:
-            anns = reader.load_anns(path)
+            anns = reader.load_anns(path, for_write=True)
             kept = [a for a in anns if a.get("id") != ann_id]
             if len(kept) == len(anns):
                 return jsonify({"error": "unknown id"}), 404
@@ -227,8 +222,9 @@ def api_reader_annotations():
         return jsonify({"error": str(e)}), 400
 
     now = int(time.time())
+    path = sidecar_base(path)
     with reader._ANN_LOCK:
-        anns = reader.load_anns(path)
+        anns = reader.load_anns(path, for_write=True)
         if request.method == "POST":
             ann["id"] = uuid.uuid4().hex[:12]
             ann["created"] = ann["updated"] = now
@@ -521,7 +517,8 @@ def api_tts_cache_start():
     try:
         job = tts.ENGINE.start_cache(doc, voice, ch, chapters,
                                         book=os.path.basename(doc.path),
-                                        workers=workers)
+                                        workers=workers,
+                                        loader=reader.load_book)
     except RuntimeError as e:
         return jsonify({"error": str(e), "state": tts.ENGINE.state}), 503
     except ValueError as e:

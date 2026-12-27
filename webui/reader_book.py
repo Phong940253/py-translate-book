@@ -22,7 +22,7 @@ import nh3
 from bs4 import BeautifulSoup, Tag
 from bs4 import XMLParsedAsHTMLWarning
 
-from pytb.checkpoint import checkpoint_info
+from pytb.checkpoint import chapter_done, checkpoint_info
 from webui.books import is_translation_output
 
 # The NCX/XHTML navigation files are XML; html.parser handles them fine (we only
@@ -51,12 +51,24 @@ def _html_soup(text: str):
         return BeautifulSoup(text, "html.parser")
 
 
+def _own_label(li):
+    """The entry's own ``<a>`` (or ``<span>``), never one of a nested list."""
+    for name in ("a", "span"):
+        for tag in li.find_all(name):
+            if tag.find_parent("li") is li:
+                return tag
+    return None
+
+
 def _walk_ol(ol, map_href, want_type=False):
     """Nested TOC entries from an EPUB3 nav ``<ol>``."""
     nodes = []
     for li in ol.find_all("li", recursive=False):
-        a = li.find("a", recursive=False) or li.find("a")
-        title = _collapse(a.get_text(" ", strip=True)) if a else ""
+        # ``<li><span>Part One</span><ol>…``: a heading without a link. Looking
+        # for any <a> below would borrow the first child's title and target.
+        label = _own_label(li)
+        a = label if label is not None and label.name == "a" else None
+        title = _collapse(label.get_text(" ", strip=True)) if label is not None else ""
         href = a.get("href") if a else None
         n, frag = map_href(href)
         node = {"title": title, "n": n, "frag": frag, "children": []}
@@ -127,15 +139,32 @@ def _parse_ncx(text: str, ncx_dir: str, n_by_zip):
     return walk(navmap)
 
 
-def _retitle(nodes, chapters):
-    """Prefer the document's own (migrated) title over the nav label."""
+def _entries_per_chapter(nodes, counts=None) -> dict:
+    """How many entries of a navigation tree point into each chapter."""
+    counts = {} if counts is None else counts
     for nd in nodes:
         if nd.get("n"):
-            doc_title = chapters[nd["n"] - 1]["title"]
-            if doc_title:
-                nd["title"] = doc_title
+            counts[nd["n"]] = counts.get(nd["n"], 0) + 1
+        _entries_per_chapter(nd.get("children") or [], counts)
+    return counts
+
+
+def _retitle(nodes, chapters, counts=None):
+    """Prefer the document's own (migrated) title over the nav label.
+
+    Not when the document has no title of its own ("Chương 7" is our
+    placeholder), and not for one of several sections inside a chapter: they
+    would all end up with the chapter's title.
+    """
+    counts = _entries_per_chapter(nodes) if counts is None else counts
+    for nd in nodes:
+        if nd.get("n"):
+            chapter = chapters[nd["n"] - 1]
+            section = nd.get("frag") and counts.get(nd["n"], 0) > 1
+            if not nd["title"] or (chapter["titled"] and not section):
+                nd["title"] = chapter["title"]
         if nd.get("children"):
-            _retitle(nd["children"], chapters)
+            _retitle(nd["children"], chapters, counts)
 
 
 def _count_nodes(nodes) -> int:
@@ -247,8 +276,7 @@ class BookDoc:
         no translation yet. Later chapters are judged on their own, so a gap in
         the middle of a book never hides a finished chapter behind it.
         """
-        info = checkpoint_info(getattr(self, "path", ""))
-        if info and info["last_completed"] >= n:
+        if chapter_done(checkpoint_info(getattr(self, "path", "")), n):
             return True
         return self.chapter_is_translated(n)
 
@@ -347,10 +375,14 @@ def parse_book(path: str) -> BookDoc:
             chapters.append({
                 "n": len(chapters) + 1,
                 "title": title or f"Chương {len(chapters) + 1}",
+                "titled": bool(title),
                 "zip": entry["zip"],
                 "chars": chars,
             })
 
+        if not nav_ref:  # the spine may leave the nav out; the manifest may not
+            nav_ref = next(
+                (e["zip"] for e in manifest.values() if "nav" in e["props"]), None)
         if not ncx_ref:
             for entry in manifest.values():
                 if entry["mt"] == "application/x-dtbncx+xml":
@@ -563,27 +595,32 @@ def read_image(path: str, src: str):
     return data, _MIME.get(ext, "application/octet-stream")
 
 
-def _rewrite_css_urls(css: str, css_dir: str) -> str:
-    """Point ``url(...)`` / ``@import`` inside a stylesheet at the resource endpoint."""
+def _rewrite_css_urls(css: str, css_dir: str, book_path: str) -> str:
+    """Point ``url(...)`` / ``@import`` inside a stylesheet at the resource endpoint.
+
+    The endpoint needs to know the book, and the browser requests exactly what is
+    written here, so every URL carries ``path``. Always quoted: a bare value may
+    hold spaces, and ``@import`` accepts no bare one at all.
+    """
 
     def repl(m):
-        quote, value = m.group(1), m.group(2).strip()
-        return "url(" + _css_value(value, css_dir) + ")"
+        return 'url("' + _css_value(m.group(2).strip(), css_dir, book_path) + '")'
 
     def imp(m):
-        return "@import " + _css_value(m.group(2).strip(), css_dir)
+        return "@import " + repl(m)
 
     out = _CSS_URL_RX.sub(repl, css)
     return _CSS_IMPORT_RX.sub(imp, out)
 
 
-def _css_value(value: str, css_dir: str) -> str:
+def _css_value(value: str, css_dir: str, book_path: str) -> str:
     if not value or value.startswith("#") or _SCHEME_RX.match(value):
         return value  # fragments and external/data URLs stay as they are
     ref, _ = _normalize_ref(css_dir, value)
     if not ref:
         return value
-    return _RES_URL + "?ref=" + urllib.parse.quote(ref, safe="/")
+    return (_RES_URL + "?ref=" + urllib.parse.quote(ref, safe="/")
+            + "&path=" + urllib.parse.quote(book_path, safe=""))
 
 
 def read_resource(path: str, ref: str):
@@ -605,7 +642,7 @@ def read_resource(path: str, ref: str):
     mime = _MIME[ext]
     if ext == ".css":
         css_dir = os.path.dirname(entry).replace("\\", "/")
-        data = _rewrite_css_urls(_decode(data), css_dir).encode("utf-8")
+        data = _rewrite_css_urls(_decode(data), css_dir, path).encode("utf-8")
     return data, mime
 
 

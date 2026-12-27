@@ -24,6 +24,8 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, abort, jsonify, request, send_file
 
+from webui.sidecar import read_json
+
 PROJECT_ROOT = paths.PROJECT_ROOT
 MUSIC_DIR = paths.MUSIC_DIR
 INDEX_FILE = os.path.join(MUSIC_DIR, "library.json")
@@ -98,14 +100,18 @@ def _track_id(filename: str) -> str:
 
 
 def _read_index() -> dict:
-    try:
-        with open(INDEX_FILE, encoding="utf-8") as fh:
-            payload = json.load(fh)
-        if isinstance(payload, dict) and isinstance(payload.get("tracks"), list):
-            return payload
-    except (OSError, ValueError, TypeError):
-        pass
-    return {"version": 1, "tracks": []}
+    """The saved index; an empty one when there is no usable file.
+
+    Titles, favourites and moods live only here, so a locked file raises
+    ``SidecarUnreadable`` instead of being rebuilt from file names, and a
+    damaged one is copied aside (every caller writes the index back).
+    """
+    payload = read_json(INDEX_FILE, dict, for_write=True)
+    if payload is None or not isinstance(payload.get("tracks"), list):
+        payload = {"version": 1, "tracks": []}
+        if os.path.exists(INDEX_FILE):
+            _save_index(payload)  # once: the damaged copy is kept aside
+    return payload
 
 
 def _save_index(payload: dict) -> None:
@@ -249,12 +255,20 @@ def update_track(track_id: str, *, title: object = None, artist: object = None,
     return None
 
 
-def delete_tracks(track_ids: list[object]) -> int:
+def delete_tracks(track_ids: list[object]) -> tuple[int, list[dict]]:
+    """Delete what can be deleted. Returns ``(removed, [{"id", "error"}])``.
+
+    One file that is still playing must not hide that the others are gone.
+    """
     removed = 0
+    failed = []
     for track_id in dict.fromkeys(str(value) for value in track_ids):
-        if delete_track(track_id):
-            removed += 1
-    return removed
+        try:
+            if delete_track(track_id):
+                removed += 1
+        except RuntimeError as exc:
+            failed.append({"id": track_id, "error": str(exc)})
+    return removed, failed
 
 
 def save_upload(upload) -> dict:
@@ -369,6 +383,40 @@ def start_import(url: str, *, playlist: bool = False) -> dict:
     return _job_public(job)
 
 
+def _entries_by_id(info: dict) -> dict[str, dict]:
+    """yt-dlp's metadata per video id: the video itself and playlist entries."""
+    nested = info.get("entries")
+    entries = [info, *(nested if isinstance(nested, list) else [])]
+    return {str(e["id"]): e for e in entries if isinstance(e, dict) and e.get("id")}
+
+
+def _import_file(source: str, entry: dict, url: str) -> dict | None:
+    """Move one downloaded file into the library; ``None`` when over the limits."""
+    duration = entry.get("duration")
+    if duration and float(duration) > MAX_DURATION:
+        return None
+    if os.path.getsize(source) > MAX_BYTES:
+        return None
+    ext = os.path.splitext(source)[1].lower() or ".mp3"
+    video_id = Path(source).stem
+    track_id = hashlib.sha1(f"{url}|{video_id}|{source}".encode("utf-8")).hexdigest()[:16]
+    filename = f"{track_id}{ext}"
+    dest = os.path.join(MUSIC_DIR, filename)
+    os.replace(source, dest)
+    return {
+        "id": track_id,
+        "file": filename,
+        "title": _clean_text(entry.get("title"), _display_title(os.path.basename(source))),
+        "artist": _clean_text(entry.get("artist")),
+        "duration": round(float(duration), 2) if duration else None,
+        "source_url": entry.get("webpage_url") or url,
+        "added_at": _now(),
+        "size": os.path.getsize(dest),
+        "favorite": False,
+        "moods": [],
+    }
+
+
 def _run_import(job_id: str, url: str) -> None:
     global _active_import
     tmpdir = None
@@ -453,35 +501,15 @@ def _run_import(job_id: str, url: str) -> None:
                 files.append(path)
         if not files:
             raise RuntimeError("Không tìm thấy file audio sau khi tải.")
-        entries = info.get("entries") if isinstance(info.get("entries"), list) else [info]
-        if not playlist:
-            entries = [info]
+        # Matched by id (the file name): a skipped or failed video leaves no file,
+        # and the folder is not listed in playlist order.
+        by_id = _entries_by_id(info)
         tracks = []
-        for source, entry in zip(files, entries):
-            duration = entry.get("duration") if isinstance(entry, dict) else None
-            if duration and float(duration) > MAX_DURATION:
-                continue
-            if os.path.getsize(source) > MAX_BYTES:
-                continue
-            ext = os.path.splitext(source)[1].lower() or ".mp3"
-            track_id = hashlib.sha1(
-                (url + "|" + str((entry or {}).get("id") if isinstance(entry, dict) else "") + "|" + source).encode("utf-8")
-            ).hexdigest()[:16]
-            filename = f"{track_id}{ext}"
-            dest = os.path.join(MUSIC_DIR, filename)
-            os.replace(source, dest)
-            tracks.append({
-                "id": track_id,
-                "file": filename,
-                "title": _clean_text((entry or {}).get("title") if isinstance(entry, dict) else "", _display_title(filename)),
-                "artist": _clean_text((entry or {}).get("artist") if isinstance(entry, dict) else ""),
-                "duration": round(float(duration), 2) if duration else None,
-                "source_url": ((entry or {}).get("webpage_url") or url) if isinstance(entry, dict) else url,
-                "added_at": _now(),
-                "size": os.path.getsize(dest),
-                "favorite": False,
-                "moods": [],
-            })
+        for source in files:
+            entry = by_id.get(Path(source).stem) or (info if len(files) == 1 and not playlist else {})
+            track = _import_file(source, entry, url)
+            if track:
+                tracks.append(track)
         if not tracks:
             raise RuntimeError("Không có track audio hợp lệ trong playlist.")
         with _lock:
@@ -545,6 +573,9 @@ def api_music_list_v2():
 
 @music_bp.post("/upload")
 def api_music_upload():
+    # The app-wide body limit is 64 MB; this route promises 250 MB per file (plus
+    # the multipart wrapping). Must be set before the form is parsed.
+    request.max_content_length = MAX_UPLOAD_BYTES + 1024 * 1024
     upload = request.files.get("file")
     if not upload:
         return jsonify({"error": "Chưa chọn file audio."}), 400
@@ -579,7 +610,10 @@ def api_music_bulk_delete():
     ids = payload.get("ids")
     if not isinstance(ids, list):
         return jsonify({"error": "ids phải là một danh sách."}), 400
-    return jsonify({"deleted": delete_tracks(ids)})
+    removed, failed = delete_tracks(ids)
+    if failed and not removed:
+        return jsonify({"error": failed[0]["error"], "deleted": 0, "failed": failed}), 409
+    return jsonify({"deleted": removed, "failed": failed})
 
 
 @music_bp.post("/import")

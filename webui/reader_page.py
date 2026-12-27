@@ -105,7 +105,7 @@ _ALLOWED_TAGS = {
     "mstyle", "mspace", "mphantom", "menclose", "maction", "annotation",
     "annotation-xml",
     # svg (subset — case is restored by the browser's foreign-content rules)
-    "svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline",
+    "svg", "image", "g", "path", "rect", "circle", "ellipse", "line", "polyline",
     "polygon", "defs", "use", "symbol", "marker", "lineargradient",
     "radialgradient", "stop", "clippath", "mask", "pattern", "text", "tspan",
     "foreignobject", "switch", "desc", "view",
@@ -114,7 +114,7 @@ _ALLOWED_ATTRS = frozenset({
     "class", "id", "style", "title", "lang", "xml:lang", "dir", "role",
     "href", "src", "srcset", "alt", "width", "height", "loading", "decoding",
     "colspan", "rowspan", "span", "start", "type", "rel", "media", "sizes",
-    "charset", "xmlns", "xlink:href", "viewbox", "preserveaspectratio", "fill",
+    "charset", "xmlns", "xlink:href", "viewBox", "preserveAspectRatio", "fill",
     "stroke", "stroke-width", "transform", "d", "opacity", "points", "cx",
     "cy", "r", "rx", "ry", "x", "y", "x1", "y1", "x2", "y2", "offset",
     "stop-color", "stop-opacity", "text-anchor", "font-size", "font-family",

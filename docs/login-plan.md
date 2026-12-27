@@ -76,12 +76,18 @@ Ma trận quyền:
 |---|---|---|
 | Đọc thư viện, chương, mục lục, ảnh, tìm trong sách | ✓ | ✓ |
 | Nghe TTS, xem thống kê của chính thiết bị | ✓ | ✓ |
-| Lưu vị trí đọc, ghi chú/highlight (`PUT /api/reader/state`, `/api/reader/annotations`) | ✓ | ✓ |
+| Lưu vị trí đọc, ghi chú/highlight, thống kê (`PUT /api/reader/state`, `/api/reader/annotations`, `/api/reading/sync`) | ✓ khi đã đăng nhập, 401 khi ẩn danh | ✓ |
 | Tạo/sửa/xoá job dịch, crawl, config, xoá cache, thêm sách | ✗ 403 | ✓ |
 | Quản lý user, đổi mật khẩu người khác | ✗ | ✓ |
 
 Vì sao `reader` vẫn được ghi vị trí + ghi chú: người đọc phải nhớ mình đang ở đâu
 và highlight của họ là dữ liệu của họ, không phải quyền quản trị.
+
+Dữ liệu đó nằm **riêng cho từng tài khoản** trong `var/cache/readers/<user id>/`, không
+chung file `<sách>.reader.json` / `<sách>.ann.json` cạnh sách (của chủ). Trước đây dùng
+chung nên khách, kể cả ẩn danh, dời được chỗ đọc và xoá được highlight của chủ. Khách ẩn
+danh không có chỗ lưu trên server: đọc được sách, thấy danh sách ghi chú trống, còn vị trí
+đọc chỉ nằm trong trình duyệt của họ. Muốn ghim hoặc ghi chú thì đăng nhập.
 
 Cookie phiên chỉ dành cho chủ khi ở ngoài LAN (điện thoại 4G) — nó phát cookie,
 và mọi thiết bị LAN vẫn vào thẳng nên "lười đăng nhập" vẫn đúng.
@@ -110,7 +116,8 @@ UI: React đọc `GET /api/auth/me` → `{user: {role: "owner"|"reader"}, lan: t
 
 `webui/rate_limit.py`: cửa sổ trượt trong RAM theo `(ip, route)`.
 - `POST /api/auth/login`: 5 lần / 5 phút / IP, sai liên tiếp thì 429 + `Retry-After`.
-- Route nặng (`/api/jobs` POST, `/api/tts/*`): 120 lần / phút / phiên.
+- Request ghi từ ngoài LAN: 120 lần / phút / IP; đọc thành tiếng (`/api/tts`,
+  `/api/tts/stream`): 180 lần / phút / IP. LAN là chủ nên không giới hạn.
 - Khoá theo IP lấy từ `request.remote_addr`; **không** tin `X-Forwarded-For`
   trừ khi có `PYTB_TRUST_PROXY=1`.
 
@@ -153,7 +160,7 @@ riêng là đủ.
 - **Test LAN/ngoài LAN** (quan trọng nhất): request với `remote_addr=127.0.0.1`,
   `192.168.1.20`, `10.0.0.5`, `::1` → `owner` và `POST /api/jobs` được phép;
   `remote_addr=203.0.113.9` không cookie → `reader`, `POST /api/jobs` = 403,
-  `GET /api/reader/doc` = 200, `PUT /api/reader/state` = 200.
+  `GET /api/reader/doc` = 200, `PUT /api/reader/state` = 401 (200 khi đã đăng nhập).
 - `X-Forwarded-For: 192.168.1.5` từ IP công cộng **không** thành `owner`
   (và thành `owner` khi đặt `PYTB_TRUST_PROXY=1`).
 - Không có `users.json` → không chặn gì trong LAN (test cũ xanh, không sửa test để pass).

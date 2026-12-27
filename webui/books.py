@@ -9,6 +9,7 @@ import time
 from ebooklib import epub
 
 from translator import paths
+from pytb.checkpoint import done_ranges
 from pytb.epub_utils import iter_chapters, load_soup
 
 PROJECT_ROOT = paths.PROJECT_ROOT
@@ -72,9 +73,15 @@ def get_cover(path: str):
     meta = book.get_metadata("OPF", "cover")
     if meta:
         # OPF <meta name="cover" content="<manifest-id>">: the id is the value.
-        cover_id = meta[0][0]
+        # ebooklib files the attributes in the second slot; the first is the
+        # element's text, which is empty here.
+        cover_id = (meta[0][1] or {}).get("content") or meta[0][0]
         if cover_id:
             item = book.get_item_with_id(cover_id)
+        if item is not None and not (
+            getattr(item, "media_type", "") or ""
+        ).startswith("image/"):
+            item = None  # some books name the cover *page* here
 
     images = [
         it
@@ -235,9 +242,10 @@ def is_translation_output(path: str) -> bool:
 def _read_checkpoint(path: str):
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
     except Exception:  # noqa: BLE001
         return None
+    return data if isinstance(data, dict) else None
 
 
 def _normalize_path(p: str):
@@ -272,9 +280,10 @@ def _job_files():
 def _load_job(path):
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
     except Exception:  # noqa: BLE001
         return None
+    return data if isinstance(data, dict) else None
 
 
 def _job_done_outputs() -> set:
@@ -311,9 +320,14 @@ def _job_path_links() -> list:
 def _is_done(cp: dict) -> bool:
     if cp.get("completed") is True:
         return True
-    last = int(cp.get("last_completed_chapter") or 0)
-    to = cp.get("to_chapter")
-    return bool(to) and last >= int(to)
+    try:
+        first = max(1, int(cp.get("from_chapter") or 1))
+        last = int(cp.get("to_chapter") or 0)
+    except (TypeError, ValueError):
+        return False
+    # The whole requested range, not just its last chapter: a run may leave gaps.
+    return last > 0 and any(
+        start <= first and end >= last for start, end in done_ranges(cp))
 
 
 def _progress_from_checkpoint(cp: dict, e: dict) -> dict:
@@ -503,7 +517,9 @@ def _alias_map(eps: list) -> dict:
         if not e.get("translations") and source:
             partner = by_abs.get(_normalize_path(source))
             if partner:
-                union(e["base_name"], partner)
+                # The source is the root: the card's id is derived from it, so
+                # adding a translation must not rename the book's card.
+                union(partner, e["base_name"])
     for src, out in _job_path_links():
         a, b = by_abs.get(src), by_abs.get(out)
         if a and b:

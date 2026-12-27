@@ -17,6 +17,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import struct
 import sys
 import tempfile
@@ -75,10 +76,31 @@ _BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localdomain", ".localhost")
 
 _METADATA_HOSTS = {"metadata.google.internal", "metadata", "instance-data"}
 
+#: Public DNS names that answer with whatever address is written in them
+#: (10.0.0.1.nip.io), or always with loopback.
+_WILDCARD_DNS = ("nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me")
+
+
+def _host_address(host: str):
+    """The address ``host`` spells out, or ``None`` for a real name.
+
+    ``http://2852039166/``, ``http://127.1/`` and ``http://0x7f.1/`` are not
+    addresses to ``ipaddress`` but are to the C library that connects.
+    """
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(host))
+        except (OSError, ValueError):
+            return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
 def _endpoint_key(url: str) -> str:
     """``host:port`` for comparing endpoints (scheme ignored)."""
     parsed = urllib.parse.urlsplit(str(url or "").strip())
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         return ""
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -103,6 +125,10 @@ def _endpoint_problem(url: str, existing: set) -> str | None:
     stay usable only when they are already configured — that is how Ollama and
     the webai proxy work — so an attacker cannot add a new internal target.
     Set PYTB_ALLOW_PRIVATE_ENDPOINTS=1 to add one deliberately from the UI.
+
+    Names are not resolved: the answer can change between this check and the
+    request, and a save must work offline. Only the well-known services that turn
+    a name into any address are refused.
     """
     raw = str(url or "").strip()
     if not raw:
@@ -110,23 +136,25 @@ def _endpoint_problem(url: str, existing: set) -> str | None:
     parsed = urllib.parse.urlsplit(raw if "://" in raw else "http://" + raw)
     if parsed.scheme not in ("http", "https"):
         return "only http(s) endpoints are supported"
-    host = (parsed.hostname or "").strip().lower()
+    # A trailing dot is the same host to DNS ("metadata.google.internal.").
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return "endpoint has no host"
+    try:
+        parsed.port
+    except ValueError:
+        return "endpoint has an invalid port"
     if host in _METADATA_HOSTS or host.endswith(_BLOCKED_HOST_SUFFIXES):
         return f"{host} is a cloud-metadata or local-only host and is refused"
 
-    address = None
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        address = None
+    address = _host_address(host)
     if address is not None:
         if address.is_link_local or address.is_multicast or address.is_unspecified:
             return f"{host} is a link-local/unspecified address and is refused"
         private = address.is_loopback or address.is_private
     else:
-        private = host == "localhost"
+        private = host == "localhost" or any(
+            host == name or host.endswith("." + name) for name in _WILDCARD_DNS)
     if private:
         if os.environ.get(_ALLOW_PRIVATE_ENDPOINTS_ENV) == "1":
             return None

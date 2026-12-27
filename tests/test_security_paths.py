@@ -18,8 +18,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tests import app_env
 from webui import app as webui_app
 from pytb.registry import JobRegistry
+
+app_env.use_fake_build(webui_app)
 
 BASE_CFG = {
     "openai": {"api_key": "sk-old", "model": "gpt-4o-mini"},
@@ -50,7 +53,14 @@ class SecurityPaths(unittest.TestCase):
 
     def test_images_refuses_traversal(self):
         """GET /images/..\\..\\config.yaml used to return the provider keys."""
-        self.assertTrue(os.path.isfile(os.path.join(webui_app.PROJECT_ROOT, "config.yaml")))
+        # The same layout as the project: the file sits two folders above.
+        pictures = os.path.join(self.tmp, "images", "generated")
+        os.makedirs(pictures)
+        with open(os.path.join(self.tmp, "config.yaml"), "w", encoding="utf-8") as fh:
+            fh.write("openai:\n  api_key: sk-secret\n")
+        patcher = mock.patch.object(webui_app, "ILLUSTRATION_DIR", pictures)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for attack in (
             "..\\..\\config.yaml",
             "../../config.yaml",

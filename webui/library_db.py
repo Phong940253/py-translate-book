@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS search_job(
 """
 
 _AUDIO_TTL = 60.0
+_SEARCH_FRESH_SECS = 60.0
 _CONTENT_KEY_BYTES = 1 << 20
 
 _RANK_ORDER = {"untranslated": 0, "partial": 1, "assumed": 2, "done": 3}
@@ -147,6 +148,14 @@ def _content_key(path: str, size: int) -> str:
     return digest.hexdigest()[:20]
 
 
+def _whole(value) -> int:
+    """``value`` as an int, 0 for anything that is not a finite number."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _reader_position(path: str):
     """(chapter, percent, timestamp) from the reader's sidecar, if any."""
     state_path = reader.state_path_for(path)
@@ -159,14 +168,15 @@ def _reader_position(path: str):
             state = json.load(f)
     except (OSError, ValueError):
         return 0, 0, 0.0
-    pos = (state or {}).get("pos") or {}
-    try:
-        chapter = int(pos.get("ch") or 0)
-    except (TypeError, ValueError):
-        chapter = 0
+    # One odd file must cost one book its position, not stop the whole scan.
+    pos = state.get("pos") if isinstance(state, dict) else None
+    if not isinstance(pos, dict):
+        return 0, 0, 0.0
+    # Bounded because the value goes into an SQLite integer column.
+    chapter = min(max(0, _whole(pos.get("ch"))), 10 ** 6)
     try:
         pct = int(round(float(pos.get("pct") or 0)))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         pct = 0
     return chapter, max(0, min(100, pct)), mtime
 
@@ -179,6 +189,9 @@ class LibraryIndex:
         self.dirs = dirs
         self.tts_db = tts_db
         self._lock = threading.Lock()
+        self._connect_lock = threading.Lock()
+        #: Searches this process started: query -> fingerprint of the library.
+        self._searches: dict[str, str] = {}
         self._db: sqlite3.Connection | None = None
         self._scanning = False
         self._scan_lock = threading.Lock()
@@ -188,8 +201,10 @@ class LibraryIndex:
 
     # -- connection ---------------------------------------------------
     def _connect(self) -> sqlite3.Connection:
-        if self._db is not None:
-            return self._db
+        with self._connect_lock:  # two first requests must share one connection
+            return self._db if self._db is not None else self._open()
+
+    def _open(self) -> sqlite3.Connection:
         os.makedirs(os.path.dirname(self.db_path) or ".", exist_ok=True)
         db = sqlite3.connect(self.db_path, timeout=_DB_TIMEOUT, check_same_thread=False)
         db.row_factory = sqlite3.Row
@@ -274,182 +289,29 @@ class LibraryIndex:
         return totals
 
     def scan(self, force: bool = False) -> dict:
-        """One incremental pass. Returns ``{"files", "changed", "seconds"}``."""
+        """One incremental pass. Returns ``{"files", "changed", "seconds"}``.
+
+        EPUBs are parsed without ``_lock``: a cold scan takes half a minute, and
+        every library request needs that lock for its own short query.
+        ``_scan_lock`` already keeps two scans apart.
+        """
         if not self._scan_lock.acquire(blocking=False):
             return {"busy": True, "files": 0, "changed": 0, "seconds": 0.0}
         started = time.time()
         self._scanning = True
         try:
             db = self._connect()
+            found = self._discover()
             with self._lock:
-                found = self._discover()
                 known = {
                     row["path"]: row
                     for row in db.execute("SELECT * FROM file").fetchall()
                 }
-                audio = self._audio_totals()
-                changed = 0
-                rows: dict[str, dict] = {}
-
-                for item in found:
-                    previous = known.get(item["path"])
-                    row = dict(previous) if previous else {}
-                    row.update({
-                        "path": item["path"],
-                        "name": item["name"],
-                        "dir": item["dir"],
-                        "size": item["size"],
-                        "mtime_ns": item["mtime_ns"],
-                        "created_at": item["created_at"],
-                        "modified_at": item["modified_at"],
-                    })
-                    fresh = (
-                        previous is None
-                        or force
-                        or previous["size"] != item["size"]
-                        or previous["mtime_ns"] != item["mtime_ns"]
-                    )
-                    if fresh:
-                        changed += 1
-                        row["content_key"] = _content_key(item["path"], item["size"])
-                        facts = book_store.epub_facts(item["path"])
-                        row["title"] = facts.get("title")
-                        row["author"] = facts.get("author")
-                        row["language"] = facts.get("language")
-                        row["chapters"] = facts.get("chapters")
-                        row["scanned_at"] = started
-                    row.setdefault("kind", "source")
-                    row.setdefault("status", "untranslated")
-                    row["source_path"] = None
-                    row["last_chapter"] = 0
-                    row["total_chapter"] = row.get("chapters") or 0
-                    row["pct"] = 0
-                    chapter, pct, read_at = _reader_position(item["path"])
-                    row["pos_chapter"] = chapter
-                    # The reader only stores a chapter, not a percentage: derive
-                    # one so "đọc tiếp" can show how far into the book it is.
-                    if not pct and chapter and row.get("chapters"):
-                        pct = max(1, min(100, round(chapter * 100 / int(row["chapters"]))))
-                    row["pos_pct"] = pct
-                    row["pos_at"] = read_at
-                    audio_count, audio_size = audio.get(item["name"], (0, 0))
-                    row["audio_chapters"] = audio_count
-                    row["audio_bytes"] = audio_size
-                    rows[item["path"]] = row
-
-                # Checkpoints: the file that owns one is the translation output,
-                # and its `input` names the source. Cheap JSON reads only.
-                done_outputs = book_store._job_done_outputs()
-                for row in rows.values():
-                    checkpoint = book_store._read_checkpoint(row["path"] + ".checkpoint.json")
-                    if checkpoint and book_store._normalize_path(checkpoint.get("output")) == book_store._normalize_path(row["path"]):
-                        row["kind"] = "translated"
-                        row["source_path"] = checkpoint.get("input")
-                        row["status"] = "done" if book_store._is_done(checkpoint) else "partial"
-                        try:
-                            row["last_chapter"] = int(checkpoint.get("last_completed_chapter") or 0)
-                        except (TypeError, ValueError):
-                            row["last_chapter"] = 0
-                        total = checkpoint.get("to_chapter") or row.get("chapters") or 0
-                        try:
-                            row["total_chapter"] = int(total or 0)
-                        except (TypeError, ValueError):
-                            row["total_chapter"] = 0
-                        if row["total_chapter"]:
-                            row["pct"] = min(100, round(row["last_chapter"] * 100 / row["total_chapter"]))
-                    if book_store._normalize_path(row["path"]) in done_outputs:
-                        row["kind"] = "translated"
-                        row["status"] = "done"
-
-                for row in rows.values():
-                    if row["kind"] == "source" and book_store._strip_translation_marker(row["name"]) != os.path.splitext(row["name"])[0]:
-                        row["kind"] = "assumed"
-                        row["status"] = "assumed"
-
-                # Grouping: reuse the union-find over job/checkpoint links so a
-                # source and its renamed output share one card.
-                entries = [
-                    {
-                        "abs": book_store._normalize_path(row["path"]),
-                        "path": row["path"],
-                        "name": row["name"],
-                        "base_name": book_store._strip_translation_marker(row["name"]),
-                        "source_path": row["source_path"],
-                        "translations": [],
-                    }
-                    for row in rows.values()
-                ]
-                alias = book_store._alias_map(entries)
-                for entry in entries:
-                    rows[entry["path"]]["group_key"] = alias.get(
-                        entry["base_name"], entry["base_name"]
-                    )
-
-                for row in rows.values():
-                    db.execute(
-                        """INSERT INTO file(path, name, dir, size, mtime_ns, content_key,
-                                title, author, language, chapters, source_path, kind, status,
-                                last_chapter, total_chapter, pct, audio_chapters, audio_bytes,
-                                pos_chapter, pos_pct, pos_at, group_key, created_at,
-                                modified_at, scanned_at)
-                           VALUES(:path, :name, :dir, :size, :mtime_ns, :content_key,
-                                :title, :author, :language, :chapters, :source_path, :kind, :status,
-                                :last_chapter, :total_chapter, :pct, :audio_chapters, :audio_bytes,
-                                :pos_chapter, :pos_pct, :pos_at, :group_key, :created_at,
-                                :modified_at, :scanned_at)
-                           ON CONFLICT(path) DO UPDATE SET
-                                name=excluded.name, dir=excluded.dir, size=excluded.size,
-                                mtime_ns=excluded.mtime_ns, content_key=excluded.content_key,
-                                title=excluded.title, author=excluded.author,
-                                language=excluded.language, chapters=excluded.chapters,
-                                source_path=excluded.source_path, kind=excluded.kind,
-                                status=excluded.status, last_chapter=excluded.last_chapter,
-                                total_chapter=excluded.total_chapter, pct=excluded.pct,
-                                audio_chapters=excluded.audio_chapters,
-                                audio_bytes=excluded.audio_bytes,
-                                pos_chapter=excluded.pos_chapter, pos_pct=excluded.pos_pct,
-                                pos_at=excluded.pos_at, group_key=excluded.group_key,
-                                created_at=excluded.created_at,
-                                modified_at=excluded.modified_at,
-                                scanned_at=excluded.scanned_at""",
-                        {
-                            "path": row["path"],
-                            "name": row["name"],
-                            "dir": row["dir"],
-                            "size": row.get("size"),
-                            "mtime_ns": row.get("mtime_ns"),
-                            "content_key": row.get("content_key") or "",
-                            "title": row.get("title"),
-                            "author": row.get("author"),
-                            "language": row.get("language"),
-                            "chapters": row.get("chapters"),
-                            "source_path": row.get("source_path"),
-                            "kind": row.get("kind") or "source",
-                            "status": row.get("status") or "untranslated",
-                            "last_chapter": row.get("last_chapter") or 0,
-                            "total_chapter": row.get("total_chapter") or 0,
-                            "pct": row.get("pct") or 0,
-                            "audio_chapters": row.get("audio_chapters") or 0,
-                            "audio_bytes": row.get("audio_bytes") or 0,
-                            "pos_chapter": row.get("pos_chapter") or 0,
-                            "pos_pct": row.get("pos_pct") or 0,
-                            "pos_at": row.get("pos_at") or 0.0,
-                            "group_key": row.get("group_key") or row["name"],
-                            "created_at": row.get("created_at"),
-                            "modified_at": row.get("modified_at"),
-                            "scanned_at": row.get("scanned_at") or started,
-                        },
-                    )
-
-                gone = set(known) - set(rows)
-                for path in gone:
-                    db.execute("DELETE FROM file WHERE path=?", (path,))
-                db.execute(
-                    "INSERT INTO meta(key, value) VALUES('scanned_at', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (str(started),),
-                )
-                db.commit()
+            rows, changed = self._scan_rows(found, known, force, started)
+            self._apply_translation_status(rows)
+            self._assign_groups(rows)
+            with self._lock:
+                self._store_rows(db, rows, known, started)
             self._last_scan = started
             self._scan_error = None
             return {"busy": False, "files": len(found), "changed": changed,
@@ -461,6 +323,193 @@ class LibraryIndex:
         finally:
             self._scanning = False
             self._scan_lock.release()
+
+    def _scan_rows(self, found: list[dict], known: dict, force: bool,
+                   started: float) -> tuple[dict[str, dict], int]:
+        """One row per file, re-parsing only the EPUBs that changed."""
+        audio = self._audio_totals()
+        changed = 0
+        rows: dict[str, dict] = {}
+        for item in found:
+            previous = known.get(item["path"])
+            row = dict(previous) if previous else {}
+            row.update(item)
+            if (previous is None or force or previous["size"] != item["size"]
+                    or previous["mtime_ns"] != item["mtime_ns"]):
+                changed += 1
+                row["content_key"] = _content_key(item["path"], item["size"])
+                facts = book_store.epub_facts(item["path"])
+                for key in ("title", "author", "language", "chapters"):
+                    row[key] = facts.get(key)
+                row["scanned_at"] = started
+            # Recomputed on every pass: carried over from the previous row, a
+            # deleted checkpoint would leave the book "partial" forever.
+            row["kind"] = "source"
+            row["status"] = "untranslated"
+            row["source_path"] = None
+            row["last_chapter"] = 0
+            row["total_chapter"] = row.get("chapters") or 0
+            row["pct"] = 0
+            chapter, pct, read_at = _reader_position(item["path"])
+            row["pos_chapter"] = chapter
+            # The reader only stores a chapter, not a percentage: derive one so
+            # "đọc tiếp" can show how far into the book it is.
+            if not pct and chapter and row.get("chapters"):
+                pct = max(1, min(100, round(chapter * 100 / int(row["chapters"]))))
+            row["pos_pct"] = pct
+            row["pos_at"] = read_at
+            row["audio_chapters"], row["audio_bytes"] = audio.get(item["name"], (0, 0))
+            rows[item["path"]] = row
+        return rows, changed
+
+    @staticmethod
+    def _apply_translation_status(rows: dict[str, dict]) -> None:
+        """Mark translation outputs from checkpoints, job records and names."""
+        # Checkpoints: the file that owns one is the translation output, and its
+        # `input` names the source. Cheap JSON reads only.
+        done_outputs = book_store._job_done_outputs()
+        for row in rows.values():
+            own = book_store._normalize_path(row["path"])
+            checkpoint = book_store._read_checkpoint(row["path"] + ".checkpoint.json")
+            if checkpoint and book_store._normalize_path(checkpoint.get("output")) == own:
+                row["kind"] = "translated"
+                row["source_path"] = checkpoint.get("input")
+                row["status"] = "done" if book_store._is_done(checkpoint) else "partial"
+                row["last_chapter"] = _whole(checkpoint.get("last_completed_chapter"))
+                row["total_chapter"] = _whole(
+                    checkpoint.get("to_chapter") or row.get("chapters"))
+                if row["total_chapter"]:
+                    row["pct"] = min(
+                        100, round(row["last_chapter"] * 100 / row["total_chapter"]))
+            if own in done_outputs:
+                row["kind"] = "translated"
+                row["status"] = "done"
+            if row["kind"] == "source" and book_store.is_translation_output(row["path"]):
+                row["kind"] = "assumed"
+                row["status"] = "assumed"
+
+    @staticmethod
+    def _assign_groups(rows: dict[str, dict]) -> None:
+        """Reuse the union-find over job/checkpoint links so a source and its
+        renamed output share one card."""
+        entries = [
+            {
+                "abs": book_store._normalize_path(row["path"]),
+                "path": row["path"],
+                "name": row["name"],
+                "base_name": book_store._strip_translation_marker(row["name"]),
+                "source_path": row["source_path"],
+                "translations": [],
+            }
+            for row in rows.values()
+        ]
+        alias = book_store._alias_map(entries)
+        for entry in entries:
+            rows[entry["path"]]["group_key"] = alias.get(
+                entry["base_name"], entry["base_name"])
+
+    def _store_rows(self, db: sqlite3.Connection, rows: dict[str, dict],
+                    known: dict, started: float) -> None:
+        """Write one scan in a single transaction (caller holds ``_lock``)."""
+        for row in rows.values():
+            db.execute(
+                """INSERT INTO file(path, name, dir, size, mtime_ns, content_key,
+                        title, author, language, chapters, source_path, kind, status,
+                        last_chapter, total_chapter, pct, audio_chapters, audio_bytes,
+                        pos_chapter, pos_pct, pos_at, group_key, created_at,
+                        modified_at, scanned_at)
+                   VALUES(:path, :name, :dir, :size, :mtime_ns, :content_key,
+                        :title, :author, :language, :chapters, :source_path, :kind, :status,
+                        :last_chapter, :total_chapter, :pct, :audio_chapters, :audio_bytes,
+                        :pos_chapter, :pos_pct, :pos_at, :group_key, :created_at,
+                        :modified_at, :scanned_at)
+                   ON CONFLICT(path) DO UPDATE SET
+                        name=excluded.name, dir=excluded.dir, size=excluded.size,
+                        mtime_ns=excluded.mtime_ns, content_key=excluded.content_key,
+                        title=excluded.title, author=excluded.author,
+                        language=excluded.language, chapters=excluded.chapters,
+                        source_path=excluded.source_path, kind=excluded.kind,
+                        status=excluded.status, last_chapter=excluded.last_chapter,
+                        total_chapter=excluded.total_chapter, pct=excluded.pct,
+                        audio_chapters=excluded.audio_chapters,
+                        audio_bytes=excluded.audio_bytes,
+                        pos_chapter=excluded.pos_chapter, pos_pct=excluded.pos_pct,
+                        pos_at=excluded.pos_at, group_key=excluded.group_key,
+                        created_at=excluded.created_at,
+                        modified_at=excluded.modified_at,
+                        scanned_at=excluded.scanned_at""",
+                {
+                    "path": row["path"],
+                    "name": row["name"],
+                    "dir": row["dir"],
+                    "size": row.get("size"),
+                    "mtime_ns": row.get("mtime_ns"),
+                    "content_key": row.get("content_key") or "",
+                    "title": row.get("title"),
+                    "author": row.get("author"),
+                    "language": row.get("language"),
+                    "chapters": row.get("chapters"),
+                    "source_path": row.get("source_path"),
+                    "kind": row.get("kind") or "source",
+                    "status": row.get("status") or "untranslated",
+                    "last_chapter": row.get("last_chapter") or 0,
+                    "total_chapter": row.get("total_chapter") or 0,
+                    "pct": row.get("pct") or 0,
+                    "audio_chapters": row.get("audio_chapters") or 0,
+                    "audio_bytes": row.get("audio_bytes") or 0,
+                    "pos_chapter": row.get("pos_chapter") or 0,
+                    "pos_pct": row.get("pos_pct") or 0,
+                    "pos_at": row.get("pos_at") or 0.0,
+                    "group_key": row.get("group_key") or row["name"],
+                    "created_at": row.get("created_at"),
+                    "modified_at": row.get("modified_at"),
+                    "scanned_at": row.get("scanned_at") or started,
+                },
+            )
+        for path in set(known) - set(rows):
+            db.execute("DELETE FROM file WHERE path=?", (path,))
+        self._move_collection_books(db, rows, known)
+        db.execute(
+            "INSERT INTO meta(key, value) VALUES('scanned_at', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (str(started),),
+        )
+        db.commit()
+
+    @staticmethod
+    def _move_collection_books(db: sqlite3.Connection, rows: dict[str, dict],
+                               known: dict) -> None:
+        """Keep a book in its collections when its card gets another id.
+
+        The id is derived from the group name, which changes when a translation
+        with a different file name is linked or a file is renamed. Collections
+        are the one thing here that no file on disk can rebuild.
+        """
+        by_content: dict[str, str] = {}
+        for row in rows.values():
+            if row.get("content_key"):
+                by_content[row["content_key"]] = row["group_key"]
+        alive = {row["group_key"] for row in rows.values()}
+        for path, old in known.items():
+            old_group = old["group_key"]
+            if not old_group or old_group in alive:
+                continue
+            new_group = (rows[path]["group_key"] if path in rows
+                         else by_content.get(old["content_key"] or ""))
+            if new_group:
+                db.execute(
+                    "INSERT OR IGNORE INTO collection_book(collection_id, book_key, added_at)"
+                    " SELECT collection_id, ?, added_at FROM collection_book WHERE book_key=?",
+                    (book_key_for(new_group), book_key_for(old_group)),
+                )
+        # Old ids go only once the book is reachable under the new one; a file
+        # that merely disappeared may come back.
+        for path, old in known.items():
+            old_group = old["group_key"]
+            if old_group and old_group not in alive and (
+                    path in rows or by_content.get(old["content_key"] or "")):
+                db.execute("DELETE FROM collection_book WHERE book_key=?",
+                           (book_key_for(old_group),))
 
     def maybe_refresh(self, min_interval: float = 15.0) -> bool:
         """Re-scan at most every ``min_interval`` seconds.
@@ -725,37 +774,6 @@ class LibraryIndex:
         chapters = [{"n": int(row[0]), "title": row[1] or "", "chars": int(row[2] or 0),
                      "audio": audio_by_chapter.get(int(row[0]))} for row in stored]
 
-        jobs = []
-        job_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jobs")
-        paths = {book_store._normalize_path(row["path"]) for row in card["entries"]}
-        if os.path.isdir(job_dir):
-            for name in sorted(os.listdir(job_dir)):
-                if not name.endswith(".json"):
-                    continue
-                try:
-                    with open(os.path.join(job_dir, name), encoding="utf-8") as handle:
-                        meta = json.load(handle)
-                except (OSError, ValueError):
-                    continue
-                params = meta.get("params") or {}
-                if book_store._normalize_path(params.get("output")) not in paths and \
-                        book_store._normalize_path(params.get("input")) not in paths:
-                    continue
-                progress = meta.get("progress") or {}
-                jobs.append({
-                    "id": meta.get("id") or os.path.splitext(name)[0],
-                    "status": meta.get("status"),
-                    "created_at": meta.get("created_at"),
-                    "from_chapter": params.get("from_chapter"),
-                    "to_chapter": params.get("to_chapter"),
-                    "last_completed": progress.get("last_completed"),
-                    "total_chapters": progress.get("total_chapters"),
-                    "engine": params.get("engine"),
-                    "model": params.get("model"),
-                    "error": meta.get("error"),
-                })
-        jobs.sort(key=lambda job: job.get("created_at") or 0, reverse=True)
-
         return {
             "book_id": card["book_id"],
             "title": card["title"],
@@ -765,20 +783,56 @@ class LibraryIndex:
             "chapters": chapters,
             "audio": card["audio"],
             "read": card["read"],
-            "jobs": jobs[:20],
+            "jobs": self._jobs_of(card)[:20],
         }
 
+    @staticmethod
+    def _jobs_of(card: dict) -> list[dict]:
+        """Job records that read or wrote a file of this card, newest first."""
+        paths = {book_store._normalize_path(row["path"]) for row in card["entries"]}
+        jobs: dict[str, dict] = {}
+        for path in book_store._job_files():
+            meta = book_store._load_job(path) or {}
+            params = meta.get("params") or {}
+            if book_store._normalize_path(params.get("output")) not in paths and \
+                    book_store._normalize_path(params.get("input")) not in paths:
+                continue
+            progress = meta.get("progress") or {}
+            job_id = str(meta.get("id") or os.path.splitext(os.path.basename(path))[0])
+            # The current folder is listed first; the legacy one holds old copies.
+            jobs.setdefault(job_id, {
+                "id": job_id,
+                "status": meta.get("status"),
+                "created_at": meta.get("created_at"),
+                "from_chapter": params.get("from_chapter"),
+                "to_chapter": params.get("to_chapter"),
+                "last_completed": progress.get("last_completed"),
+                "total_chapters": progress.get("total_chapters"),
+                "engine": params.get("engine"),
+                "model": params.get("model"),
+                "error": meta.get("error"),
+            })
+        return sorted(jobs.values(), key=lambda job: job["created_at"] or 0, reverse=True)
+
     def ensure_chapters(self, book_id: str) -> int:
-        """Fill ``chapter`` rows for one card (used by the drawer and search)."""
+        """Bring the ``chapter`` rows of one card up to date (the drawer's list).
+
+        The rows are stamped with the file they came from, so a re-translated
+        chapter title or a card whose best file changed is read again.
+        """
         card = next((c for c in self.groups() if c["book_id"] == book_id), None)
         if card is None or not card["best"]:
             return 0
         db = self._connect()
+        best = card["best"]
+        stamp_key = f"chapters:{book_id}"
+        stamp = f"{best['path']}|{best['size']}|{best['mtime_ns']}"
         with self._lock:
             existing = db.execute(
                 "SELECT COUNT(*) FROM chapter WHERE book_key=?", (book_id,)
             ).fetchone()[0]
-            if existing:
+            seen = db.execute("SELECT value FROM meta WHERE key=?", (stamp_key,)).fetchone()
+            if existing and seen and seen[0] == stamp:
                 return int(existing)
         try:
             doc = reader.load_book(card["best"]["path"])
@@ -787,9 +841,15 @@ class LibraryIndex:
         rows = [(book_id, int(ch["n"]), ch.get("title") or "", int(ch.get("chars") or 0))
                 for ch in doc.chapters]
         with self._lock:
+            db.execute("DELETE FROM chapter WHERE book_key=?", (book_id,))
             db.executemany(
                 "INSERT OR REPLACE INTO chapter(book_key, n, title, chars) VALUES(?,?,?,?)",
                 rows,
+            )
+            db.execute(
+                "INSERT INTO meta(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (stamp_key, stamp),
             )
             db.commit()
         return len(rows)
@@ -850,6 +910,36 @@ class LibraryIndex:
         return changed
 
     # -- cross-book search ---------------------------------------------
+    def _library_fingerprint(self) -> str:
+        """Changes whenever an indexed file is added, removed or rewritten."""
+        digest = hashlib.sha1()
+        for row in sorted(self._rows(), key=lambda row: row["path"]):
+            digest.update(f"{row['path']}|{row['size']}|{row['mtime_ns']}\n".encode("utf-8"))
+        return digest.hexdigest()
+
+    def search_needed(self, query: str) -> bool:
+        """True when ``query`` has no answer for the library as it is now.
+
+        Only searches started by this process count: a row left at "running" by
+        a server that was stopped has no thread behind it. A finished answer is
+        kept for ``_SEARCH_FRESH_SECS`` even if a file changed, otherwise a
+        running translation would restart the scan on every poll.
+        """
+        with self._lock:
+            started_for = self._searches.get(query)
+        if started_for is None:
+            return True
+        db = self._connect()
+        with self._lock:
+            job = db.execute(
+                "SELECT state, finished_at FROM search_job WHERE query=?", (query,)
+            ).fetchone()
+        if job is None:
+            return True
+        if job[0] == "running" or time.time() - float(job[1] or 0) < _SEARCH_FRESH_SECS:
+            return False
+        return started_for != self._library_fingerprint()
+
     def search_start(self, query: str, limit_books: int = 0) -> dict:
         query = (query or "").strip()
         if not query:
@@ -858,11 +948,19 @@ class LibraryIndex:
         cards = [card for card in self.groups() if card["best"]]
         if limit_books:
             cards = cards[:int(limit_books)]
+        fingerprint = self._library_fingerprint()
         with self._lock:
+            running = db.execute(
+                "SELECT total FROM search_job WHERE query=? AND state='running'", (query,)
+            ).fetchone()
+            if running and query in self._searches:  # another request got here first
+                return {"query": query, "state": "running", "total": int(running[0] or 0)}
+            self._searches[query] = fingerprint
             db.execute(
                 "INSERT INTO search_job(query, state, scanned, total, hits, started_at)"
                 " VALUES(?,?,?,?,?,?) ON CONFLICT(query) DO UPDATE SET"
-                " state='running', scanned=0, hits=0, error=NULL, started_at=excluded.started_at",
+                " state='running', scanned=0, total=excluded.total, hits=0, error=NULL,"
+                " started_at=excluded.started_at",
                 (query, "running", 0, len(cards), 0, time.time()),
             )
             db.execute("DELETE FROM search_result WHERE query=?", (query,))

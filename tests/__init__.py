@@ -10,3 +10,6 @@ for _path in (_ROOT, _SRC):
     if _os.path.isdir(_path) and _path not in _sys.path:
         _sys.path.insert(0, _path)
 
+
+# Before any test imports the app: its paths are resolved at import time.
+from tests import app_env as _app_env  # noqa: E402,F401

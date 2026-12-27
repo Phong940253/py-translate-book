@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup, Tag
 from bs4 import XMLParsedAsHTMLWarning
 
 from webui.books import is_translation_output
+from webui.sidecar import read_json
 
 # The NCX/XHTML navigation files are XML; html.parser handles them fine (we only
 # read structure) but warns loudly. lxml itself is available for the OPF.
@@ -55,24 +56,32 @@ _BOOKMARK_MAX = 300
 _BOOKMARK_TEXT = 200
 
 
+def _whole(value: object) -> int:
+    """``value`` as an int, 0 for anything that is not a finite number."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _clean_bookmark(raw: object) -> dict | None:
     if not isinstance(raw, dict):
         return None
     try:
         ch = int(raw.get("ch"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if ch <= 0:
         return None
     item = raw.get("item")
     try:
         item = int(item) if item is not None else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         item = None
     bookmark = {
         "id": str(raw.get("id") or f"{ch}:{item}")[:64],
         "ch": ch,
-        "at": int(raw.get("at") or 0),
+        "at": _whole(raw.get("at")),
     }
     if item is not None:
         bookmark["item"] = item
@@ -108,6 +117,18 @@ def merge_bookmarks(existing: object, incoming: object) -> list[dict]:
     return rows[:_BOOKMARK_MAX]
 
 
+def _check_patch(patch: dict) -> None:
+    """Refuse values the other readers of this file cannot use.
+
+    The library index reads ``pos`` of every book, so one string there used to
+    stop indexing altogether; ``Infinity`` is not JSON a browser can parse.
+    """
+    for key in ("pos", "settings"):
+        if patch.get(key) is not None and not isinstance(patch[key], dict):
+            raise ValueError(f"{key} must be an object")
+    json.dumps(patch, allow_nan=False)
+
+
 def update_state(path: str, patch: dict) -> int:
     """Merge ``patch`` into the sidecar and return the new revision.
 
@@ -118,8 +139,9 @@ def update_state(path: str, patch: dict) -> int:
     """
     if not isinstance(patch, dict):
         raise ValueError("state object is required")
+    _check_patch(patch)
     with _STATE_LOCK:
-        current = load_state(path)
+        current = load_state(path, for_write=True)
         for key, value in patch.items():
             if key == "rev":
                 continue
@@ -133,7 +155,7 @@ def update_state(path: str, patch: dict) -> int:
                 gone = {str(item)[:64] for item in value} if isinstance(value, list) else set()
                 current["bookmarks"] = [
                     row for row in current.get("bookmarks") or []
-                    if row.get("id") not in gone
+                    if isinstance(row, dict) and row.get("id") not in gone
                 ]
                 continue
             current[key] = value
@@ -141,17 +163,18 @@ def update_state(path: str, patch: dict) -> int:
         return state_rev(path)
 
 
-def load_state(path: str) -> dict:
-    try:
-        with open(state_path_for(path), encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+def load_state(path: str, *, for_write: bool = False) -> dict:
+    """The saved state, ``{}`` when there is none.
+
+    Raises ``SidecarUnreadable`` when the file exists but cannot be read: a
+    caller that took that for "empty" would save the emptiness back.
+    """
+    return read_json(state_path_for(path), dict, for_write=for_write) or {}
 
 
 def save_state(path: str, data: dict) -> None:
     raw = json.dumps(data, ensure_ascii=False)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if len(raw.encode("utf-8")) > _STATE_MAX_BYTES:
         raise ValueError("reader state too large")
     _atomic_write(state_path_for(path), raw)

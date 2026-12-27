@@ -21,6 +21,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from tests import app_env
+
 # Importing webui.app constructs the default registry, which relabels any
 # "running" jobs on disk as interrupted. Keep that away from the real jobs
 # directory when a user is translating while tests run.
@@ -32,6 +34,8 @@ from ebooklib import epub
 
 from pytb.engines.base import TranslationEngine
 from webui import app as webui_app
+
+app_env.use_fake_build(webui_app)
 
 PROJECT_ROOT = webui_app.PROJECT_ROOT
 

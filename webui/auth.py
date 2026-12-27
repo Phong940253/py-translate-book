@@ -53,7 +53,7 @@ def api_auth_me():
 
 @bp.post("/api/auth/login")
 def api_auth_login():
-    who = request.remote_addr or "?"
+    who = g.get("client_addr") or request.remote_addr or "?"
     allowed, retry = rate_limit.hit("login", who)
     if not allowed:
         response = jsonify({

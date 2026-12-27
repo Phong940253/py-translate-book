@@ -213,7 +213,10 @@ def apply_form(cfg: dict, form, loc: str = "vi") -> tuple[dict, list[str]]:
 
     new_cfg = copy.deepcopy(cfg)
     errors: list[str] = []
-    for path, kind, default, extra in FIELDS:
+    for path, kind, _default, extra in FIELDS:
+        # A JSON client that does not mention a field is not clearing it.
+        if path not in form:
+            continue
         raw = form.get(path)
         if kind == "bool":
             _set_path(
@@ -224,7 +227,7 @@ def apply_form(cfg: dict, form, loc: str = "vi") -> tuple[dict, list[str]]:
                 continue  # blank = keep the existing value
             try:
                 value = int(raw) if kind == "int" else float(raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 errors.append(_fmt_invalid(loc, path, raw))
                 continue
             lo, hi = extra.get("min"), extra.get("max")

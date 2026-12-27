@@ -14,6 +14,7 @@ import hmac
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import struct
@@ -68,6 +69,10 @@ from pytb.model_lister import fetch_models
 from flask import Blueprint
 
 bp = Blueprint('library', __name__)
+
+#: Days / books one device may report (a browser keeps its own full history).
+_SYNC_MAX = 400
+from webui.services import reading_stats_file, whole_number
 from webui.services import _READING_LOCK, _library_card_group, _library_ready, _merge_reading_devices, _read_reading_stats, _slim_library
 from webui import runtime
 
@@ -146,7 +151,7 @@ def api_library_continue():
 def api_reading_stats():
     """Reading time merged from every device that synced (localStorage is per browser)."""
     with _READING_LOCK:
-        data = _read_reading_stats()
+        data = _read_reading_stats(reading_stats_file())
     merged = _merge_reading_devices(data.get("devices") or {})
     merged["updated"] = data.get("updated") or 0
     return jsonify(merged)
@@ -161,40 +166,44 @@ def api_reading_sync():
     days = payload.get("days") if isinstance(payload.get("days"), dict) else {}
     books = payload.get("books") if isinstance(payload.get("books"), dict) else {}
     clean_days = {}
-    for key, seconds in list(days.items())[:400]:
+    # The newest entries win the cap: the browser sends its days oldest first, so
+    # cutting the tail stopped the statistics after 400 days of reading.
+    for key, seconds in sorted(days.items(), reverse=True)[:_SYNC_MAX]:
         try:
             value = float(seconds)
         except (TypeError, ValueError):
             continue
-        if value > 0:
+        if 0 < value < math.inf:
             clean_days[str(key)[:10]] = round(value, 1)
     clean_books = {}
-    for path, info in list(books.items())[:400]:
-        if not isinstance(info, dict):
-            continue
+    recent = sorted(
+        ((path, info) for path, info in books.items() if isinstance(info, dict)),
+        key=lambda item: whole_number(item[1].get("lastReadAt")), reverse=True)
+    for path, info in recent[:_SYNC_MAX]:
         try:
             seconds = float(info.get("seconds") or 0)
         except (TypeError, ValueError):
             continue
-        if seconds <= 0:
+        if not 0 < seconds < math.inf:
             continue
         clean_books[str(path)] = {
             "title": str(info.get("title") or path)[:300],
             "seconds": round(seconds, 1),
-            "chapters": int(info.get("chapters") or 0),
-            "lastReadAt": int(info.get("lastReadAt") or 0),
+            "chapters": whole_number(info.get("chapters")),
+            "lastReadAt": whole_number(info.get("lastReadAt")),
         }
 
+    target = reading_stats_file()
     with _READING_LOCK:
-        data = _read_reading_stats()
+        data = _read_reading_stats(target, for_write=True)
         devices = data.get("devices") or {}
         devices[device] = {"days": clean_days, "books": clean_books, "updated": time.time()}
         data = {"devices": devices, "updated": int(time.time())}
-        os.makedirs(os.path.dirname(runtime.reading_stats_path()), exist_ok=True)
-        tmp = runtime.reading_stats_path() + ".tmp"
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        tmp = target + ".tmp"
         with open(tmp, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False)
-        os.replace(tmp, runtime.reading_stats_path())
+        os.replace(tmp, target)
     merged = _merge_reading_devices(devices)
     merged["updated"] = data["updated"]
     return jsonify(merged)
@@ -205,10 +214,9 @@ def api_library_book(book_id: str):
     detail = runtime.library().detail(book_id)
     if detail is None:
         return jsonify({"error": "book not found"}), 404
-    if not detail["chapters"]:
-        runtime.library().ensure_chapters(book_id)
-        detail = runtime.library().detail(book_id) or detail
-    return jsonify(detail)
+    # Cheap when nothing changed; re-reads the list when the book did.
+    runtime.library().ensure_chapters(book_id)
+    return jsonify(runtime.library().detail(book_id) or detail)
 
 @bp.get("/api/library/collections")
 def api_library_collections():
@@ -253,8 +261,6 @@ def api_library_search():
     if len(query) > 200:
         return jsonify({"error": "q too long (max 200)"}), 400
     _library_ready()
-    state = runtime.library().search_state(query)
-    if state["state"] in ("unknown", "error"):
+    if runtime.library().search_needed(query):
         runtime.library().search_start(query)
-        state = runtime.library().search_state(query)
-    return jsonify(state)
+    return jsonify(runtime.library().search_state(query))

@@ -11,10 +11,12 @@ answers JSON, serves book assets and hands out the SPA shell. Rebuild it with
 """
 
 import copy
+import hashlib
 import hmac
 import io
 import ipaddress
 import json
+import math
 import os
 import re
 import struct
@@ -46,7 +48,7 @@ from werkzeug.serving import WSGIRequestHandler
 import pytb.runner as core_runner
 from translator import paths
 import webui.config_schema as config_schema
-from pytb.registry import JobRegistry, LOG_TAIL_LINES
+from pytb.registry import JobRegistry, LOG_TAIL_LINES, pid_alive
 from pytb.config import load_config, mask_config, save_config_text, save_config_dict
 from webui import books as book_store
 from webui.books import (
@@ -68,6 +70,62 @@ from pytb.model_lister import fetch_models
 
 from webui import runtime
 from webui.safepaths import _safe_path
+from webui.sidecar import read_json
+from pytb import paths as data_paths
+from pytb import users as user_store
+
+
+def whole_number(value) -> int:
+    """``value`` as an int, 0 for anything that is not a finite number."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _reader_folder() -> str | None:
+    """Where the current visitor's own notes live; ``None`` for the owner.
+
+    The sidecars next to a book belong to the owner. A signed-in reader used to
+    share them, so a guest could move the owner's place or delete a highlight.
+    Someone without a session has no folder of their own: guards.py refuses
+    their writes, and this one stays empty so they do not read the owner's notes.
+    """
+    if g.get("role", user_store.OWNER) == user_store.OWNER:
+        return None
+    user_id = re.sub(r"[^A-Za-z0-9_-]", "_", str((g.get("user") or {}).get("id") or "anonymous"))
+    return os.path.join(data_paths.CACHE_DIR, "readers", user_id)
+
+
+def sidecar_base(path: str) -> str:
+    """The book path that names the current visitor's position/notes files."""
+    folder = _reader_folder()
+    if folder is None:
+        return path
+    key = os.path.normcase(os.path.realpath(path)).encode("utf-8")
+    return os.path.join(folder, hashlib.sha1(key).hexdigest() + ".epub")
+
+
+def reading_stats_file() -> str:
+    """The current visitor's reading-time file."""
+    folder = _reader_folder()
+    if folder is None:
+        return runtime.reading_stats_path()
+    return os.path.join(folder, "reading_stats.json")
+
+
+def _book_image(data: bytes, mime: str, max_age: int) -> Response:
+    """An image out of an EPUB, safe to open as a page of its own.
+
+    An SVG opened in a tab runs its scripts with this app's origin, i.e. with
+    the owner's rights on the LAN, and the file comes from whoever made the book.
+    """
+    resp = send_file(io.BytesIO(data), mimetype=mime, max_age=max_age)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if mime == "image/svg+xml":
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+    return resp
 
 
 def _live_job(job_id: str):
@@ -88,34 +146,6 @@ def _live_job(job_id: str):
 
 JOB_STALE_SECS = float(os.environ.get("PYTB_JOB_STALE", "180"))
 
-def _pid_alive(pid) -> bool:
-    """True when a process with this PID still exists (any process, not just
-    one this server started)."""
-    try:
-        pid = int(pid or 0)
-    except (TypeError, ValueError):
-        return False
-    if pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        # SYNCHRONIZE lets us wait; QUERY_LIMITED_INFORMATION is enough to open.
-        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)
-        if not handle:
-            return False
-        try:
-            # WAIT_TIMEOUT (0x102) = still running.
-            return kernel32.WaitForSingleObject(handle, 0) == 0x102
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
-
 def _takeover_stale_run(job) -> bool:
     """Relabel a "running" job whose worker is gone as "interrupted".
 
@@ -130,7 +160,9 @@ def _takeover_stale_run(job) -> bool:
         return False
     if runtime.get("core_runner").job_is_alive(job.id):
         return False
-    if _pid_alive(getattr(job, "worker_pid", None)):
+    # From the file: a worker another server started wrote its PID only there.
+    meta = runtime.registry().load_meta(job.id) or {}
+    if pid_alive(meta.get("worker_pid"), meta.get("worker_started")):
         return False
     if time.time() - runtime.registry().last_activity(job.id) < JOB_STALE_SECS:
         return False
@@ -152,6 +184,17 @@ def _as_int(value, field: str):
         return int(value)
     except (TypeError, ValueError):
         raise ValueError(f"{field} must be an integer") from None
+
+def _chapter_range_error(params: dict) -> str | None:
+    """Refuse a range the worker would only reject after the job was created."""
+    start, end = params.get("from_chapter"), params.get("to_chapter")
+    if start is not None and start < 1:
+        return "from_chapter must be >= 1"
+    if end is not None and end < 1:
+        return "to_chapter must be >= 1"
+    if start is not None and end is not None and start > end:
+        return "to_chapter must be greater than or equal to from_chapter"
+    return None
 
 def _precache_range_error(params: dict) -> str | None:
     """The pre-cache window is optional, but it must not be inverted."""
@@ -345,15 +388,20 @@ def _library_card_group(card: dict) -> dict:
 
 _READING_LOCK = threading.Lock()
 
-def _read_reading_stats() -> dict:
-    try:
-        with open(runtime.reading_stats_path(), "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return {"devices": {}}
-    if not isinstance(data, dict) or not isinstance(data.get("devices"), dict):
+def _read_reading_stats(path: str, *, for_write: bool = False) -> dict:
+    """Saved reading time; raises ``SidecarUnreadable`` rather than claim "none"."""
+    data = read_json(path, dict, for_write=for_write)
+    if data is None or not isinstance(data.get("devices"), dict):
         return {"devices": {}}
     return data
+
+def _seconds(value) -> float:
+    """Finite seconds; an old file may hold Infinity, which is not valid JSON."""
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return number if math.isfinite(number) else 0.0
 
 def _merge_reading_devices(devices: dict) -> dict:
     """One aggregate for the whole account, computed from per-device copies.
@@ -369,13 +417,13 @@ def _merge_reading_devices(devices: dict) -> dict:
         if not isinstance(device, dict):
             continue
         for key, seconds in (device.get("days") or {}).items():
-            value = float(seconds or 0)
+            value = _seconds(seconds)
             if value > 0:
                 days[str(key)] = round(days.get(str(key), 0.0) + value, 1)
         for path, info in (device.get("books") or {}).items():
             if not isinstance(info, dict):
                 continue
-            seconds = float(info.get("seconds") or 0)
+            seconds = _seconds(info.get("seconds"))
             if seconds <= 0:
                 continue
             row = books.setdefault(str(path), {
@@ -385,8 +433,8 @@ def _merge_reading_devices(devices: dict) -> dict:
                 "lastReadAt": 0,
             })
             row["seconds"] = round(row["seconds"] + seconds, 1)
-            row["chapters"] = int(row["chapters"]) + int(info.get("chapters") or 0)
-            row["lastReadAt"] = max(int(row["lastReadAt"]), int(info.get("lastReadAt") or 0))
+            row["chapters"] = int(row["chapters"]) + whole_number(info.get("chapters"))
+            row["lastReadAt"] = max(int(row["lastReadAt"]), whole_number(info.get("lastReadAt")))
             if info.get("title"):
                 row["title"] = str(info["title"])
     return {"days": days, "books": books, "devices": len(devices)}
