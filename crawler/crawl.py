@@ -36,7 +36,8 @@ import time
 
 from tqdm import tqdm
 
-from crawler.titles import clean_chapter_title, without_numbering
+from crawler.rawfile import safe_filename, write_chapter, write_json
+from crawler.titles import NUMBER_ONLY_RE, clean_chapter_title, same_chapter, without_numbering
 from crawler.to_epub import build_epub
 
 SOURCES = {
@@ -69,20 +70,42 @@ def split_leading_blob(paras):
     head = paras[0]
     if len(head) < 200:
         return None
-    for cand in paras[1:4]:
-        cand = cand.strip()
-        if not cand or len(cand) >= len(head):
-            continue
-        idx = head.find(cand)
+    # Compare without whitespace, but cut the original string.
+    where = [i for i, ch in enumerate(head) if not ch.isspace()]
+    flat = "".join(head[i] for i in where)
+    for start in range(1, min(4, len(paras))):
+        first = _norm(paras[start])
+        idx = flat.find(first) if first else -1
         if idx < 0:
             continue
-        prefix = head[:idx].strip()
         # a wrapper's own text is short (its opening sentence); if it is not,
         # this was not a wrapper and we leave the paragraph alone
-        if len(prefix) > 400:
-            return None
+        if idx > 400 or not _is_copy_of(flat[idx:], paras[start:]):
+            continue
+        prefix = head[: where[idx]].strip()
         return ([prefix] if prefix else []) + paras[1:]
     return None
+
+
+def _is_copy_of(tail, paras):
+    """Whether ``tail`` is made of ``paras`` in order, so dropping it is safe.
+
+    One short line ("……") occurring inside a long opening paragraph is a
+    coincidence; cutting there loses story text. A blob repeats several of the
+    following paragraphs back to back and holds next to nothing else.
+    """
+    if len(tail) < 100:
+        return False
+    pos = covered = matched = 0
+    for para in paras:
+        text = _norm(para)
+        at = tail.find(text, pos, pos + len(text) + 50) if text else -1
+        if at < 0:
+            continue
+        pos = at + len(text)
+        covered += len(text)
+        matched += 1
+    return matched >= 2 and covered >= len(tail) * 0.9
 
 
 def strip_leading_blob(paras):
@@ -106,7 +129,7 @@ def _normalized_with_map(text):
 _HEADING_NOISE_RE = re.compile(r"[\s《》〈〉【】\[\]()（）:：·|—\-－_、,，.。~～…？！?!*×\"'“”]")
 
 
-_NUMBER_ONLY_RE = re.compile(r"^\s*第\s*[0-9０-９零一二三四五六七八九十百千两]+\s*[章回节]")
+_QUOTES = "“”\"「」『』"
 
 
 def _heading_key(text):
@@ -127,9 +150,14 @@ def drop_heading_paragraphs(title, paras):
         return paras
     forms = {_heading_key(title), _heading_key(without_numbering(title))}
     if without_numbering(title) != title:
-        forms.add(_heading_key(_NUMBER_ONLY_RE.search(title).group(0)))
+        forms.add(_heading_key(NUMBER_ONLY_RE.search(title).group(0)))
     forms.discard("")
+    quoted_title = any(q in title for q in _QUOTES)
     while paras:
+        # Dialogue that says the title is story text ("“你怎么在这！”" under
+        # "第5章 你怎么在这？"), unless the title itself is a quotation.
+        if not quoted_title and paras[0].strip()[:1] in tuple(_QUOTES):
+            break
         key = _heading_key(paras[0])
         if key in forms:
             paras = paras[1:]
@@ -155,6 +183,10 @@ def strip_glued_title(title, paras):
     The comparison ignores spaces and the punctuation a heading may or may not
     carry, and needs a real remainder: a paragraph that *is* the heading is
     dropped by the caller's exact-match rule, not here.
+
+    Without its numbering the title is an ordinary phrase, often a name: under
+    "第3章 陈默" the line "陈默走进教室" is story text. That form only counts
+    when whitespace sets it off from what follows.
     """
     if not paras or not title:
         return paras
@@ -167,6 +199,9 @@ def strip_glued_title(title, paras):
         if not key or not head_key.startswith(key):
             continue
         if len(head_key) - len(key) < 2:  # the paragraph *is* the heading
+            continue
+        tail = head[positions[len(key) - 1] + 1:].lstrip("）)】》」~～!！?？…")
+        if NUMBER_ONLY_RE.match(form) is None and not tail[:1].isspace():
             continue
         # the title's closing wrappers/spaces are not story text (they were
         # dropped from the normalized form, so they are still in the raw string)
@@ -217,11 +252,62 @@ def _load_json(path, default):
     return default
 
 
-def _save_json(path, obj):
-    tmp = path + ".part"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+_save_json = write_json
+
+
+def _is_same_entry(old, new):
+    """Whether two catalogue entries are the same chapter.
+
+    An unchanged url proves it, except on sources that build the url from the
+    position (ixdzs ``p12.html``): there it only says "the 12th entry".
+    """
+    url = new.get("url") or ""
+    if url and url == old.get("url"):
+        tail = url.rstrip("/").rsplit("/", 1)[-1]
+        if not re.fullmatch(rf"\D*0*{re.escape(str(new['ordernum']))}\D*", tail):
+            return True
+    return same_chapter(old.get("title", ""), new.get("title", ""))
+
+
+def merge_toc(old, new, has_raw):
+    """The catalogue to crawl with, keeping the numbers ``raw/`` already uses.
+
+    Progress is keyed by position. When chapters were inserted locally (a repair
+    from another mirror) the site's own positions no longer fit the files, and
+    taking its catalogue as is would relabel them and skip as many new chapters
+    at the end. Then the local list stays and only the site's new tail is added.
+    Returns ``None`` when the two cannot be lined up.
+    """
+    by_order = {str(c["ordernum"]): c for c in old}
+    clash = any(
+        str(c["ordernum"]) in by_order
+        and has_raw(str(c["ordernum"]))
+        and not _is_same_entry(by_order[str(c["ordernum"])], c)
+        for c in new
+    )
+    if not clash:
+        known = {str(c["ordernum"]) for c in new}
+        merged = list(new) + [c for c in old if str(c["ordernum"]) not in known]
+        return sorted(merged, key=lambda c: int(c["ordernum"]))
+
+    merged = [dict(c) for c in sorted(old, key=lambda c: int(c["ordernum"]))]
+    at = 0
+    tail = []
+    for entry in new:
+        hit = next((i for i in range(at, len(merged)) if _is_same_entry(merged[i], entry)), None)
+        if hit is None:
+            tail.append(entry)
+            continue
+        if tail:  # new chapters in the middle: only the user can renumber raw/
+            return None
+        merged[hit]["url"] = entry.get("url", "")
+        at = hit + 1
+    if at == 0:
+        return None
+    last = int(merged[-1]["ordernum"])
+    for i, entry in enumerate(tail, 1):
+        merged.append({**entry, "ordernum": str(last + i)})
+    return merged
 
 
 def main():
@@ -242,7 +328,13 @@ def main():
     )
     ap.add_argument("-o", "--output", default=None, help="output epub path")
     ap.add_argument("--no-epub", action="store_true", help="skip epub, keep raw only")
-    ap.add_argument("--reset", action="store_true", help="ignore checkpoint, recrawl")
+    ap.add_argument("--reset", action="store_true",
+                    help="ignore the checkpoint of the selected chapters, recrawl them")
+    ap.add_argument(
+        "--accept-toc",
+        action="store_true",
+        help="use the site's catalogue even where it disagrees with the crawled files",
+    )
     ap.add_argument(
         "--rebuild-only",
         action="store_true",
@@ -310,11 +402,22 @@ def main():
             # Preserve manually appended chapters (e.g. from another mirror)
             # that the fresh TOC does not list.
             old = _load_json(os.path.join(workdir, "chapters.json"), {}).get("chapters", [])
-            known_orders = {c["ordernum"] for c in toc}
-            for c in old:
-                if c["ordernum"] not in known_orders:
-                    toc.append(c)
-            toc.sort(key=lambda c: int(c["ordernum"]))
+            trust = args.accept_toc
+
+            def has_raw(order):
+                path = os.path.join(rawdir, f"{int(order):04d}.txt")
+                return not trust and os.path.exists(path)
+
+            site_count = len(toc)
+            toc = merge_toc(old, toc, has_raw)
+            if toc is None:
+                raise SystemExit(
+                    "the site's catalogue no longer matches the crawled chapters "
+                    f"({len(old)} local, {site_count} on the site): positions moved, so "
+                    "continuing would mix chapters up. Nothing was changed. Insert the "
+                    "missing chapters first (docs/crawl-source-repair.md), or pass "
+                    "--accept-toc if raw/ really follows the site's order."
+                )
             meta = {"title": book_title, "author": author, "chapters": toc}
             if args.title and source_title != book_title:
                 meta["source_title"] = source_title
@@ -329,7 +432,12 @@ def main():
         print(f"Selected {len(selected)} chapters (delay={args.delay}s)")
 
         progress_path = os.path.join(workdir, "progress.json")
-        done = set() if args.reset else set(_load_json(progress_path, []))
+        done = {str(k) for k in _load_json(progress_path, [])}
+        if args.reset:
+            # only what is about to be crawled again: forgetting the rest makes
+            # the next run overwrite chapters nobody asked to refetch
+            done -= {str(c["ordernum"]) for c in selected}
+        empty = []
 
         for ch in tqdm(selected, desc="Crawling"):
             key = ch["ordernum"]
@@ -349,8 +457,15 @@ def main():
                     paras = drop_heading_paragraphs(title, paras)
                     paras = strip_glued_title(title, paras)
                     paras = strip_leading_blob(paras)
-                    with open(raw_path, "w", encoding="utf-8") as f:
-                        f.write(title + "\n" + "\n".join("　　" + p for p in paras) + "\n")
+                    if not paras:
+                        # Heading only: keep the slot so later chapters do not
+                        # move up, but leave it open for the next run.
+                        empty.append(key)
+                        if not _read_raw_body(rawdir, int(key)):
+                            write_chapter(raw_path, title, [])
+                        done.discard(key)
+                        break
+                    write_chapter(raw_path, title, paras)
                     done.add(key)
                     _save_json(progress_path, sorted(done, key=int))
                     break
@@ -363,6 +478,9 @@ def main():
             time.sleep(args.delay)
 
         print(f"Raw saved: {rawdir} ({len(done)} chapters)")
+        if empty:
+            print(f"WARNING: no text on the page of {len(empty)} chapter(s): "
+                  f"{', '.join(empty[:20])} - re-run to try them again")
     finally:
         if session is not None:
             session.close()
@@ -384,7 +502,7 @@ def main():
         epub_chapters.append(
             {"title": title, "paragraphs": [ln.strip() for ln in lines[1:] if ln.strip()]}
         )
-    out = args.output or os.path.join(workdir, f"{book_title}.epub")
+    out = args.output or os.path.join(workdir, f"{safe_filename(book_title)}.epub")
     build_epub(book_title, author, epub_chapters, out)
     print(f"EPUB: {out} ({len(epub_chapters)} chapters)")
 

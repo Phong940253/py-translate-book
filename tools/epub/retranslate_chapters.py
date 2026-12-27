@@ -214,9 +214,10 @@ class _AudioDropper:
     """
 
     def __init__(self, book_key: str):
+        from pytb.paths import TTS_CACHE_DIR
         from pytb.tts.cache import TTSChapterCache
 
-        self.cache = TTSChapterCache("cache/tts")
+        self.cache = TTSChapterCache(str(TTS_CACHE_DIR))
         self.book = book_key
         self.cache.cached_chapters(book_key, "")  # opens the store lazily
         rows = self.cache._db.execute(  # noqa: SLF001 - tools/ owns the store

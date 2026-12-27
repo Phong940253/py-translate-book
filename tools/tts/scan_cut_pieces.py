@@ -14,13 +14,20 @@ printed below are the reason that floor is not higher.
   python tools/tts/scan_cut_pieces.py            # report
   python tools/tts/scan_cut_pieces.py --out x.json
 """
-import sys, os, json, hashlib, sqlite3, re
-sys.path.insert(0, "src")
-from pytb.paths import TTS_CACHE_DIR
+import argparse, sys, os, json, hashlib, sqlite3, re
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path[:0] = [os.path.join(ROOT, "src"), ROOT]
+from pytb.paths import BOOKS_DIR, TTS_CACHE_DIR
 from pytb.tts.split import split_for_tts_seg, _spoken_units, _suspiciously_short
 
-sys.path.insert(0, ".")
 from webui.reader_book import parse_book
+
+ap = argparse.ArgumentParser(description=__doc__)
+ap.add_argument("--out", default=os.path.join(".tmp", "tts_cut_chapters.json"),
+                help="chapter list for rerender_cut_chapters.py")
+args = ap.parse_args()
+if hasattr(sys.stdout, "reconfigure"):   # Chinese book names on a cp125x console
+    sys.stdout.reconfigure(encoding="utf-8")
 
 import os as _os
 THRESH = float(_os.environ.get("RATE", "0.14"))
@@ -41,7 +48,9 @@ STATS = {"items":0,"matched":0,"pieces":0,"digits":0,"capped":0}
 RATES, candidates = {}, []
 for book, voice, ch, audio, sr in rows:
     if book not in books:
-        path = book if os.path.isabs(book) else os.path.join(os.getcwd(), book)
+        # keys are bare names; the library moved from the repo root to BOOKS_DIR
+        path = next((p for p in (os.path.join(d, book) for d in (os.getcwd(), str(BOOKS_DIR)))
+                     if os.path.exists(p)), book)
         try:
             books[book] = parse_book(path)
         except Exception as e:
@@ -97,5 +106,7 @@ for (book, voice), chs in seen.items():
     print(f"{len(chs):4d} chapters  {voice}  {book}")
 for row in report[:14]:
     print("  ch%-4d %5.2fs vs %5.2fs  %.3f s/syl  %r" % (row[1], row[3], row[4], row[5], row[6]))
-json.dump({f"{b}\x00{v}": sorted(c) for (b, v), c in seen.items()},
-          open(".tmp/tts_cut_chapters.json", "w"), ensure_ascii=False)
+os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+with open(args.out, "w", encoding="utf-8") as handle:
+    json.dump({f"{b}\x00{v}": sorted(c) for (b, v), c in seen.items()},
+              handle, ensure_ascii=False)

@@ -68,7 +68,10 @@ from pytb.global_rules import (
     looks_like_pinyin,
 )
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+from pytb.paths import BOOKS_DIR, PROJECT_ROOT
+
+# Books live in var/books now; older checkouts still keep them in the repo root.
+SEARCH_DIRS = (str(BOOKS_DIR), str(PROJECT_ROOT))
 
 # Source-verified against the original .epub (Hán tự -> chosen spelling) and
 # the variants that were live in the book when this tool was written.
@@ -107,15 +110,24 @@ LEGACY_MAPS = [
         "opencode",
         "migrate_rules.py",
     ),
-    os.path.join(ROOT, "migrate_rules.py"),
+    os.path.join(PROJECT_ROOT, "migrate_rules.py"),
 ]
 
 CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 SOURCE_TITLE_RE = re.compile(r"第\s*\d+\s*章")
 
 
+def _find_default(pattern: str) -> list[str]:
+    """Matches in the first library folder that has any."""
+    for folder in SEARCH_DIRS:
+        found = sorted(glob.glob(os.path.join(glob.escape(folder), pattern)))
+        if found:
+            return found
+    return []
+
+
 def default_rules_path() -> str:
-    found = sorted(glob.glob(os.path.join(ROOT, "*.rules.json")))
+    found = _find_default("*.rules.json")
     found = [p for p in found if ".bak-" not in os.path.basename(p)]
     return found[0] if found else ""
 
@@ -129,7 +141,7 @@ def default_epub_path(rules_path: str = "") -> str:
             candidate = rules_path[: -len(suffix)] + ".epub"
             if os.path.exists(candidate):
                 return candidate
-    found = sorted(glob.glob(os.path.join(ROOT, "*.epub.translated.epub")))
+    found = _find_default("*.epub.translated.epub")
     return found[0] if found else ""
 
 
@@ -217,8 +229,21 @@ def merge_group(glossary: list[dict], group: dict) -> str:
     if not canonical or has_cjk(canonical):
         return "skip"
     folded = fold_name(canonical)
+    group_cn = set(group.get("cn") or [])
+    # Names that differ only by tone marks are spelling variants, unless their
+    # Chinese forms say they are two people (陈河 Trần Hà, 陈夏 Trần Hạ).
     entry = next(
-        (e for e in glossary if fold_name(e["canonical"]) == folded), None
+        (
+            e for e in glossary
+            if fold_name(e["canonical"]) == folded
+            and (
+                e["canonical"] == canonical
+                or not group_cn
+                or not e.get("cn")
+                or group_cn & set(e["cn"])
+            )
+        ),
+        None,
     )
     action = "add"
     if entry is None:
@@ -264,8 +289,9 @@ def cmd_seed(rules_path: str) -> int:
     ]
     backup = backup_path(rules_path, "seed")
     shutil.copy2(rules_path, backup)
-    with open(rules_path, "w", encoding="utf-8") as handle:
+    with open(rules_path + ".part", "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)
+    os.replace(rules_path + ".part", rules_path)
 
     print(f"backup  -> {os.path.basename(backup)}")
     print(f"glossary: {len(glossary)} entries "
@@ -341,6 +367,12 @@ def _rename_key(state, old: str, new: str) -> bool:
         if alias not in existing.names:
             existing.names.append(alias)
     existing.pronouns.update(entry.pronouns)
+    for target, info in entry.relations.items():
+        if target not in (old, new):  # the merged pair has no relation to itself
+            existing.relations.setdefault(target, info)
+    existing.relations.pop(old, None)
+    if entry.notes and entry.notes not in existing.notes:
+        existing.notes = "\n".join(n for n in (existing.notes, entry.notes) if n)
     existing.last_seen = max(existing.last_seen, entry.last_seen)
     state.characters[new] = existing
     return True
@@ -574,13 +606,13 @@ def _cjk_breakdown(chapters: list[str], start: int
     return title_runs, elsewhere
 
 
-def build_report(rules_path: str, epub_path: str) -> dict:
+def build_report(rules_path: str, epub_path: str, start: int = 1) -> dict:
+    """Measure the book from chapter ``start`` on (earlier ones may be Chinese)."""
     manager = GlobalRulesManager(rules_path)
     manager.load()
     state = manager.state
     texts = _epub_texts(epub_path)
     # chapters translated by this job (the ones before --from stay Chinese)
-    start = 130
     translated = " ".join(texts[start - 1:]) if len(texts) >= start else " ".join(texts)
 
     mapping = manager.mapping()
@@ -707,6 +739,8 @@ def main(argv=None) -> int:
                         help="record a reviewed spelling as a variant")
     parser.add_argument("--apply", action="store_true",
                         help="normalise the translated epub (backup)")
+    parser.add_argument("--from", dest="start", type=int, default=1,
+                        help="first translated chapter; earlier ones are not reported")
     parser.add_argument("--json", action="store_true",
                         help="print the report as JSON")
     args = parser.parse_args(argv)
@@ -735,7 +769,11 @@ def main(argv=None) -> int:
         return status
 
     if not ran:
-        report = build_report(rules_path, epub_path)
+        if not rules_path and not epub_path:
+            print("nothing to report on: no rules.json or translated EPUB in "
+                  + " or ".join(SEARCH_DIRS) + " (use --rules / --epub)")
+            return 1
+        report = build_report(rules_path, epub_path, args.start)
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:

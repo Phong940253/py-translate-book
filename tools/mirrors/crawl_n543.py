@@ -103,7 +103,7 @@ for idx, n in enumerate(targets, 1):
         text = clean_join(paras)
         if len(text) < 500:
             raise RuntimeError("too short: %d chars" % len(text))
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
+        with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
             f.write(titles[n] + "\n")
             for p in paras:
                 p2 = cc.convert(p)
@@ -114,6 +114,7 @@ for idx, n in enumerate(targets, 1):
                         break
                 if p2.strip():
                     f.write("\u3000\u3000" + p2.strip() + "\n")
+        os.replace(path + ".part", path)
         ok.append((n, len(text)))
         print("[%3d/%d] ch%03d ok %5d chars" % (idx, len(targets), n, len(text)))
     except Exception as e:  # noqa: BLE001 - report and continue

@@ -34,6 +34,7 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from crawler import ixdzs  # noqa: E402
+from crawler.titles import same_chapter  # noqa: E402
 
 
 def _norm(s: str) -> str:
@@ -101,6 +102,8 @@ def main() -> int:
     )
     ap.add_argument("--overwrite", action="store_true", help="refetch every chapter in range")
     ap.add_argument("--delay", type=float, default=0.5, help="seconds between chapter requests")
+    ap.add_argument("--force-titles", action="store_true",
+                    help="write a chapter even when the mirror's title is a different one")
     args = ap.parse_args()
 
     workdir = os.path.abspath(args.workdir)
@@ -145,6 +148,7 @@ def main() -> int:
                 continue
             try:
                 page_title, paras = ixdzs.fetch_chapter(session, mch["url"])
+                page_title = page_title or mch.get("title", "")
                 paras = _clean_paras(paras)
                 if len(paras) < 3:
                     raise RuntimeError(f"only {len(paras)} paragraphs")
@@ -152,6 +156,13 @@ def main() -> int:
                 if chars < 400:
                     raise RuntimeError(f"too short: {chars} chars")
                 if page_title and _norm(page_title) != _norm(ch["title"]):
+                    # The mirror skips chapters, so the same position can be
+                    # another chapter; its text must not go under this title.
+                    if not args.force_titles and not same_chapter(ch["title"], page_title):
+                        raise RuntimeError(
+                            f"mirror has another chapter here: {page_title!r}, "
+                            f"wanted {ch['title']!r} (--force-titles to write it anyway)"
+                        )
                     print(f"  note: title differs: local={ch['title']!r} mirror={page_title!r}")
                 tmp = raw_path + ".part"
                 with open(tmp, "w", encoding="utf-8", newline="\n") as f:

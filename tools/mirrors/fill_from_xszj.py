@@ -34,6 +34,7 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
 
 from crawler import xszj  # noqa: E402 - repo root is on sys.path above
+from crawler.rawfile import chapter_text, rebuild_rawdir  # noqa: E402
 from crawler.deqixss import normalize_text  # noqa: E402 - same substitution table
 
 TOC_NAME = "xszj_{bid}_toc.json"
@@ -106,24 +107,37 @@ def inserted_titles(entries: list[dict], plan: list[dict]) -> list[dict]:
     return out
 
 
-def apply_entries(entries: list[dict], rawdir: str) -> dict[str, str]:
-    """Write raw files under the new numbering; return old->new ordernum map."""
+def apply_entries(entries: list[dict], rawdir: str, finish=lambda: None) -> dict[str, str]:
+    """Rebuild ``raw/`` under the new numbering; return old->new ordernum map.
+
+    ``finish`` runs once the new folder is in place (it saves chapters.json).
+    The old folder is kept as a backup next to it.
+    """
     remap: dict[str, str] = {}
-    for n in range(len(entries), 0, -1):
-        entry = entries[n - 1]
-        dst = os.path.join(rawdir, f"{n:04d}.txt")
+    keep: dict[str, str] = {}
+    texts: dict[str, str] = {}
+    raw_files = {fn for fn in os.listdir(rawdir) if re.fullmatch(r"\d+\.txt", fn)}
+    claimed = set()
+    for n, entry in enumerate(entries, 1):
+        name = f"{n:04d}.txt"
         body = entry.pop("_body", None)
         if body is not None:
-            with open(dst + ".part", "w", encoding="utf-8") as f:
-                f.write(entry["title"] + "\n"
-                        + "\n".join("　　" + p for p in body) + "\n")
-            os.replace(dst + ".part", dst)
+            texts[name] = chapter_text(entry["title"], body)
         else:
-            src = os.path.join(rawdir, f"{int(entry['ordernum']):04d}.txt")
-            if os.path.abspath(src) != os.path.abspath(dst) and os.path.exists(src):
-                os.replace(src, dst)
+            old = f"{int(entry['ordernum']):04d}.txt"
+            claimed.add(old)
+            if old in raw_files:  # a chapter not crawled yet has no file
+                keep[name] = old
             remap[entry["ordernum"]] = str(n)
         entry["ordernum"] = str(n)
+    strays = sorted(raw_files - claimed)
+    if strays:
+        raise SystemExit(
+            f"raw/ holds chapters that chapters.json does not list: {strays[:5]}. "
+            "Add them to chapters.json first, or their place in the book is lost."
+        )
+    backup = rebuild_rawdir(rawdir, keep, texts, finish)
+    print(f"previous raw/ kept as {backup}")
     return remap
 
 
@@ -169,15 +183,18 @@ def main() -> int:
             print(f"  {tag} #{i:04d} {c['title'][:34]}")
         return 0
 
-    remap = apply_entries(entries, os.path.join(args.workdir, "raw"))
     meta["chapters"] = entries
-    save_json(meta_path, meta)
+    remap = apply_entries(entries, os.path.join(args.workdir, "raw"),
+                          lambda: save_json(meta_path, meta))
 
     progress_path = os.path.join(args.workdir, "progress.json")
     if os.path.exists(progress_path):
         with open(progress_path, encoding="utf-8") as f:
             done = json.load(f)
-        save_json(progress_path, sorted({remap.get(str(d), str(d)) for d in done},
+        # The inserted chapters are complete, and their url belongs to another
+        # mirror: a later crawl must not fetch them again.
+        added = {c["ordernum"] for c in entries} - set(remap.values())
+        save_json(progress_path, sorted({remap.get(str(d), str(d)) for d in done} | added,
                                         key=int))
 
     print(f"raw saved: {os.path.join(args.workdir, 'raw')} ({len(entries)} chapters)")

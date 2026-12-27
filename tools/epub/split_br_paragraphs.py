@@ -58,6 +58,34 @@ def _has_content(fragment: str) -> bool:
     return bool(plain_text(fragment))
 
 
+def _split_at_breaks(inner: str) -> list[str]:
+    """``inner`` cut at every ``<br>``, inline tags closed and reopened there.
+
+    ``<em>a<br/>b</em>`` must become ``<em>a</em>`` and ``<em>b</em>``: cutting
+    the string alone leaves tags crossing the paragraph border, which strict
+    EPUB readers refuse to render.
+    """
+    parts, current, open_tags, pos = [], "", [], 0
+    for match in _TAG_RE.finditer(inner):
+        current += inner[pos:match.start()]
+        pos = match.end()
+        tag = match.group(0)
+        if _BR_RE.fullmatch(tag):
+            parts.append(current + "".join(f"</{name}>" for name, _ in reversed(open_tags)))
+            current = "".join(opening for _, opening in open_tags)
+            continue
+        current += tag
+        name = re.match(r"</?\s*([\w:-]+)", tag)
+        if not name or tag.endswith("/>") or name.group(1).lower() in ("img", "hr", "wbr"):
+            continue
+        if not tag.startswith("</"):
+            open_tags.append((name.group(1), tag))
+        elif open_tags and open_tags[-1][0] == name.group(1):
+            open_tags.pop()
+    parts.append(current + inner[pos:])
+    return parts
+
+
 def split_paragraphs(raw: str, min_chars: int = DEFAULT_MIN_CHARS):
     """Rewrite over-long ``<p>`` blocks in *raw*.
 
@@ -76,7 +104,7 @@ def split_paragraphs(raw: str, min_chars: int = DEFAULT_MIN_CHARS):
         old_len = len(plain_text(inner))
         if old_len <= min_chars:
             return match.group(0)
-        parts = [part.strip() for part in _BR_RE.split(inner)]
+        parts = [part.strip() for part in _split_at_breaks(inner)]
         parts = [part for part in parts if _has_content(part)]
         if len(parts) < 2:
             return match.group(0)

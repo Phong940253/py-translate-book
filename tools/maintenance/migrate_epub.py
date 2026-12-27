@@ -13,6 +13,7 @@ Usage:  python migrate_epub.py            # dry run, prints a report
         python migrate_epub.py --apply    # writes a backup then the EPUB
 """
 import ast
+import os
 import re
 import shutil
 import sys
@@ -1144,7 +1145,6 @@ def main():
         print("xia->Tiểu Hạ:", {k: v for k, v in report.items() if k.startswith("xia_")})
 
     if not APPLY:
-        import os
         d = os.path.join(os.environ.get("TEMP", "."), "migrated_epub")
         os.makedirs(d, exist_ok=True)
         for n, txt in out.items():
@@ -1157,7 +1157,8 @@ def main():
         return
 
     bak = EPUB + ".bak-pre-migrate.epub"
-    shutil.copy2(EPUB, bak)
+    if not os.path.exists(bak):  # a second run must not replace the clean copy
+        shutil.copy2(EPUB, bak)
     print("backup ->", bak)
 
     buf = {}
@@ -1166,9 +1167,12 @@ def main():
             buf[n] = z.read(n)
     for n, txt in out.items():
         buf[n.encode("utf-8") if False else n] = txt.encode("utf-8")
-    with zipfile.ZipFile(EPUB, "w", zipfile.ZIP_DEFLATED) as z:
+    part = EPUB + ".part"
+    with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
         for n in buf:
-            z.writestr(n, buf[n])
+            # the EPUB format wants the mimetype entry uncompressed
+            z.writestr(n, buf[n], zipfile.ZIP_STORED if n == "mimetype" else None)
+    os.replace(part, EPUB)
     print("written:", EPUB)
 
 

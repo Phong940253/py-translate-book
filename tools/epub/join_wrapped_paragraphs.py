@@ -32,7 +32,12 @@ import os
 import re
 import shutil
 import sys
+import time
 import zipfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
+
+from pytb.epub_utils import replace_with_retry  # noqa: E402
 
 # A paragraph ending with one of these did not finish the sentence.
 CONTINUATION = "，、：；,;"
@@ -90,6 +95,18 @@ def apply_pairs(texts: list[str], pairs: set[int]) -> list[str]:
     return out
 
 
+def split_by_markup(html: str) -> set[int]:
+    """Indices ``i`` with an image, a heading… between paragraph ``i`` and the next.
+
+    Joining across it would drop that markup from the book.
+    """
+    matches = list(PARA.finditer(html))
+    return {
+        i for i, (a, b) in enumerate(zip(matches, matches[1:]))
+        if html[a.end():b.start()].strip()
+    }
+
+
 def rewrite_html(html: str, pairs: set[int] | None = None) -> tuple[str, int, list[str]]:
     """Join the paragraphs at ``pairs``; ``None`` means "decide from the text"."""
     matches = list(PARA.finditer(html))
@@ -97,6 +114,7 @@ def rewrite_html(html: str, pairs: set[int] | None = None) -> tuple[str, int, li
         return html, 0, []
     texts = [m.group(1) for m in matches]
     chosen = join_pairs(texts) if pairs is None else {i for i in pairs if i < len(texts) - 1}
+    chosen = chosen - split_by_markup(html)
     if not chosen:
         return html, 0, []
     groups: list[tuple[int, int, str]] = []
@@ -119,14 +137,15 @@ def rewrite_html(html: str, pairs: set[int] | None = None) -> tuple[str, int, li
     return "".join(out), len(chosen), [g[2] for g in groups]
 
 
-def texts_of(path: str) -> list[list[str]]:
-    """All chapter documents' paragraph texts, in spine order."""
-    chapters: list[list[str]] = []
+def texts_of(path: str, extract=lambda html: [m.group(1) for m in PARA.finditer(html)]
+             ) -> list:
+    """All chapter documents' paragraph texts (or ``extract(html)``), in spine order."""
+    chapters: list = []
     with zipfile.ZipFile(path) as zf:
         for name in zf.namelist():
             if name.lower().endswith(DOC_SUFFIX):
                 html = zf.read(name).decode("utf-8", "replace")
-                chapters.append([m.group(1) for m in PARA.finditer(html)])
+                chapters.append(extract(html))
     return chapters
 
 
@@ -157,8 +176,11 @@ def process(path: str, apply: bool, pairs_by_doc: dict[int, set[int]] | None = N
             info.external_attr = item.external_attr
             dst.writestr(info, data)
     if apply and total:
-        shutil.copy2(path, path + ".bak")
-        os.replace(tmp, path)
+        backup = path + ".bak"
+        if os.path.exists(backup):  # the first backup is the untouched book
+            backup = f"{path}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copy2(path, backup)
+        replace_with_retry(tmp, path)
     else:
         os.remove(tmp)
     return chapters, total, details
@@ -190,6 +212,8 @@ def main(argv: list[str]) -> int:
             return 2
         # Both files have to merge the *same* paragraph pairs, or their indices
         # stop lining up (the reader and the re-translation both map by index).
+        blocked = [a | b for a, b in zip(texts_of(args.source, split_by_markup),
+                                         texts_of(args.translated, split_by_markup))]
         pairs_by_doc = {}
         for index, (a, b) in enumerate(zip(src_texts, dst_texts)):
             if len(a) != len(b):
@@ -197,7 +221,7 @@ def main(argv: list[str]) -> int:
                 continue
             # The translated file decides: it is what the reader shows, and
             # merging the same indices in the source keeps the two aligned.
-            pairs = join_pairs(b)
+            pairs = join_pairs(b) - blocked[index]
             if pairs:
                 pairs_by_doc[index] = pairs
 

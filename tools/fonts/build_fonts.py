@@ -197,6 +197,11 @@ def write_if_changed(path: str, text: str) -> bool:
     return True
 
 
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
 def licence_note(family: str) -> str:
     """Best-effort copyright line: Google keeps fonts under ofl/, apache/ or ufl/.
 
@@ -253,12 +258,11 @@ def main(argv: list[str] | None = None) -> int:
         os.makedirs(FONT_DIR, exist_ok=True)
         downloads = [(face["file"], str(face["url"])) for face in faces]
         with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            sizes = list(pool.map(lambda job: len(fetch(job[1])), downloads))
-        for (name, _url), size, face in zip(downloads, sizes, faces):
-            face["bytes"] = size
+            blobs = list(pool.map(lambda job: fetch(job[1]), downloads))
+        for (name, _url), data, face in zip(downloads, blobs, faces):
+            face["bytes"] = len(data)
             path = os.path.join(FONT_DIR, name)
-            data = fetch(str(face["url"]))
-            if not os.path.exists(path) or os.path.getsize(path) != len(data):
+            if not os.path.exists(path) or _read_bytes(path) != data:
                 with open(path, "wb") as handle:
                     handle.write(data)
 
@@ -280,6 +284,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         return 0
+    if skipped:
+        # The stylesheets are written whole: without this a network hiccup drops
+        # a family from the app while its files are still there.
+        print("  not writing the stylesheets: some families failed, run it again")
+        return 1
 
     swap = [dict(face, display="swap") for face in faces]
     css = HEADER + "\n\n".join(pretty(face) for face in faces) + "\n"

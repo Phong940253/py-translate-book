@@ -35,6 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from crawler.rawfile import safe_filename, write_chapter  # noqa: E402
 from crawler.to_epub import build_epub  # noqa: E402
 
 UA = (
@@ -55,22 +56,28 @@ AD_MARKERS = (
     "haokanshuba.com",
     "tuihunliu.com",
     "新棉花糖小说网",
-    "好看书吧",
-    "退婚流小说",
     "孤独的蜡烛提示您",
     "天才一秒记住",
     "请记住本站",
-    "第一时间更新",
-    "请大家收藏",
     "若浏览器显示没有新章节",
     "退出阅读模式",
     "更多内容加载中",
     "本站只支持手机浏览器访问",
     "章节内容加载失败",
+    "请收藏本站",
+)
+# Ordinary words in a novel about readers and writers ("他翻开最新章节…"): an ad
+# strings several of them together or consists of nothing else.
+WEAK_AD_MARKERS = (
+    "好看书吧",
+    "退婚流小说",
+    "第一时间更新",
+    "请大家收藏",
     "最新章节",
     "无弹窗",
-    "请收藏本站",
     "本章未完",
+    "点击下一页",
+    "继续阅读",
 )
 URL_RE = re.compile(r"(?:https?://|www\.)[A-Za-z0-9.-]+")
 ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\ufeff]")
@@ -342,6 +349,9 @@ def is_ad_line(line):
         return True
     if any(marker in s for marker in AD_MARKERS):
         return True
+    weak = [marker for marker in WEAK_AD_MARKERS if marker in s]
+    if len(weak) > 1 or (weak and re.sub(r"\W+", "", s) == weak[0]):
+        return True
     if URL_RE.search(s) and len(s) < 300:
         return True
     return False
@@ -352,7 +362,8 @@ def clean_lines(lines):
     for line in lines:
         if is_ad_line(line):
             continue
-        if out and line == out[-1]:
+        # The mirror doubles lines, but "“啊！”" said twice is two speakers.
+        if out and line == out[-1] and not (line[0] in "“「『\"" and len(line) <= 12):
             continue
         out.append(line)
     return out
@@ -381,7 +392,7 @@ def run_decoder(node_exe, script, input_path, output_path, decoder_path):
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
     if proc.stderr.strip():
         log(proc.stderr.strip())
-    if proc.returncode != 0 and not os.path.exists(output_path):
+    if not os.path.exists(output_path):
         raise RuntimeError(f"decoder failed: {proc.stderr.strip() or proc.returncode}")
     return proc.returncode
 
@@ -421,6 +432,9 @@ def decode_parts(workdir, parts, node_exe, decoder_path, chunk_size=60):
         input_path = os.path.join(workdir, "decode_input.json")
         output_path = os.path.join(workdir, "decode_output.json")
         write_json(input_path, {k: todo[k] for k in chunk})
+        # A file left by the previous chunk would pass for this one's result.
+        if os.path.exists(output_path):
+            os.remove(output_path)
         rc = run_decoder(node_exe, script, input_path, output_path, decoder_path)
         out = load_json(output_path, {})
         got = 0
@@ -437,7 +451,27 @@ def decode_parts(workdir, parts, node_exe, decoder_path, chunk_size=60):
     return decoded
 
 
-def build_raw(workdir, toc, parts, decoded):
+def missing_pages(part):
+    """Whether the site announced more pages than were fetched."""
+    pages = part.get("pages") or []
+    if not pages:
+        return False
+    return max(p.get("page") or 1 for p in pages) < max(p.get("total") or 1 for p in pages)
+
+
+def undecoded_pages(n, part, decoded):
+    """Keys of the page remainders that are still encrypted."""
+    pages = part.get("pages") or [part]
+    keys = [str(n) if idx == 1 else f"{n}_{idx}" for idx in range(1, len(pages) + 1)]
+    return [k for k, page in zip(keys, pages) if page.get("c") and not decoded.get(k)]
+
+
+def build_raw(workdir, toc, parts, decoded, allow_partial=False):
+    """Write ``raw/`` from the cached parts; return ``(written, chars, problems)``.
+
+    A chapter with a missing half is reported as ``incomplete`` and not written:
+    a chapter that stops midway looks finished to everything downstream.
+    """
     rawdir = os.path.join(workdir, "raw")
     os.makedirs(rawdir, exist_ok=True)
     written = 0
@@ -448,6 +482,9 @@ def build_raw(workdir, toc, parts, decoded):
         part = parts.get(n)
         if not part:
             problems.append(f"missing part {n}")
+            continue
+        if not allow_partial and (missing_pages(part) or undecoded_pages(n, part, decoded)):
+            problems.append(f"incomplete {n}")
             continue
         pages = part.get("pages")
         if pages:
@@ -477,11 +514,20 @@ def build_raw(workdir, toc, parts, decoded):
             problems.append(f"title-only {n}")
             continue
         path = os.path.join(rawdir, f"{n:04d}.txt")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(title + "\n" + "\n".join("\u3000\u3000" + ln for ln in lines) + "\n")
+        write_chapter(path, title, lines)
         written += 1
         total_chars += sum(len(ln) for ln in lines)
     return written, total_chars, problems
+
+
+def load_progress(path):
+    """Fetched chapter numbers; the file holds strings, older ones held ints."""
+    return {int(n) for n in load_json(path, [])}
+
+
+def save_progress(path, done):
+    """Write progress in the string form ``crawler.crawl`` uses."""
+    write_json(path, [str(n) for n in sorted(done)])
 
 
 def build_book(workdir, title, author, toc):
@@ -502,7 +548,7 @@ def build_book(workdir, title, author, toc):
                 "paragraphs": [ln.strip() for ln in lines[1:] if ln.strip()],
             }
         )
-    out = os.path.join(workdir, f"{title}.epub")
+    out = os.path.join(workdir, f"{safe_filename(title)}.epub")
     build_epub(title, author, chapters, out)
     return out, len(chapters)
 
@@ -523,6 +569,8 @@ def main():
     ap.add_argument("--reset", action="store_true", help="refetch selected chapters")
     ap.add_argument("--rebuild-only", action="store_true", help="no network; rebuild raw + epub")
     ap.add_argument("--no-decode", action="store_true", help="leave chapters partial")
+    ap.add_argument("--allow-partial", action="store_true",
+                    help="write chapters even when a page or its decoded half is missing")
     ap.add_argument("--no-epub", action="store_true")
     args = ap.parse_args()
 
@@ -573,11 +621,13 @@ def main():
         )
 
         progress_path = os.path.join(workdir, "progress.json")
-        done = set() if args.reset else set(load_json(progress_path, []))
+        done = load_progress(progress_path)
+        if args.reset:
+            done -= {int(c["ordernum"]) for c in toc}
         for ch in tqdm(toc, desc="Crawling"):
             n = int(ch["ordernum"])
             part_path = os.path.join(partsdir, f"{n:04d}.json")
-            if n in done and os.path.exists(part_path) and not args.reset:
+            if n in done and os.path.exists(part_path):
                 continue
             ctitle, pages = fetch_chapter_pages(session, ch["url"], ch["title"], args.base)
             write_json(
@@ -589,8 +639,11 @@ def main():
                     "pages": pages,
                 },
             )
-            done.add(n)
-            write_json(progress_path, sorted(done, key=int))
+            if missing_pages({"pages": pages}):
+                done.discard(n)  # fetch it again next time
+            else:
+                done.add(n)
+            save_progress(progress_path, done)
             time.sleep(args.delay)
 
         parts = {}
@@ -624,12 +677,15 @@ def main():
         write_json(full_toc_path, meta)
         toc = full_toc if args.to_ch is None and args.limit is None and args.from_ch == 1 else toc
 
-    written, total_chars, problems = build_raw(workdir, toc, parts, decoded)
+    written, total_chars, problems = build_raw(
+        workdir, toc, parts, decoded, allow_partial=args.allow_partial or args.no_decode)
     log(f"Raw: {written}/{len(toc)} chapters, {total_chars:,} chars")
     if problems:
         log(f"Problems: {len(problems)}: {problems[:10]}")
-    progress_path = os.path.join(workdir, "progress.json")
-    write_json(progress_path, [str(n) for n in sorted(parts)])
+    if any(p.startswith("incomplete") for p in problems):
+        # An EPUB without them would give every later chapter the wrong number.
+        raise SystemExit("some chapters are incomplete, no EPUB written: run again to "
+                         "retry them, or pass --allow-partial")
 
     if args.no_epub:
         return

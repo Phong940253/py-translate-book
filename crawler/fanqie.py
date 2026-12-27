@@ -134,30 +134,82 @@ def decode_content(content_html):
     return paras
 
 
-def split_archive_text(text, titles):
-    """Split a full-book plain-text dump into {title: [paragraphs]}.
+_ARCHIVE_HEAD_RE = re.compile(r"^第\d+章")
+
+
+def split_archive_sections(text, titles):
+    """Split a full-book plain-text dump into one body per TOC entry.
 
     Chapter headers are the TOC title lines; the dump keeps the source form
     ("第1章重生") while chapters carry the normalized one ("第1章 重生"), so
     lines are matched with whitespace removed. Anything before the first
     header (uploader preamble) is ignored.
+
+    Returns a list parallel to ``titles``; ``None`` means the dump cannot say
+    which text belongs there, and the caller uses the reader page instead.
+    Titles may repeat ("请假条"), so sections pair up by occurrence. A header
+    the TOC spells differently still has to end the previous chapter.
     """
 
     def compact(s):
         return re.sub(r"\s+", "", s)
 
-    canon = {compact(t): t for t in titles}
+    def number(s):
+        m = _ARCHIVE_HEAD_RE.match(s)
+        return int(m.group(0)[1:-1]) if m else None
+
+    keys = [compact(t) for t in titles]
+    lines = [line.strip() for line in text.splitlines()]
+    known = set(keys)
+    present = {compact(s) for s in lines if s}
+    # chapter number -> the one TOC title that never appears literally
+    renamed = {}
+    for key in keys:
+        n = number(key)
+        if n is not None and key not in present:
+            renamed[n] = key if n not in renamed else None
+
     sections = {}
+    body = None
     current = None
-    for line in text.splitlines():
-        s = line.strip()
-        key = canon.get(compact(s)) if s else None
-        if key is not None:
-            current = key
-            sections[current] = []
-        elif s and current is not None:
-            sections[current].append(s)
-    return sections
+    for s in lines:
+        if not s:
+            continue
+        key = compact(s)
+        n = number(key)
+        if key not in known:
+            is_next = n is not None and current is not None and n == current + 1
+            if n is not None and len(key) <= 40 and renamed.get(n) and not s.endswith("。"):
+                key = renamed[n]
+            elif is_next and len(key) <= 40 and not s.endswith("。"):
+                body, current = None, n  # a chapter the TOC does not list
+                continue
+            else:
+                if body is not None:
+                    body.append(s)
+                continue
+        body = []
+        sections.setdefault(key, []).append(body)
+        current = n if n is not None else current
+
+    out = []
+    seen = {}
+    for key in keys:
+        bodies = [b for b in sections.get(key, []) if b]
+        nth = seen.get(key, 0)
+        seen[key] = nth + 1
+        wanted = keys.count(key)
+        if wanted == 1:  # an index at the top lists the title before the text
+            out.append(bodies[-1] if bodies else None)
+        else:
+            out.append(bodies[nth] if len(bodies) == wanted else None)
+    return out
+
+
+def split_archive_text(text, titles):
+    """``{title: [paragraphs]}`` for the titles that occur once."""
+    bodies = split_archive_sections(text, titles)
+    return {t: b for t, b in zip(titles, bodies) if b and titles.count(t) == 1}
 
 
 def load_archive_dump(session, bid, chapters):
@@ -206,9 +258,8 @@ def load_archive_dump(session, bid, chapters):
     if text is None:
         print("[fanqie] archive.org dump unavailable; using reader pages")
         return
-    sections = split_archive_text(text, [c["title"] for c in chapters])
-    for ch in chapters:
-        body = sections.get(ch["title"])
+    sections = split_archive_sections(text, [c["title"] for c in chapters])
+    for ch, body in zip(chapters, sections):
         if body:
             item_id = ch["url"].rstrip("/").rsplit("/", 1)[-1]
             _archive[item_id] = body

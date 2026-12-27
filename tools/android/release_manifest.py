@@ -114,9 +114,9 @@ def newest_built(directory: str = OUTPUT_DIR) -> str | None:
     return os.path.join(directory, names[-1])
 
 
-def publish(apk: str, *, version_code: int | None = None, version_name: str | None = None,
-            notes: str | None = None, out_dir: str | None = None) -> dict:
-    """Copy ``apk`` into the served folder and return the manifest it wrote."""
+def build_manifest(apk: str, *, version_code: int | None = None,
+                   version_name: str | None = None, notes: str | None = None) -> dict:
+    """The manifest describing ``apk``; writes nothing."""
     name = os.path.basename(apk)
     match = APK_RX.match(name)
     if not match:
@@ -124,20 +124,27 @@ def publish(apk: str, *, version_code: int | None = None, version_name: str | No
     version = match.group("version")
     if version_name and version_name != version:
         raise SystemExit("build.gradle says %s but the file is %s" % (version_name, name))
-    out_dir = out_dir or paths.APP_DIR
-    os.makedirs(out_dir, exist_ok=True)
-    target = os.path.join(out_dir, name)
-    if os.path.realpath(apk) != os.path.realpath(target):
-        shutil.copy2(apk, target)
-    manifest = {
+    return {
         "versionName": version,
         "versionCode": version_code,
-        "size": os.path.getsize(target),
-        "sha256": sha256_of(target),
+        "size": os.path.getsize(apk),
+        "sha256": sha256_of(apk),
         "notes": notes if notes is not None else notes_for(version),
         "releasedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "apk": name,
     }
+
+
+def publish(apk: str, *, version_code: int | None = None, version_name: str | None = None,
+            notes: str | None = None, out_dir: str | None = None) -> dict:
+    """Copy ``apk`` into the served folder and return the manifest it wrote."""
+    manifest = build_manifest(apk, version_code=version_code, version_name=version_name,
+                              notes=notes)
+    out_dir = out_dir or paths.APP_DIR
+    os.makedirs(out_dir, exist_ok=True)
+    target = os.path.join(out_dir, manifest["apk"])
+    if os.path.realpath(apk) != os.path.realpath(target):
+        shutil.copy2(apk, target)
     # One writer, one file: the route reads it whole or not at all, so a half
     # written manifest must never be visible under the real name.
     partial = os.path.join(out_dir, MANIFEST + ".part")
@@ -159,12 +166,13 @@ def main(argv: list[str] | None = None) -> int:
         print("no release APK found; build one first", file=sys.stderr)
         return 1
     code, name = gradle_version()
-    manifest = publish(apk, version_code=code, version_name=name)
     if args.show:
+        manifest = build_manifest(apk, version_code=code, version_name=name)
         print(json.dumps(manifest, ensure_ascii=False, indent=2))
-    else:
-        print("published %s (%d bytes) -> %s" % (manifest["apk"], manifest["size"],
-                                                 paths.APP_DIR))
+        return 0
+    manifest = publish(apk, version_code=code, version_name=name)
+    print("published %s (%d bytes) -> %s" % (manifest["apk"], manifest["size"],
+                                             paths.APP_DIR))
     return 0
 
 

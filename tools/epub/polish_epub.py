@@ -218,6 +218,9 @@ log.append("nav.xhtml: reverted to old + synced 148-158")
 
 # ---------- 7. write new epub ----------
 OUT = EPUB + ".new"
+if "--apply" not in sys.argv:
+    print("dry run: nothing written, pass --apply to rewrite", EPUB)
+    raise SystemExit(0)
 with zipfile.ZipFile(OUT, "w") as zout:
     for i in infos:
         zi = zipfile.ZipInfo(i.filename, date_time=i.date_time)

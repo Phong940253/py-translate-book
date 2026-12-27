@@ -10,20 +10,19 @@ instances (`--workers`), one chapter at a time so progress is visible.
 Needs enough commit memory for (workers + 1) model instances; without it the ONNX
 runtime raises MemoryError before the first chapter.
 """
-import argparse, sys, os, json, time
-sys.path.insert(0, "src"); sys.path.insert(0, ".")
-from pytb.paths import BOOKS_DIR, TTS_CACHE_DIR
-from pytb.tts.cache import TTSChapterCache
-from pytb.tts.engine import TTSEngine
-from webui.reader_book import parse_book
+import argparse
+import json
+import os
+import sys
+import time
 
-VOICE = "Ngọc Huyền"
-ap = argparse.ArgumentParser()
-ap.add_argument("--list", default=".tmp/tts_cut_chapters.json")
-ap.add_argument("--workers", type=int, default=int(os.environ.get("W", "3")))
-ap.add_argument("--dry-run", action="store_true")
-args = ap.parse_args()
-targets = json.load(open(args.list, encoding="utf-8"))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path[:0] = [os.path.join(ROOT, "src"), ROOT]
+
+from pytb.paths import BOOKS_DIR, TTS_CACHE_DIR  # noqa: E402
+from pytb.tts.cache import TTSChapterCache  # noqa: E402
+
+
 def resolve(book):
     """Path handed to ``parse_book``; the manifest key itself may be a bare name.
 
@@ -40,50 +39,88 @@ def resolve(book):
     return book
 
 
-paths = {}
-work = {}
-for key, chs in targets.items():
-    book, voice = key.split("\x00")
-    work.setdefault(book, []).extend(chs)
-    paths[book] = resolve(book)
+def load_targets(path):
+    """``[(book, voice, chapters)]`` from the scan's ``book\\0voice`` keys."""
+    with open(path, encoding="utf-8") as handle:
+        listed = json.load(handle)
+    return [(*key.split("\x00"), sorted(chs)) for key, chs in listed.items()]
 
-cache = TTSChapterCache(str(TTS_CACHE_DIR))
-for book, chs in work.items():
-    for ch in chs:
-        try:
-            have = cache.cached_chapters(book, VOICE)
-            if any(int(h.get("ch", 0)) == int(ch) for h in have):
-                print("already rendered", book, ch, flush=True)
-                continue
-            if args.dry_run:
-                print("would delete", book, ch, flush=True)
-                continue
-            res = cache.delete_chapter(book, VOICE, ch)
+
+def already_rendered(cache, book, voice, ch, scanned_at):
+    """Whether this chapter was rendered again after the scan flagged it.
+
+    Being cached proves nothing: every flagged chapter is, that is where the
+    scan found it. Only audio newer than the list has been repaired.
+    """
+    if not any(int(have["n"]) == int(ch) for have in cache.cached_chapters(book, voice)):
+        return False
+    try:
+        made = os.path.getmtime(cache._base(voice, book, ch) + ".mp3")  # noqa: SLF001
+    except OSError:
+        return False
+    return made > scanned_at
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--list", default=".tmp/tts_cut_chapters.json")
+    ap.add_argument("--workers", type=int, default=int(os.environ.get("W", "3")))
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    scanned_at = os.path.getmtime(args.list)
+    cache = TTSChapterCache(str(TTS_CACHE_DIR))
+    work = []
+    try:
+        for book, voice, chs in load_targets(args.list):
+            todo = [ch for ch in chs if not already_rendered(cache, book, voice, ch, scanned_at)]
+            print(f"{book} [{voice}]: {len(todo)} to render, "
+                  f"{len(chs) - len(todo)} already rendered", flush=True)
+            if todo:
+                work.append((book, voice, todo))
+        if args.dry_run:
+            for book, voice, chs in work:
+                print("would delete", book, voice, chs, flush=True)
+            return 0
+        if not work:
+            return 0
+        return render(cache, work, args.workers)
+    finally:
+        cache.close()
+
+
+def render(cache, work, workers):
+    """Delete and re-render each chapter, once the model is known to load."""
+    # The engine is heavy and needs the model, so a dry run never touches it.
+    from pytb.tts.engine import TTSEngine
+    from webui.reader_book import parse_book
+
+    docs = {book: parse_book(resolve(book)) for book, _voice, _chs in work}
+    eng = TTSEngine(str(TTS_CACHE_DIR))
+    eng.ensure_warm()
+    for _ in range(600):                  # the model loads on a background thread
+        if eng.state in ("ready", "error"):
+            break
+        time.sleep(2)
+    print("engine:", eng.status(), flush=True)
+    if eng.state != "ready":
+        raise SystemExit(f"engine failed: {eng.status()}")
+    for book, voice, chs in work:
+        for ch in chs:
+            res = cache.delete_chapter(book, voice, ch)
             print("deleted", book, ch, res.get("deleted"), flush=True)
-        except Exception as e:                      # noqa: BLE001
-            print("delete failed", book, ch, e, flush=True)
+            st = eng.start_cache(docs[book], voice, ch, 1, book=book, workers=workers)
+            print("render", book, ch, {k: st.get(k) for k in ("state", "workers")}, flush=True)
+            while True:
+                time.sleep(5)
+                job = eng.cache_status().get("job") or {}
+                if job.get("state") not in ("running", "warming"):
+                    print("  done", ch, {k: job.get(k) for k in
+                                         ("chapters_done", "chapters_total", "errors")}, flush=True)
+                    break
+    print("ALL DONE", flush=True)
+    return 0
 
-if args.dry_run:
-    raise SystemExit("dry run: nothing rendered")
-eng = TTSEngine(str(TTS_CACHE_DIR))
-eng.ensure_warm()
-for _ in range(600):                  # the model loads on a background thread
-    if eng.state in ("ready", "error"):
-        break
-    time.sleep(2)
-print("engine:", eng.status(), flush=True)
-if eng.state != "ready":
-    raise SystemExit(f"engine failed: {eng.status()}")
-for book, chs in work.items():
-    doc = parse_book(paths[book])
-    for ch in sorted(chs):
-        st = eng.start_cache(doc, VOICE, ch, 1, book=book, workers=args.workers)
-        print("render", book, ch, {k: st.get(k) for k in ("state", "workers")}, flush=True)
-        while True:
-            time.sleep(5)
-            s = eng.cache_status()
-            job = s.get("job") or {}
-            if job.get("state") not in ("running", "warming"):
-                print("  done", ch, {k: job.get(k) for k in ("chapters_done", "chapters_total", "errors")}, flush=True)
-                break
-print("ALL DONE", flush=True)
+
+if __name__ == "__main__":
+    raise SystemExit(main())

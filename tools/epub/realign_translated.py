@@ -146,9 +146,21 @@ def main() -> int:
         ap.error("give at least one --insert (or --insert-at/--count)")
 
     out_path = args.output or args.translated
-    src = zipfile.ZipFile(args.source)
-    old = zipfile.ZipFile(args.translated)
+    part = out_path + ".part"
+    # Both archives are closed before the swap: Windows refuses to replace a
+    # file that is open, and the default output *is* the translated EPUB.
+    with zipfile.ZipFile(args.source) as src, zipfile.ZipFile(args.translated) as old:
+        entries = realign(src, old, inserts, None if args.dry_run else part)
+    if args.dry_run:
+        return 0
+    replace_with_retry(part, out_path)
+    print(f"wrote {out_path} ({entries} entries)")
+    return 0
 
+
+def realign(src: zipfile.ZipFile, old: zipfile.ZipFile, inserts: list[int],
+            part: str | None) -> int:
+    """Write the realigned EPUB to ``part`` (``None``: only print the plan)."""
     plan, reused, inserted, orphaned = plan_entries(
         src.namelist(), set(old.namelist()), inserts
     )
@@ -160,18 +172,17 @@ def main() -> int:
           f"{orphaned} without a counterpart")
     if orphaned:
         print("WARNING: the old EPUB is missing chapters the new numbering expects")
-    if args.dry_run:
+    if part is None:
         for name, where in plan:
             if CHAP_RX.match(name):
                 title = re.search(r"<h2>(.*?)</h2>", src.read(name).decode("utf-8"))
                 print(f"  {name} <- {where}  {title.group(1)[:30] if title else ''}")
-        return 0
+        return len(plan)
 
     old_nav = ""
     if "EPUB/nav.xhtml" in old.namelist():
         old_nav = old.read("EPUB/nav.xhtml").decode("utf-8")
 
-    part = out_path + ".part"
     with zipfile.ZipFile(part, "w") as dst:
         for name, where in plan:
             if where == "source":
@@ -186,10 +197,7 @@ def main() -> int:
             info = zipfile.ZipInfo(name, date_time=src.getinfo(name).date_time)
             info.compress_type = zipfile.ZIP_STORED if name == "mimetype" else zipfile.ZIP_DEFLATED
             dst.writestr(info, data)
-
-    replace_with_retry(part, out_path)
-    print(f"wrote {out_path} ({len(plan)} entries)")
-    return 0
+    return len(plan)
 
 
 if __name__ == "__main__":

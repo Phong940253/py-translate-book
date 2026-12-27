@@ -67,10 +67,10 @@ _NONCE_RX = re.compile(r"nonce = '([^']+)'")
 # is not 怎么样. A second source of the same chapter differs *only* in this, so
 # normalising here is rewriting the mirror's copy, not guessing at the text.
 _MO_RX = re.compile(r"([怎什这那多要])幺")
-# 著 for the particle 着 survives next to 名/显/作/称/述, because those are the
-# real 著 words (名著, 显著, 著作, 著称, 著述) and a Chinese sentence has no
+# 著 for the particle 着 survives inside the real 著 words (名著, 显著, 原著,
+# 巨著, 土著, 专著, 译著, 著作, 著称, 著述, 编著者); a Chinese sentence has no
 # word boundary to tell "合著他" from "著作".
-_ZHE_RX = re.compile(r"(?<![名显])著(?![作名称述])")
+_ZHE_RX = re.compile(r"(?<![名显原巨土专译论遗拙昭卓])著(?![作名称述者])")
 
 
 def normalize_text(text: str) -> str:
@@ -78,6 +78,19 @@ def normalize_text(text: str) -> str:
     text = text.replace("擡", "抬").replace("麽", "么")
     text = _MO_RX.sub(r"\1么", text)
     return _ZHE_RX.sub("着", text)
+
+
+def clean_block(chunk: str) -> str:
+    """One ``<br /><br />`` block as text; ``""`` when it is an ad or noise."""
+    text = html_mod.unescape(re.sub(r"<[^>]+>", "", chunk))
+    text = text.replace("\u3000", " ").replace("\xa0", " ").strip()
+    if not text or _AD_RX.search(text):
+        return ""
+    # anti-copy noise and stray ASCII art (".??m", ">"): a Chinese novel's
+    # paragraphs that hold no character at all carry no story text
+    if not _CJK_RX.search(text) and len(text) <= 20:
+        return ""
+    return normalize_text(text)
 
 
 def _paragraphs(fragment: str) -> list[str]:
@@ -89,17 +102,11 @@ def _paragraphs(fragment: str) -> list[str]:
     """
     out: list[str] = []
     for chunk in re.split(r"<br\s*/?>\s*<br\s*/?>", fragment or ""):
-        text = html_mod.unescape(re.sub(r"<[^>]+>", "", chunk))
-        text = text.replace("\u3000", " ").replace("\xa0", " ").strip()
+        text = clean_block(chunk)
         if _END_RX.match(text):
             break
-        if not text or text in _JUNK_PARAS or _AD_RX.search(text):
-            continue
-        # anti-copy noise and stray ASCII art (".??m", ">"): a Chinese novel's
-        # paragraphs that hold no character at all carry no story text
-        if not _CJK_RX.search(text) and len(text) <= 20:
-            continue
-        out.append(normalize_text(text))
+        if text and text not in _JUNK_PARAS:
+            out.append(text)
     return out
 
 

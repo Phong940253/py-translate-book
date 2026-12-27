@@ -33,6 +33,8 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from crawler.crawl import SOURCES, _norm, strip_leading_blob  # noqa: E402
+from crawler.rawfile import write_chapter, write_json  # noqa: E402
+from crawler.titles import clean_chapter_title  # noqa: E402
 
 IDEO = "\u3000"
 
@@ -133,13 +135,11 @@ def main() -> int:
             fn = f"{order:04d}.txt"
             raw_path = os.path.join(rawdir, fn)
             url = by_order[order]["url"]
-            if os.path.exists(raw_path):
-                shutil.copy2(raw_path, os.path.join(bakdir, fn))
-                os.remove(raw_path)
-            done.discard(str(order))
             try:
                 page_title, paras = src.fetch_chapter(session, url)
-                title = page_title or by_order[order]["title"]
+                title = clean_chapter_title(
+                    page_title, meta.get("title", ""), by_order[order]["title"]
+                )
                 while paras and _norm(paras[0]) == _norm(title):
                     paras = paras[1:]
                 paras = strip_leading_blob(paras)
@@ -148,10 +148,11 @@ def main() -> int:
                     raise RuntimeError(f"still glued at para #{hit[0]}/#{hit[1]}")
                 if len(paras) < 3:
                     raise RuntimeError(f"only {len(paras)} paragraphs")
-                tmp = raw_path + ".part"
-                with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(title + "\n" + "\n".join(IDEO + IDEO + p for p in paras) + "\n")
-                os.replace(tmp, raw_path)
+                # The old file stays until the new text is in hand: a missing
+                # raw file moves every later chapter up one on the next rebuild.
+                if os.path.exists(raw_path):
+                    shutil.copy2(raw_path, os.path.join(bakdir, fn))
+                write_chapter(raw_path, title, paras)
                 done.add(str(order))
                 ok.append(order)
                 chars = sum(len(p) for p in paras)
@@ -160,8 +161,7 @@ def main() -> int:
                 failed.append((order, str(e)[:160]))
                 print(f"[{n}/{len(orders)}] ch{order:04d} FAIL {e}")
             finally:
-                with open(progress_path, "w", encoding="utf-8", newline="\n") as f:
-                    json.dump(sorted(done, key=int), f, ensure_ascii=False, indent=2)
+                write_json(progress_path, sorted(done, key=int))
             time.sleep(args.delay)
     finally:
         session.close()

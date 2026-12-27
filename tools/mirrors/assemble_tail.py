@@ -113,7 +113,9 @@ def main():
             if os.path.exists(dst):
                 shutil.copy2(dst, os.path.join(HERE, "raw_backup_placeholders", f"0{num}.txt"))
             content = title + "\n" + "\n".join("\u3000\u3000" + p for p in paras) + "\n"
-            open(dst, "w", encoding="utf-8", newline="\n").write(content)
+            with open(dst + ".part", "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content)
+            os.replace(dst + ".part", dst)
             print(f"WROTE {dst} ({len(content)} chars)")
     else:
         print("(dry run — add --write to save)")

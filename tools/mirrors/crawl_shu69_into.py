@@ -34,12 +34,14 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from crawler import shu69  # noqa: E402
+from crawler.rawfile import safe_filename, write_chapter, write_json  # noqa: E402
 from crawler.to_epub import build_epub  # noqa: E402
 
 # bqgaa's paid-chapter filler: a porn spam story with rotating domain
@@ -71,39 +73,43 @@ def load_toc(shu_bid, path, refresh=False):
             title, author, chapters = shu69.fetch_toc(session, shu_bid)
         finally:
             session.close()
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(
-                {"title": title, "author": author, "chapters": chapters},
-                f, ensure_ascii=False, indent=2,
-            )
+        write_json(path, {"title": title, "author": author, "chapters": chapters})
         print(f"  {title} | {author} | {len(chapters)} chapters")
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
+def _titles_agree(a, b):
+    """Same title, allowing for 69shuba cutting long ones short."""
+    ka, kb = _key(a), _key(b)
+    return ka == kb or bool(kb and (ka.startswith(kb) or kb.startswith(ka)))
+
+
 def map_positionally(local, remote):
-    """Pair local[i] with remote[i]; abort if the catalogues disagree."""
+    """Pair local[i] with remote[i]; abort if the catalogues disagree.
+
+    A pair whose titles name different chapters comes back as ``None``: its
+    text would otherwise be written under the wrong title.
+    """
     if len(local) != len(remote):
         raise SystemExit(
             f"catalogue size mismatch: local {len(local)} vs 69shuba {len(remote)}"
         )
     bad = []
     for i, (a, b) in enumerate(zip(local, remote)):
-        ka, kb = _key(a["title"]), _key(b["title"])
-        if ka == kb:
+        if _titles_agree(a["title"], b["title"]):
             continue
-        if kb and (ka.startswith(kb) or kb.startswith(ka)):
-            continue  # 69shuba truncated the title
         if _chnum(a["title"]) == _chnum(b["title"]) and _chnum(a["title"]) is not None:
             continue  # same chapter, different decoration
         bad.append((i, a["title"], b["title"]))
     if bad:
-        print(f"WARNING: {len(bad)} positional mismatches:")
+        print(f"WARNING: {len(bad)} positional mismatches, these are skipped:")
         for i, a, b in bad[:10]:
             print(f"  idx {i}: local={a!r} shu69={b!r}")
         if len(bad) > len(local) * 0.05:
             raise SystemExit("too many mismatches, refusing to map by position")
-    return True
+    skip = {i for i, _a, _b in bad}
+    return [None if i in skip else pair for i, pair in enumerate(zip(local, remote))]
 
 
 def map_by_number(local, remote):
@@ -112,17 +118,22 @@ def map_by_number(local, remote):
     69shuba catalogues can hold entries that are not chapters ("填坑节外预告",
     "完本感言"), so the two lists stop lining up by position even though every
     numbered chapter exists on both sides. Keying on the number is the only
-    mapping that survives that.
+    mapping that survives that. Where a number occurs more than once (numbering
+    restarted per volume) the title has to decide.
     """
     by_num = {}
     for entry in remote:
         number = _chnum(entry.get("title", ""))
-        if number is not None and number not in by_num:
-            by_num[number] = entry
+        if number is not None:
+            by_num.setdefault(number, []).append(entry)
+    local_numbers = [_chnum(chapter["title"]) for chapter in local]
+    used = Counter(local_numbers)
     pairs, missing = [], []
-    for chapter in local:
-        number = _chnum(chapter["title"])
-        partner = by_num.get(number) if number is not None else None
+    for chapter, number in zip(local, local_numbers):
+        options = by_num.get(number, []) if number is not None else []
+        if len(options) > 1 or used[number] > 1:
+            options = [o for o in options if _titles_agree(chapter["title"], o["title"])]
+        partner = options[0] if len(options) == 1 else None
         if partner is None:
             missing.append(chapter["title"])
             continue
@@ -186,9 +197,8 @@ def main():
                 and (args.to_ch is None or number <= args.to_ch)
             ]
         else:
-            map_positionally(local, remote)
-            by_pos = list(zip(local, remote))
-            selected = by_pos[args.from_ch - 1: args.to_ch]
+            by_pos = map_positionally(local, remote)
+            selected = [p for p in by_pos[args.from_ch - 1: args.to_ch] if p]
         if args.limit:
             selected = selected[: args.limit]
 
@@ -227,13 +237,11 @@ def main():
                     print(f"[{n}/{len(targets)}] ch{loc['ordernum']} SKIP short")
                     time.sleep(args.delay)
                     continue
-                clean = [p for p in paras if not AD_RE.search(p)]
+                clean = [p for p in paras if len(p) > 120 or not AD_RE.search(p)]
                 dropped = len(paras) - len(clean)
                 # keep the local title: it is the one chapters.json and the
                 # existing raw files already use (69shuba may decorate it)
-                with open(path, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(loc["title"] + "\n")
-                    f.write("\n".join("　　" + p for p in clean) + "\n")
+                write_chapter(path, loc["title"], clean)
                 done.append(loc["ordernum"])
                 note = f" (-{dropped} ad)" if dropped else ""
                 print(f"[{n}/{len(targets)}] ch{loc['ordernum']} ok "
@@ -250,8 +258,7 @@ def main():
         except Exception:  # noqa: BLE001
             progress = []
         progress = sorted(set(progress) | set(done), key=int)
-        with open(progress_path, "w", encoding="utf-8") as f:
-            json.dump(progress, f, ensure_ascii=False, indent=2)
+        write_json(progress_path, progress)
 
         # NOTE: chapters.json urls are deliberately left alone - the file now
         # mixes two mirrors and `crawler.crawl --source X` re-runs would break
@@ -274,7 +281,7 @@ def main():
             "title": lines[0] if lines else c["title"],
             "paragraphs": [ln.strip() for ln in lines[1:] if ln.strip()],
         })
-    out = args.output or os.path.join(workdir, f"{book_title}.epub")
+    out = args.output or os.path.join(workdir, f"{safe_filename(book_title)}.epub")
     build_epub(book_title, author, chapters, out)
     print(f"EPUB: {out} ({len(chapters)} chapters)")
 

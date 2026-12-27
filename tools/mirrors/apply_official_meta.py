@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import urllib.parse
 
@@ -38,6 +39,8 @@ if ROOT not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+from crawler.rawfile import safe_filename, write_chapter, write_json  # noqa: E402
+from crawler.titles import chapter_number  # noqa: E402
 from crawler.to_epub import build_epub  # noqa: E402
 from crawl_mianhuatang import clean_lines, split_lines  # noqa: E402
 
@@ -112,11 +115,23 @@ def fetch_ixdzs_chapter(session, url, expected_title):
     return expected_title, lines
 
 
-def write_raw(path, title, paragraphs):
-    with open(path, "w", encoding="utf-8", newline="\r\n") as f:
-        f.write(title + "\n")
-        for line in paragraphs:
-            f.write("\u3000\u3000" + line + "\n")
+def check_inputs(workdir, mirror, official, force=False):
+    """Stop before the first write when the titles cannot be applied by position."""
+    if len(mirror) != len(official):
+        raise SystemExit(f"chapter count mismatch: mirror={len(mirror)} official={len(official)}")
+    if [int(c["ordernum"]) for c in mirror] != list(range(1, len(mirror) + 1)):
+        raise SystemExit("chapters.json is not numbered 1..N, titles cannot go by position")
+    missing = [i for i in range(1, len(official) + 1)
+               if not os.path.exists(os.path.join(workdir, "raw", f"{i:04d}.txt"))]
+    if missing:
+        raise SystemExit(f"missing raw chapters: {missing[:10]} ({len(missing)} in all)")
+    numbers = [(chapter_number(a.get("title", "")), chapter_number(b["chapterName"].strip()))
+               for a, b in zip(mirror, official)]
+    off = [i for i, (a, b) in enumerate(numbers, 1) if None not in (a, b) and a != b]
+    # Mirrors rename chapters, so titles may differ; shifted numbers may not.
+    if len(off) > len(official) * 0.05 and not force:
+        raise SystemExit(f"{len(off)} chapters carry another number than the official one "
+                         f"(first: {off[0]}); --force applies the titles anyway")
 
 
 def read_raw(path):
@@ -135,7 +150,7 @@ def build_book(workdir, title, author, official):
             raise RuntimeError(f"missing raw chapter: {path}")
         _, paragraphs = read_raw(path)
         chapters.append({"title": item["chapterName"].strip(), "paragraphs": paragraphs})
-    out = os.path.join(workdir, f"{title}.epub")
+    out = os.path.join(workdir, f"{safe_filename(title)}.epub")
     build_epub(title, author, chapters, out)
     return out, len(chapters)
 
@@ -153,6 +168,8 @@ def main():
         metavar="N=URL",
         help="replace raw chapter N with text from an ixdzs8 chapter URL (repeatable)",
     )
+    ap.add_argument("--force", action="store_true",
+                    help="apply titles even when chapter numbers disagree")
     ap.add_argument("--no-epub", action="store_true")
     args = ap.parse_args()
 
@@ -172,13 +189,11 @@ def main():
     official = flatten_official(toc_data)
     if args.save_toc:
         save_path = os.path.join(workdir, "official_toc.json")
-        with open(save_path, "w", encoding="utf-8") as f:
-            json.dump(toc_data, f, ensure_ascii=False, indent=2)
+        write_json(save_path, toc_data)
         log(f"Saved official TOC: {save_path}")
 
     mirror = meta.get("chapters", [])
-    if len(mirror) != len(official):
-        raise SystemExit(f"chapter count mismatch: mirror={len(mirror)} official={len(official)}")
+    check_inputs(workdir, mirror, official, args.force)
 
     replacements = {}
     replacement_urls = {}
@@ -189,6 +204,8 @@ def main():
             raise SystemExit(f"bad --replace value: {spec}")
         num_s, url = spec.split("=", 1)
         n = int(num_s)
+        if not 1 <= n <= len(official):
+            raise SystemExit(f"--replace {n}: the book has {len(official)} chapters")
         title = official[n - 1]["chapterName"].strip()
         log(f"Fetching replacement for chapter {n}: {url}")
         replacements[n] = fetch_ixdzs_chapter(session, url, title)
@@ -199,18 +216,16 @@ def main():
     for i, item in enumerate(official, 1):
         official_title = item["chapterName"].strip()
         path = os.path.join(workdir, "raw", f"{i:04d}.txt")
-        if not os.path.exists(path):
-            raise SystemExit(f"missing raw chapter: {path}")
         old_title, _ = read_raw(path)
         if official_title != old_title:
             changed_titles.append((i, old_title, official_title))
 
         if i in replacements:
             _, paragraphs = replacements[i]
-            write_raw(path, official_title, paragraphs)
+            write_chapter(path, official_title, paragraphs)
         elif official_title != old_title:
             _, paragraphs = read_raw(path)
-            write_raw(path, official_title, paragraphs)
+            write_chapter(path, official_title, paragraphs)
 
     # Keep the crawl cache reproducible: --rebuild-only reads titles and page
     # text from parts/NNNN.json, so it must see the official title and any
@@ -249,16 +264,13 @@ def main():
                 if key == str(i) or key.startswith(f"{i}_"):
                     decoded.pop(key, None)
                     decoded_changed = True
-        with open(part_path, "w", encoding="utf-8") as f:
-            json.dump(part, f, ensure_ascii=False, indent=2)
+        write_json(part_path, part)
     if decoded_changed:
-        with open(decoded_path, "w", encoding="utf-8") as f:
-            json.dump(decoded, f, ensure_ascii=False, indent=2)
+        write_json(decoded_path, decoded)
 
     for i, item in enumerate(official, 1):
         mirror[i - 1]["title"] = item["chapterName"].strip()
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
+    write_json(meta_path, meta)
 
     log(f"Official chapters: {len(official)} | titles changed: {len(changed_titles)}")
     for row in changed_titles[:30]:
@@ -268,10 +280,10 @@ def main():
 
     if args.no_epub:
         return
-    epub_backup = os.path.join(workdir, f"{book_title}.epub.bak-official-meta")
-    epub_path = os.path.join(workdir, f"{book_title}.epub")
+    epub_backup = os.path.join(workdir, f"{safe_filename(book_title)}.epub.bak-official-meta")
+    epub_path = os.path.join(workdir, f"{safe_filename(book_title)}.epub")
     if os.path.exists(epub_path) and not os.path.exists(epub_backup):
-        os.replace(epub_path, epub_backup)
+        shutil.copy2(epub_path, epub_backup)  # the old book stays if the build fails
         log(f"Backup EPUB: {epub_backup}")
     out, count = build_book(workdir, book_title, author, official)
     log(f"EPUB: {out} ({count} chapters)")

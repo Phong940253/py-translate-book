@@ -38,6 +38,9 @@ for n, old, new, want in EDITS:
     if cnt:
         put(ch(n), t.replace(old, new))
 
+if "--apply" not in sys.argv:
+    print("dry run: nothing written, pass --apply to rewrite", EPUB)
+    raise SystemExit(0)
 OUT = EPUB + ".new"
 with zipfile.ZipFile(OUT, "w") as zout:
     for i in infos:

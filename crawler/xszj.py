@@ -15,6 +15,7 @@ Verified endpoints:
          paragraphs with ideographic spaces).
 """
 
+import html as html_mod
 import re
 import time
 from urllib.parse import urljoin
@@ -188,12 +189,18 @@ def chapter_title_from_html(html):
     """Return the clean chapter title from <title> ("第01章 xxx-书名...").
 
     The tag reads "{chapter title}-{book title}第{N}章({x}/{y})-小说之家";
-    everything after the first dash is site furniture.
+    a title may hold dashes itself, so the cut is at the last one before the
+    site's own page marker.
     """
     m = re.search(r"<title>([^<]+)</title>", html)
     if not m:
         return ""
-    return m.group(1).split("-")[0].strip()
+    text = html_mod.unescape(m.group(1)).strip()
+    full = re.match(r"(.*)-.*?第\s*\d+\s*章\s*[(（]\d+/\d+[)）]", text, re.S)
+    if full:
+        return full.group(1).strip()
+    text = re.sub(r"-小说之家$", "", text)
+    return text.rsplit("-", 1)[0].strip()
 
 
 def fetch_toc(session, bid):

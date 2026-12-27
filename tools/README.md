@@ -55,7 +55,7 @@ Python: `C:\Users\phong\.conda\envs\translate-book\python.exe`
 | decode_dn.py | decode chapter HTML daily-novel.net (`icon-NN` → ký tự) |
 | probe_zongheng_toc.py | probe TOC Zongheng bằng Chrome (dự phòng; API `bookapi.zongheng.com/api/chapter/getChapterList` thường đủ) |
 | xszj_*.py | probe/kiểm tra nguồn 小说之家 (xszj.org): cấu trúc trang, watermark, ghép câu ở mối nối trang… |
-| **purge_decoy.py** | xóa raw file bị **decoy Qidian** ("我是一个失败者…" chống ăn cắp, xszj serving cho batch cid cũ) + gỡ key tương ứng khỏi `progress.json`. Hardcode bộ vị trí rác theo sách (383110: `{25,33,44} ∪ {54..231}`) — chỉnh lại khi dùng cho sách khác, chạy trước khi fill |
+| **purge_decoy.py** | xóa raw file bị **decoy Qidian** ("我是一个失败者…" chống ăn cắp, xszj serving cho batch cid cũ) + gỡ key tương ứng khỏi `progress.json`. Hardcode bộ vị trí rác theo sách (383110: `{25,33,44} ∪ {54..231}`) — chỉnh lại khi dùng cho sách khác, chạy trước khi fill. Mặc định chỉ xem trước, thêm `--apply` để xóa; `--workdir` chọn thư mục |
 
 ## waf/ — vượt WAF / captcha
 

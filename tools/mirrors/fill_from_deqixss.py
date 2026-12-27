@@ -37,6 +37,11 @@ import time
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+
+from crawler.deqixss import clean_block  # noqa: E402
+from crawler.rawfile import rebuild_rawdir, write_chapter, write_json  # noqa: E402
+
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120 Safari/537.36"
@@ -99,9 +104,7 @@ def paragraphs(html: str) -> list[str]:
     """Split deqixss' ``<br /><br />`` body into clean paragraphs."""
     out = []
     for chunk in re.split(r"<br\s*/?>\s*<br\s*/?>", html):
-        text = re.sub(r"<[^>]+>", "", chunk)
-        text = text.replace("\u3000", " ").replace("\xa0", " ")
-        text = text.strip()
+        text = clean_block(chunk)
         if text:
             out.append(text)
     return out
@@ -133,11 +136,20 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     sess = Session()
     total = 0
     next_num = int(plan[0]["num"])
+    planned = {int(item["num"]) for item in plan}
+
+    def staged_path(num: int) -> str:
+        return os.path.join(args.stage, f"{num:04d}.txt")
+
     for item in plan:
         cid = int(item["cid"])
         if os.path.exists(os.path.join(args.stage, f"{int(item['num']):04d}.txt")):
             print(f"  {int(item['num']):04d} already staged, skipping cid={cid}")
             next_num = max(next_num, int(item["num"]) + 1)
+            # the page may have held a merged pair: its second chapter is
+            # staged too and has no plan entry of its own
+            while next_num not in planned and os.path.exists(staged_path(next_num)):
+                next_num += 1
             continue
         # the token endpoint occasionally answers "获取章节内容失败" and the
         # host resets connections when asked too fast; retry both
@@ -153,6 +165,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
                 time.sleep(wait)
         if not chunks:
             raise SystemExit(f"cid={cid}: no chapter text")
+        numbered = []
         for title, body in chunks:
             # one page can carry a merged pair, so the target number is the
             # next expected one rather than whatever the page claims
@@ -164,9 +177,11 @@ def cmd_fetch(args: argparse.Namespace) -> int:
                     f"numbering mismatch: page cid={cid} has 第{got}章, "
                     f"expected 第{num}章 ({title})"
                 )
-            path = os.path.join(args.stage, f"{num:04d}.txt")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(title + "\n" + "\n".join("　　" + p for p in body) + "\n")
+            numbered.append((num, title, body))
+        # Last chapter first: the planned number marks the page as done, so it
+        # may only appear once the rest of the page is on disk.
+        for num, title, body in reversed(numbered):
+            write_chapter(staged_path(num), title, body)
             print(f"  {num:04d} {title}  ({len(''.join(body))} chars)")
             total += 1
         time.sleep(args.delay)
@@ -200,47 +215,36 @@ def cmd_apply(args: argparse.Namespace) -> int:
             print(f"would insert raw/{n:04d}.txt")
         return 0
 
-    # Renumber from the end so no rename overwrites a file still to be moved.
-    for fn in sorted(os.listdir(rawdir), reverse=True):
-        if not fn.endswith(".txt"):
-            continue
-        n = int(fn[:-4])
-        if n < start:
-            continue
-        os.replace(os.path.join(rawdir, fn), os.path.join(rawdir, f"{n + shift:04d}.txt"))
-
+    staged = {}
     for n in nums:
-        src = os.path.join(stage, f"{n:04d}.txt")
-        dst = os.path.join(rawdir, f"{n:04d}.txt")
-        with open(src, encoding="utf-8") as f:
-            data = f.read()
-        with open(dst, "w", encoding="utf-8") as f:
-            f.write(data)
+        with open(os.path.join(stage, f"{n:04d}.txt"), encoding="utf-8") as f:
+            staged[n] = f.read()
+    titles = {n: text.split("\n", 1)[0].strip() for n, text in staged.items()}
+    present = {int(c["ordernum"]): (c.get("title") or "").strip() for c in chapters}
+    if all(present.get(n) == titles[n] for n in nums):
+        raise SystemExit(f"already applied: chapters {nums[0]}..{nums[-1]} are in chapters.json")
 
-    inserted = []
-    for n in nums:
-        title = open(os.path.join(stage, f"{n:04d}.txt"), encoding="utf-8").readline().strip()
-        inserted.append(
-            {
-                "ordernum": str(n),
-                "title": title,
-                "url": args.url_template.format(n=n),
-            }
-        )
+    keep = {}
+    for fn in os.listdir(rawdir):
+        if fn.endswith(".txt"):
+            n = int(fn[:-4])
+            keep[f"{n + shift if n >= start else n:04d}.txt"] = fn
+
     for c in chapters:
         if int(c["ordernum"]) >= start:
             c["ordernum"] = str(int(c["ordernum"]) + shift)
-    chapters.extend(inserted)
+    chapters.extend(
+        {"ordernum": str(n), "title": titles[n], "url": args.url_template.format(n=n)}
+        for n in nums
+    )
     chapters.sort(key=lambda c: int(c["ordernum"]))
-    tmp = meta_path + ".part"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, meta_path)
+    backup = rebuild_rawdir(rawdir, keep, {f"{n:04d}.txt": staged[n] for n in nums},
+                            lambda: write_json(meta_path, meta))
+    print(f"previous raw/ kept as {backup}")
 
     prog_path = os.path.join(args.workdir, "progress.json")
     last = max(int(c["ordernum"]) for c in chapters)
-    with open(prog_path, "w", encoding="utf-8") as f:
-        json.dump([str(i) for i in range(1, last + 1)], f)
+    write_json(prog_path, [str(i) for i in range(1, last + 1)])
     print(f"applied: inserted {shift} chapters at {start}, chapters.json now {len(chapters)}")
     print(f"raw files: {len(os.listdir(rawdir))} (max {last:04d})")
     print("next: python -m crawler.crawl --bid <id> --rebuild-only")

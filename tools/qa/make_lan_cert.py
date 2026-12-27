@@ -5,15 +5,18 @@ gets no worker at all: the phone can read while it is on the network and loses
 the book the moment it is not. So the reader needs HTTPS on the LAN, which needs
 a certificate the phone trusts.
 
-This writes three files into `var/tls/` (git-ignored):
+This writes four files into `var/tls/` (git-ignored):
 
   lan-ca.crt     the CA to install on the phone (once)
+  lan-ca.key     the CA's private key: never copy it to another device
   lan-cert.pem   the server certificate, signed by that CA
   lan-key.pem    its private key
 
 The certificate names every LAN address of this machine, so it stays valid when
 the router hands out a different one, and `localhost`/`127.0.0.1` for this
-computer. Re-run it (`--force`) after the addresses change.
+computer. Re-run it (`--force`) after the addresses change: the CA is reused, so
+the phone keeps trusting it. A CA made before its key was kept, or one about to
+expire, is replaced and has to be installed again; the script says so.
 
   python tools/qa/make_lan_cert.py            # create if missing
   python tools/qa/make_lan_cert.py --force    # reissue (addresses changed)
@@ -67,11 +70,34 @@ def lan_addresses() -> list[str]:
     return [a for a in found if ipaddress.ip_address(a) and not ipaddress.ip_address(a).is_link_local]
 
 
-def build(names: list[str], days: int):
+# A CA the phone has to reinstall every other year defeats "install it once".
+CA_DAYS = 3650
+
+
+def load_ca(ca_path: str, key_path: str, days: int):
+    """``(ca, key)`` from an earlier run, or ``None`` when it cannot sign again."""
     from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives import serialization
+
+    try:
+        with open(ca_path, "rb") as fh:
+            ca = x509.load_pem_x509_certificate(fh.read())
+        with open(key_path, "rb") as fh:
+            key = serialization.load_pem_private_key(fh.read(), password=None)
+    except (OSError, ValueError):
+        return None
+    left = ca.not_valid_after_utc - dt.datetime.now(dt.timezone.utc)
+    if ca.public_key() != key.public_key() or left < dt.timedelta(days=min(days, 30)):
+        return None
+    return ca, key
+
+
+def make_ca():
+    """A new self-signed ``(ca, key)``."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+    from cryptography.x509.oid import NameOID
 
     now = dt.datetime.now(dt.timezone.utc)
     ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -86,7 +112,7 @@ def build(names: list[str], days: int):
         .public_key(ca_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - dt.timedelta(minutes=5))
-        .not_valid_after(now + dt.timedelta(days=days))
+        .not_valid_after(now + dt.timedelta(days=CA_DAYS))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(
             x509.KeyUsage(digital_signature=False, content_commitment=False,
@@ -99,8 +125,29 @@ def build(names: list[str], days: int):
         .sign(ca_key, hashes.SHA256())
     )
 
+    return ca, ca_key
+
+
+def san_entry(name: str):
+    """An address or a host name as a certificate entry."""
+    from cryptography import x509
+
+    try:
+        return x509.IPAddress(ipaddress.ip_address(name))
+    except ValueError:
+        return x509.DNSName(name)
+
+
+def build(names: list[str], days: int, ca, ca_key):
+    """``(server certificate, its key)`` for ``names``, signed by the CA."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = dt.datetime.now(dt.timezone.utc)
     key = ec.generate_private_key(ec.SECP256R1())
-    san = [x509.DNSName("localhost")] + [x509.IPAddress(ipaddress.ip_address(a)) for a in names]
+    san = [x509.DNSName("localhost")] + [san_entry(name) for name in names]
     server = (
         x509.CertificateBuilder()
         .subject_name(x509.Name([
@@ -110,7 +157,7 @@ def build(names: list[str], days: int):
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - dt.timedelta(minutes=5))
-        .not_valid_after(now + dt.timedelta(days=min(days, 825)))
+        .not_valid_after(min(now + dt.timedelta(days=min(days, 825)), ca.not_valid_after_utc))
         .add_extension(x509.SubjectAlternativeName(san), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(
@@ -119,7 +166,7 @@ def build(names: list[str], days: int):
                        critical=False)
         .sign(ca_key, hashes.SHA256())
     )
-    return ca, server, key
+    return server, key
 
 
 def main() -> int:
@@ -133,18 +180,31 @@ def main() -> int:
     ca_path = os.path.join(OUT, "lan-ca.crt")
     cert_path = os.path.join(OUT, "lan-cert.pem")
     key_path = os.path.join(OUT, "lan-key.pem")
+    ca_key_path = os.path.join(OUT, "lan-ca.key")
     if not args.force and all(os.path.isfile(p) for p in (ca_path, cert_path, key_path)):
         print(f"already there: {OUT} (use --force to reissue)")
         print_help()
         return 0
 
     names = lan_addresses() + [h for h in args.host if h]
-    ca, server, key = build(names, args.days)
-    os.makedirs(OUT, exist_ok=True)
     from cryptography.hazmat.primitives import serialization
 
-    with open(ca_path, "wb") as fh:
-        fh.write(ca.public_bytes(serialization.Encoding.PEM))
+    kept = load_ca(ca_path, ca_key_path, args.days)
+    had_ca = os.path.isfile(ca_path)
+    ca, ca_key = kept or make_ca()
+    server, key = build(names, args.days, ca, ca_key)
+    os.makedirs(OUT, exist_ok=True)
+    if kept is None:
+        with open(ca_key_path, "wb") as fh:
+            fh.write(ca_key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption()))
+        os.chmod(ca_key_path, 0o600)
+        with open(ca_path, "wb") as fh:
+            fh.write(ca.public_bytes(serialization.Encoding.PEM))
+        if had_ca:
+            print("NOTE: this is a new CA, install lan-ca.crt on the phone again")
     with open(cert_path, "wb") as fh:
         fh.write(server.public_bytes(serialization.Encoding.PEM))
     with open(key_path, "wb") as fh:

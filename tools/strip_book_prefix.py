@@ -30,6 +30,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+from crawler.rawfile import write_text  # noqa: E402
 from crawler.titles import clean_chapter_title  # noqa: E402
 
 
@@ -65,8 +66,7 @@ def apply_changes(changes: list[tuple[str, str, str]]) -> int:
         if not lines:
             continue
         lines[0] = new
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
+        write_text(path, "\n".join(lines) + "\n")
     return len(changes)
 
 

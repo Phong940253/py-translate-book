@@ -2,8 +2,24 @@
 
 import html
 import os
+import re
+import sys
+import zipfile
 
 from ebooklib import epub
+
+_SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
+
+from pytb.epub_utils import replace_with_retry  # noqa: E402  (path inserted above)
+
+# Characters XML 1.0 cannot hold; one of them in a title aborts the writer.
+_XML_BAD_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _clean(text):
+    return _XML_BAD_RE.sub("", text or "")
 
 
 def _chapter_html(title, paragraphs):
@@ -21,6 +37,11 @@ def _chapter_html(title, paragraphs):
 
 def build_epub(book_title, author, chapters, output_path):
     """chapters: list of {title, paragraphs}. Writes output_path (.epub)."""
+    book_title, author = _clean(book_title), _clean(author)
+    chapters = [
+        {"title": _clean(ch["title"]), "paragraphs": [_clean(p) for p in ch["paragraphs"]]}
+        for ch in chapters
+    ]
     book = epub.EpubBook()
     book.set_identifier(f"ixdzs-{book_title}")
     book.set_title(book_title)
@@ -46,6 +67,13 @@ def build_epub(book_title, author, chapters, output_path):
     book.spine = ["nav"] + items
 
     tmp = output_path + ".part"
-    epub.write_epub(tmp, book, {})
-    os.replace(tmp, output_path)
+    # ebooklib hides write errors unless asked not to (and older versions always
+    # hide them), so the file is checked before it may replace a good EPUB.
+    epub.write_epub(tmp, book, {"raise_exceptions": True})
+    with zipfile.ZipFile(tmp) as written:
+        names = set(written.namelist())
+    lost = [item.file_name for item in items if f"EPUB/{item.file_name}" not in names]
+    if lost or "EPUB/nav.xhtml" not in names:
+        raise RuntimeError(f"incomplete EPUB, {output_path} left unchanged: {tmp}")
+    replace_with_retry(tmp, output_path)
     return output_path

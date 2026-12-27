@@ -1,6 +1,6 @@
 """Shift the TTS cache of a book after chapters were inserted into its source.
 
-Bundles are keyed by chapter *number* (``cache/tts/<xx>/<sha1>.mp3`` where the
+Bundles are keyed by chapter *number* (``<TTS cache>/<xx>/<sha1>.mp3`` where the
 sha1 hashes ``(ver, voice, book, ch)``), not by the chapter's text, so inserting
 chapters renumbers everything after the first insertion point: chapter 330 would
 play chapter 259's audio. Re-rendering is the alternative and costs hours, so
@@ -13,17 +13,22 @@ to ``tools/epub/realign_translated.py --insert``:
 
     python tools/tts/renumber_cache.py --book 重燃青葱时代 \\
         --insert 167 --insert 170 --insert 176 --insert 260 [--voice NAME] [--dry-run]
+
+Each bundle's JSON index names its chapter as well, and a manifest rebuild reads
+that, so it is rewritten with the move. Stores renumbered before this was done
+can be repaired without moving anything: ``--book NAME --fix-index``.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
-import shutil
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
+from pytb.paths import TTS_CACHE_DIR  # noqa: E402
 from pytb.tts.cache import _CACHE_VER, TTSChapterCache  # noqa: E402
 
 
@@ -42,61 +47,118 @@ def new_number(ch: int, anchors: list[int]) -> int:
     return ch + sum(1 for a in anchors if a < ch)
 
 
+def _set_index_chapter(path: str, ch: int) -> int | None:
+    """Store ``ch`` in one bundle's JSON index; the number it held, if changed."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = json.load(handle)
+    except (OSError, ValueError):
+        return None  # no readable index: a manifest rebuild skips it too
+    old = doc.get("ch")
+    if old == ch:
+        return None
+    doc["ch"] = ch
+    with open(path + ".part", "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, ensure_ascii=False)
+    os.replace(path + ".part", path)
+    return old
+
+
+def _plan_moves(cache, rows, book: str, anchors: list[int]) -> list[tuple]:
+    """``(id, voice, ch, target, old base, new rel)`` for every bundle that moves."""
+    moves = []
+    for row_id, voice, ch, audio in rows:
+        target = new_number(int(ch), anchors)
+        if target == int(ch):
+            continue
+        old = os.path.join(cache.root, (audio or "").replace("\\", os.sep))
+        new_rel = os.path.relpath(cache._base(voice, book, target), cache.root)  # noqa: SLF001
+        moves.append((row_id, voice, int(ch), target, old, new_rel))
+    # Checked before the first move: a target that is itself about to move is
+    # free by then, anything else would be overwritten.
+    leaving = {os.path.normcase(os.path.abspath(m[4])) for m in moves}
+    for *_rest, new_rel in moves:
+        new = os.path.join(cache.root, new_rel)
+        if os.path.normcase(os.path.abspath(new)) in leaving:
+            continue
+        for ext in (".mp3", ".json"):
+            if os.path.exists(new + ext):
+                raise SystemExit(f"refusing to overwrite {new + ext} (nothing was moved)")
+    return moves
+
+
+def _apply_moves(cache, moves: list[tuple]) -> None:
+    """Move files and rows together; undo every file when any step fails."""
+    db = cache._db  # noqa: SLF001
+    undo = []
+    try:
+        for row_id, _voice, ch, target, old, new_rel in moves:
+            new = os.path.join(cache.root, new_rel)
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            for ext in (".mp3", ".json"):
+                if os.path.exists(old + ext):
+                    os.replace(old + ext, new + ext)
+                    undo.append((old + ext, new + ext, ch))
+            _set_index_chapter(new + ".json", target)
+            db.execute("UPDATE chapter SET ch = ?, audio = ? WHERE id = ?",
+                       (target, new_rel, row_id))
+        db.commit()
+    except BaseException:
+        db.rollback()
+        for old, new, ch in reversed(undo):
+            if new.endswith(".json"):
+                _set_index_chapter(new, ch)
+            os.replace(new, old)
+        raise
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--book", required=True)
-    ap.add_argument("--root", default="cache/tts")
-    ap.add_argument("--insert", type=int, action="append", required=True, dest="inserts")
+    ap.add_argument("--root", default=str(TTS_CACHE_DIR), help="default: the app's own store")
+    ap.add_argument("--insert", type=int, action="append", default=[], dest="inserts")
+    ap.add_argument("--fix-index", action="store_true",
+                    help="only write the manifest's chapter numbers into the JSON indexes")
     ap.add_argument("--voice", default=None, help="default: every voice of that book")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
+    if bool(args.inserts) == args.fix_index:
+        ap.error("give --insert (repeatable) or --fix-index")
+    if not os.path.isdir(args.root):
+        raise SystemExit(f"no TTS cache at {args.root}")
 
     cache = TTSChapterCache(args.root)
-    anchors = anchors_of(args.inserts)
-    print(f"insert positions {sorted(set(args.inserts))} -> old anchors {anchors}")
-    moved = skipped = 0
     try:
         with cache._lock:  # noqa: SLF001 - one writer, tools/ owns the store
             cache._ensure_ready_locked()  # noqa: SLF001
-            db = cache._db
             sql = "SELECT id, voice, ch, audio FROM chapter WHERE book = ? AND ver = ?"
             params = [args.book, _CACHE_VER]
             if args.voice:
                 sql += " AND voice = ?"
                 params.append(args.voice)
-            rows = db.execute(sql + " ORDER BY ch DESC", params).fetchall()
-            for _id, voice, ch, audio in rows:
-                ch = int(ch)
-                target = new_number(ch, anchors)
-                if target == ch:
-                    skipped += 1
-                    continue
-                audio = (audio or "").replace("\\", os.sep)
-                old = os.path.join(cache.root, audio)
-                new_rel = os.path.relpath(cache._base(voice, args.book, target),  # noqa: SLF001
-                                          cache.root)
-                new = os.path.join(cache.root, new_rel)
+            rows = cache._db.execute(sql + " ORDER BY ch DESC", params).fetchall()  # noqa: SLF001
+            if not rows:
+                print(f"no cached chapters for book {args.book!r} in {args.root}")
+                return 1
+            if args.fix_index:
+                fixed = 0
+                for _id, _voice, ch, audio in rows:
+                    path = os.path.join(cache.root, (audio or "").replace("\\", os.sep) + ".json")
+                    if not args.dry_run and _set_index_chapter(path, int(ch)) is not None:
+                        fixed += 1
+                print(f"checked {len(rows)} indexes, rewrote {fixed}")
+                return 0
+            anchors = anchors_of(args.inserts)
+            print(f"insert positions {sorted(set(args.inserts))} -> old anchors {anchors}")
+            moves = _plan_moves(cache, rows, args.book, anchors)
+            for _id, voice, ch, target, _old, new_rel in moves:
                 print(f"  {voice} {ch} -> {target}  {new_rel}")
-                if args.dry_run:
-                    moved += 1
-                    continue
-                os.makedirs(os.path.dirname(new), exist_ok=True)
-                for ext in (".mp3", ".json"):
-                    if os.path.exists(old + ext):
-                        if os.path.exists(new + ext):
-                            raise SystemExit(f"refusing to overwrite {new + ext}")
-                        shutil.move(old + ext, new + ext)
-                db.execute(
-                    "UPDATE chapter SET ch = ?, audio = ? WHERE id = ?",
-                    (target, new_rel, _id),
-                )
-                moved += 1
             if not args.dry_run:
-                db.commit()
+                _apply_moves(cache, moves)
     finally:
         cache.close()
-    print(f"{'would move' if args.dry_run else 'moved'} {moved} bundles, "
-          f"{skipped} left alone")
+    print(f"{'would move' if args.dry_run else 'moved'} {len(moves)} bundles, "
+          f"{len(rows) - len(moves)} left alone")
     return 0
 
 

@@ -17,7 +17,13 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from crawler.rawfile import write_text  # noqa: E402
+
+_QUOTES = "“”\"「」『』"
 IDEO = "\u3000"
 
 
@@ -27,6 +33,8 @@ def _norm(text: str) -> str:
 
 def repeats_title(title_line: str, first_para: str) -> bool:
     """True when ``first_para`` is the heading, not story text."""
+    if first_para[:1] in tuple(_QUOTES) and not any(q in title_line for q in _QUOTES):
+        return False  # dialogue that happens to say the title
     body = _norm(first_para)
     if not body or len(body) > 60:
         return False
@@ -49,11 +57,10 @@ def repair(path: str, apply: bool) -> bool:
     if not repeats_title(lines[0], first):
         return False
     if apply:
-        # Compare stripped forms: the raw line carries the ideographic indent,
-        # `first` does not — comparing raw vs stripped silently kept everything.
-        kept = [lines[0]] + [ln for ln in lines[1:] if ln.strip() != first]
-        with open(path, "w", encoding="utf-8") as f:
-            f.write("\n".join(kept) + "\n")
+        # Only the first body paragraph goes: the same words later in the
+        # chapter are story text.
+        drop = next(i for i, ln in enumerate(lines) if i and ln.strip())
+        write_text(path, "\n".join(lines[:drop] + lines[drop + 1:]) + "\n")
     return True
 
 
