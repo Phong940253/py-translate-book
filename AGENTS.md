@@ -85,7 +85,8 @@ data/<bid>/              workdir crawl: chapters.json, progress.json, raw/NNNN.t
    test ở port khác, không phải lý do để kill nó.
 2. **Không `mv`/xoá cache TTS** (`cache/tts`, ~19,5 GB / ~2 300 bundle). Muốn đổi
    vị trí: sửa hằng số trong `paths.py`, giữ fallback đọc folder cũ. Xoá
-   `cache/library.sqlite3` thì **vô hại** (index dùng lại được, file là sự thật).
+   `cache/library.sqlite3` thì index tự dựng lại, **nhưng mất bộ sưu tập** (collections
+   chỉ nằm trong file này) — sao lưu trước.
 3. **`import pytb` không được kéo flask vào.** `webui/` được import `pytb`, không
    bao giờ ngược lại (trừ lazy import trong `pytb/runner.py`, có chủ đích).
 4. **`PROJECT_ROOT` chỉ được định nghĩa trong `src/pytb/paths.py`** (test AST canh).
@@ -254,7 +255,7 @@ turn bằng mỗi kế hoạch.
 4. **Dựng EPUB** — `crawler/to_epub.py`: mỗi chương 1 XHTML (`h2` + `p`),
    metadata `zh`, nav do ebooklib sinh.
 5. **Bù chương / làm sạch** — `tools/mirrors/{fill_from_ixdzs,fill_from_piaotia,crawl_shu69_into,apply_official_meta,fill_from_deqixss,fill_from_xszj}.py`,
-   `tools/purge_decoy.py` (chạy **trước** khi fill), `tools/fanqie/{decode_fq,qa_fanqie}.py`,
+   `tools/purge_decoy.py --apply` (không có `--apply` thì chỉ chạy thử; chạy **trước** khi fill), `tools/fanqie/{decode_fq,qa_fanqie}.py`,
    `tools/epub/{realign_translated,to_epub,*}.py`, `tools/tts/renumber_cache.py` (dời bundle
    audio khi chèn chương — xem `docs/crawl-source-repair.md` §7–§8).
 6. **Vào thư viện** → `webui/books.py` + `library_db` index → card trên UI → job dịch.
@@ -333,7 +334,7 @@ var/jobs/<job_id>.json      record job (atomic write) + .checkpoint.json
 var/jobs/<job_id>.log       log của job (cắt còn 4000 dòng mới nhất)
 var/jobs/<job_id>.ch/<nnnn>.log  log riêng từng chương (chaplog, xem docs/chapter-logs.md)
 var/app/                    APK phát hành + release.json (app tự cập nhật từ đây)
-var/cache/library.sqlite3   index thư viện (XOÁ ĐƯỢC, tự index lại)
+var/cache/library.sqlite3   index thư viện (tự index lại) + bộ sưu tập (KHÔNG dựng lại được)
 var/cache/reading_stats.json
 var/logs/translation-<ngày>.log      log CLI cũ đã lưu trữ (apps/translate.py ghi
                             `translation.log` vào **thư mục hiện tại**, nên chạy nó
@@ -566,6 +567,12 @@ walk store.
   `cache/voices/` cố ý nằm **ngoài** `cache/tts/`. Engine phụ (worker pre-render)
   là instance mới nên `_extra_slot` phải enrol lại giọng clone, không thì
   pre-render bằng giọng clone lỗi. Chi tiết: `docs/tts-custom-voices.md`.
+- **Chương đã dịch là một *tập khoảng*, không phải một mốc**: checkpoint ghi
+  `done_ranges: [[đầu, cuối], …]`; `last_completed_chapter` chỉ còn là chương cao
+  nhất (vẫn hạ tay được để dịch lại phần cuối). Hỏi "chương n dịch chưa" phải qua
+  `pytb.checkpoint.chapter_done`, đừng so `n <= last_completed`. Job luôn nạp lại
+  mọi chương **ngoài** phần cần dịch từ output cũ trước khi lưu, kể cả khi lệch
+  signature hoặc `reset_checkpoint`; không đọc được output cũ thì job dừng.
 - **Model KHÔNG nằm trong checkpoint signature**: đổi model giữa sách là quyết định
   về phần còn lại, không phải sách khác. Trước đây nó nằm trong signature nên job
   ở chương 345 resume bằng model khác bị coi là job mới: checkpoint bị bỏ (→ về
@@ -585,7 +592,7 @@ walk store.
   checkpoint thì `sig mismatch` → job coi như mới → **dịch lại từ chương 1** (và
   bước chép các chương đã dịch từ output cũ bị bỏ theo). `var/jobs/*.json`
   `params.input`/`params.output` cũng phải sửa cùng lượt. `cache/library.sqlite3`
-  (index) thì cứ xoá, nó tự dựng lại. Test canh:
+  (index) không cần sửa, lần quét sau tự cập nhật (đừng xoá: bộ sưu tập nằm trong đó). Test canh:
   `tests/test_paths.py::test_a_book_left_in_the_checkout_is_still_listed`.
 - **Reader search không có trần tổng**: mặc định trả *mọi* lần xuất hiện
   (đo: 11 261 hit cho một tên trong sách 911 chương); chỉ snippet mỗi chương bị
