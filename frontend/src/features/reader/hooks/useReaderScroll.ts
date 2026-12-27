@@ -18,6 +18,15 @@ import type { BlockMap } from "../readerDom";
 
 export type ScrollAnchor = { sc: number };
 
+/** The element that scrolls. Paged mode lays the chapter out in columns inside
+ *  `.rd-content` and scrolls *that*; the document itself never moves, so reading
+ *  the document there always answered "top of the chapter". */
+function scrollerOf(doc: Document | null | undefined, mode: "scroll" | "page"): HTMLElement | null {
+  const view = (doc?.scrollingElement || doc?.documentElement) as HTMLElement | null;
+  if (mode !== "page") return view;
+  return doc?.querySelector<HTMLElement>(".rd-content") ?? view;
+}
+
 export function useReaderScroll({
   frameRef,
   frameReady,
@@ -37,6 +46,13 @@ export function useReaderScroll({
   // True while the saved position is out of date; the sync loop clears it.
   const dirtyRef = useRef(false);
 
+  // The share belongs to one chapter: carried over, it was saved as the place
+  // inside the next one.
+  useEffect(() => {
+    anchorRef.current = { sc: 0 };
+    dirtyRef.current = false;
+  }, [chapter]);
+
   useEffect(() => {
     if (!frameReady || !chapter) return;
     const win = frameRef.current?.contentWindow ?? null;
@@ -45,7 +61,7 @@ export function useReaderScroll({
     let frame = 0;
     const measure = () => {
       frame = 0;
-      const view = (doc.scrollingElement || doc.documentElement) as HTMLElement | null;
+      const view = scrollerOf(doc, mode);
       if (!view) return;
       const sc = mode === "page"
         ? scrollRatio({ scrollTop: view.scrollLeft, scrollHeight: view.scrollWidth, clientHeight: view.clientWidth })
@@ -60,12 +76,13 @@ export function useReaderScroll({
     const onFrame = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
-    win.addEventListener("scroll", onFrame, { passive: true });
+    // Capture: the paged column box scrolls, and that event does not bubble.
+    win.addEventListener("scroll", onFrame, { passive: true, capture: true });
     // The document may already be scrolled (a restored position, a fragment
     // link), so record where it is now rather than where it started.
     measure();
     return () => {
-      win.removeEventListener("scroll", onFrame);
+      win.removeEventListener("scroll", onFrame, { capture: true });
       if (frame) cancelAnimationFrame(frame);
     };
   }, [chapter, frameReady, frameRef, mode, onScroll]);
@@ -76,13 +93,18 @@ export function useReaderScroll({
 /** Scroll the chapter document to `sc`, instantly. Paged mode scrolls sideways. */
 export function applyScrollRatio(frame: HTMLIFrameElement | null, mode: "scroll" | "page", sc: number) {
   const doc = frame?.contentDocument;
-  const view = (doc?.scrollingElement || doc?.documentElement) as HTMLElement | null;
+  const view = scrollerOf(doc, mode);
   if (!view) return false;
   const share = Math.min(1, Math.max(0, Number(sc) || 0));
   if (mode === "page") {
     const span = view.scrollWidth - view.clientWidth;
     if (span <= 0) return false;
+    // The page turn animates through CSS `scroll-behavior`; restoring a place
+    // must not slide through half a chapter to reach it.
+    const behavior = view.style.scrollBehavior;
+    view.style.scrollBehavior = "auto";
     view.scrollLeft = Math.round(span * share);
+    view.style.scrollBehavior = behavior;
     return true;
   }
   const span = view.scrollHeight - view.clientHeight;
@@ -96,11 +118,27 @@ export function applyScrollRatio(frame: HTMLIFrameElement | null, mode: "scroll"
  *  Read from the block map instead of the DOM because the map already knows
  *  which item each element is; the scan stops at the first block below the
  *  viewport instead of measuring the whole chapter. */
-export function itemAtScroll(doc: Document | null | undefined, blocks: BlockMap): number | null {
-  const view = (doc?.scrollingElement || doc?.documentElement) as HTMLElement | null;
+export function itemAtScroll(
+  doc: Document | null | undefined,
+  blocks: BlockMap,
+  mode: "scroll" | "page" = "scroll",
+): number | null {
+  const view = scrollerOf(doc, mode);
   if (!doc || !view) return null;
-  const top = view.getBoundingClientRect().top + 24;
   let found: number | null = null;
+  if (mode === "page") {
+    // Columns run sideways: everything already read ends left of the page.
+    const left = view.getBoundingClientRect().left;
+    for (const [item, element] of blocks.byItem) {
+      if (element.getBoundingClientRect().right > left + 1) return item;
+      found = item;
+    }
+    return found;
+  }
+  // Block rects are measured from the viewport already. Adding the document's
+  // own rect (which moves up as the page scrolls) cancelled the scroll out, and
+  // the answer was the chapter's first paragraph wherever the reader was.
+  const top = 24;
   for (const [item, element] of blocks.byItem) {
     const rect = element.getBoundingClientRect();
     if (rect.bottom < top - 24) {

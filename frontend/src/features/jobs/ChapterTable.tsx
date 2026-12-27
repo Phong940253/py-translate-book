@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, Headphones, Loader2, RotateCcw, ScrollText, Search } from "lucide-react";
@@ -108,6 +108,17 @@ export function ChapterTable({ job }: { job: Job }) {
     queryFn: () => getJobChapters(job.id),
     staleTime: 60_000,
   });
+  // The job page follows the run live; this list has to follow with it, or the
+  // chapters finished since it was opened keep saying "not translated".
+  const { refetch } = query;
+  const runKey = `${job.status}|${job.progress?.last_completed ?? ""}`;
+  const seenRun = useRef(runKey);
+  useEffect(() => {
+    if (seenRun.current === runKey) return;
+    seenRun.current = runKey;
+    void refetch();
+  }, [refetch, runKey]);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [logFor, setLogFor] = useState<number | null>(null);
@@ -128,10 +139,10 @@ export function ChapterTable({ job }: { job: Job }) {
   // Start the window at the chapter the job is on: that is what the user came
   // for, and rendering 900 rows of table costs more than it tells.
   const offset = useMemo(() => {
-    if (filter.trim() || !lastCompleted) return 0;
+    if (showEarlier || filter.trim() || !lastCompleted) return 0;
     const index = filtered.findIndex((row) => row.n === lastCompleted + 1);
     return index > 40 ? index - 10 : 0;
-  }, [filter, filtered, lastCompleted]);
+  }, [filter, filtered, lastCompleted, showEarlier]);
 
   if (query.isLoading) {
     return <div className="flex items-center gap-3 p-6 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin text-accent" /> {t("Đang đọc mục lục…")}</div>;
@@ -161,6 +172,16 @@ export function ChapterTable({ job }: { job: Job }) {
           {lastCompleted ? ` · ${t("đã dịch tới {n}", { n: lastCompleted })}` : ""}
         </span>
       </div>
+
+      {offset > 0 ? (
+        <button
+          type="button"
+          className="btn btn-ghost min-h-9 w-full text-xs"
+          onClick={() => { setShowEarlier(true); setLimit((value) => value + offset); }}
+        >
+          {t("Hiện {n} chương trước", { n: offset })}
+        </button>
+      ) : null}
 
       {/* Below sm a 664px table inside a 314px viewport only scrolls sideways,
           which hides the column headers and the actions. Phones get cards. */}

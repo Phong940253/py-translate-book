@@ -7,6 +7,7 @@ import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
 import { errorMessage, useToast } from "../../lib/toast";
 import { useJobWatch } from "../../lib/jobWatch";
+import { changeBook, derivedOutput, seedForm } from "./newJobForm.mjs";
 
 type FormState = {
   engine: string;
@@ -91,24 +92,12 @@ export function NewJobPage() {
   const queryInput = searchParams.get("input") || "";
   const queryOutput = searchParams.get("output") || "";
   const queryFrom = searchParams.get("from") || "";
-  const [form, setForm] = useState<FormState>(() => {
-    const remembered = loadLastForm();
-    const seed: FormState = { ...initialForm, ...remembered };
-    if (queryInput) {
-      // A library card asked for this book: take its path over whatever the
-      // last form remembered, and let the output be derived from it (a stale
-      // remembered output would otherwise pair a new book with an old file).
-      seed.input = queryInput;
-      seed.output = queryOutput;
-    } else if (queryOutput) {
-      seed.output = queryOutput;
-    }
-    if (queryFrom) seed.fromChapter = queryFrom;
-    return seed;
-  });
-  const [outputTouched, setOutputTouched] = useState(() =>
-    Boolean(queryInput ? queryOutput : loadLastForm().output),
-  );
+  const [remembered] = useState(loadLastForm);
+  const [form, setForm] = useState<FormState>(() => seedForm(initialForm, remembered, {
+    input: queryInput,
+    output: queryOutput,
+    from: queryFrom,
+  }));
 
   const keys = useQuery({ queryKey: ["keys"], queryFn: getKeys });
   const library = useQuery({ queryKey: ["library"], queryFn: () => getLibrary() });
@@ -138,11 +127,6 @@ export function NewJobPage() {
       setForm((prev) => ({ ...prev, configPath: keys.data?.config_path || "" }));
     }
   }, [form.configPath, keys.data?.config_path]);
-
-  useEffect(() => {
-    if (outputTouched || !form.input) return;
-    setForm((prev) => ({ ...prev, output: `${prev.input}.translated.epub` }));
-  }, [form.input, outputTouched]);
 
   const models = useQuery({
     queryKey: ["job-models", form.engine],
@@ -192,7 +176,7 @@ export function NewJobPage() {
       engine: form.engine,
       model: form.model.trim() || null,
       input: form.input.trim(),
-      output: form.output.trim() || `${form.input.trim()}.translated.epub`,
+      output: form.output.trim() || derivedOutput(form.input),
       config_path: form.configPath,
       from_chapter: form.fromChapter ? Number(form.fromChapter) : null,
       to_chapter: form.toChapter ? Number(form.toChapter) : null,
@@ -283,7 +267,10 @@ export function NewJobPage() {
               className="input font-mono text-xs"
               list="job-books"
               value={form.input}
-              onChange={(event) => update("input", event.target.value)}
+              onChange={(event) => {
+                const input = event.target.value;
+                setForm((prev) => changeBook(prev, input, remembered));
+              }}
               placeholder="F:\\…\\book.epub"
               required
             />
@@ -296,10 +283,7 @@ export function NewJobPage() {
             <input
               className="input font-mono text-xs"
               value={form.output}
-              onChange={(event) => {
-                setOutputTouched(true);
-                update("output", event.target.value);
-              }}
+              onChange={(event) => update("output", event.target.value)}
               placeholder={t("Mặc định: <input>.translated.epub")}
             />
           </Field>

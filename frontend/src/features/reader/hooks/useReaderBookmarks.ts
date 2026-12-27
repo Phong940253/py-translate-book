@@ -38,6 +38,7 @@ export function useReaderBookmarks({
   scAnchorRef,
   frameRef,
   blocksRef,
+  mode,
 }: {
   path: string;
   chapter: number | null;
@@ -46,6 +47,7 @@ export function useReaderBookmarks({
   scAnchorRef: React.RefObject<{ sc: number }>;
   frameRef: React.RefObject<HTMLIFrameElement | null>;
   blocksRef: React.RefObject<BlockMap>;
+  mode: "scroll" | "page";
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -57,7 +59,7 @@ export function useReaderBookmarks({
   const add = useCallback(() => {
     if (!path || !chapter) return;
     // The paragraph being read aloud, or the one at the top of the screen.
-    const item = currentItem ?? itemAtScroll(frameRef.current?.contentDocument, blocksRef.current);
+    const item = currentItem ?? itemAtScroll(frameRef.current?.contentDocument, blocksRef.current, mode);
     const text = item != null ? (items[item]?.text || "").trim() : "";
     const bookmark: Bookmark = {
       id: globalThis.crypto?.randomUUID?.() || `${chapter}-${Date.now()}`,
@@ -73,7 +75,7 @@ export function useReaderBookmarks({
         toast.info(t("Đã ghim chương {n}", { n: chapter }));
       })
       .catch(() => toast.error(t("Không ghim được.")));
-  }, [blocksRef, chapter, currentItem, frameRef, items, path, refresh, scAnchorRef, toast]);
+  }, [blocksRef, chapter, currentItem, frameRef, items, mode, path, refresh, scAnchorRef, toast]);
 
   const remove = useCallback((id: string) => {
     if (!path) return;

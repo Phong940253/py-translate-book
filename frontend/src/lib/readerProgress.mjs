@@ -73,7 +73,7 @@ export function chapterEtaSeconds({ chars, stats, path, chapter }) {
 /** Seconds left in the book, counting this chapter as still unread from where
  *  the reader is. Prefers the median measured chapter; before that, the book's
  *  own average chapter length. */
-export function bookEtaSeconds({ ch, total, chars, stats, path, chapter }) {
+export function bookEtaSeconds({ ch, total, chars, chapterChars, stats, path, chapter }) {
   const chapters = Number(total) || 0;
   const now = Number(ch) || 0;
   if (chapters <= 0 || now <= 0 || now > chapters) return null;
@@ -83,7 +83,10 @@ export function bookEtaSeconds({ ch, total, chars, stats, path, chapter }) {
   const size = Number(chars) || 0;
   if (size <= 0) return null;
   const average = size / chapters;
-  const speed = charsPerMinute(stats, path, chapter, size);
+  // The measured seconds are this chapter's, so its own length goes with them:
+  // the whole book over one chapter's time was out of range on every real book,
+  // and the reader's own speed was never used.
+  const speed = charsPerMinute(stats, path, chapter, chapterChars);
   return Math.round(((average * remaining) / speed) * 60);
 }
 

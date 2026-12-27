@@ -17,7 +17,8 @@ import { useTheme } from "../../lib/theme";
 import { currentTrack, usePlayerStore } from "../music/playerStore";
 import { READER_MARK_CSS, applyAnnotations, buildBlockMap, findQuote, selectionInfo, type BlockMap, type Selection } from "./readerDom";
 import { SETTINGS_KEY, defaultSettings, loadSettings, pageThemes, type ReaderSettings } from "./settings";
-import { applyFullscreen } from "../../lib/androidBridge.mjs";
+import { useReaderFullscreen } from "./hooks/useReaderFullscreen";
+import { restorePlan } from "./hooks/readingPosition.mjs";
 import { useReaderTts } from "./useReaderTts";
 import { useReaderAnnotations } from "./hooks/useReaderAnnotations";
 import { fontStack } from "./fonts.mjs";
@@ -96,7 +97,7 @@ export function ReaderPage() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [selectionNote, setSelectionNote] = useState("");
   const [footnote, setFootnote] = useState<{ text: string; id: string } | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
+  const { fullscreen, toggleFullscreen } = useReaderFullscreen();
   const track = usePlayerStore(currentTrack);
   const musicTrackId = usePlayerStore((state) => state.currentId);
   const tracks = usePlayerStore((state) => state.tracks);
@@ -123,27 +124,6 @@ export function ReaderPage() {
     if (panel === null) setShortcutsOpen(false);
   }, []);
 
-  const toggleFullscreen = useCallback(async () => {
-    // Android's WebView has no Fullscreen API: the bridge hides the system bars
-    // instead, and keeps no state the page could read back, so track it here.
-    const next = !fullscreen;
-    setFullscreen(next);
-    const { native } = applyFullscreen(document.documentElement, next);
-    if (native) return;
-    try {
-      if (next) await document.documentElement.requestFullscreen();
-      else await document.exitFullscreen();
-    } catch {
-      setFullscreen(!next);   // the browser refused (no gesture, or blocked)
-    }
-  }, [fullscreen]);
-
-  useEffect(() => {
-    const update = () => setFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", update);
-    return () => document.removeEventListener("fullscreenchange", update);
-  }, []);
-
   const metaQuery = useQuery({
     queryKey: ["reader-meta", path],
     queryFn: () => getReaderMeta(path),
@@ -157,15 +137,10 @@ export function ReaderPage() {
     staleTime: 10 * 60_000,
   });
   const meta = metaQuery.data;
-  // savedParagraphRef: holds the item index we want to resume TTS from when the
-  // chapter matching stateQuery.data?.pos?.ch first loads. Initialized lazily
-  // so we pick it up even after stateQuery resolves.
-  const savedParagraphRef = useRef<number | null>(null);
-  // pendingRestoreRef: the chapter we're waiting to load before restoring TTS
-  const pendingRestoreRef = useRef<number | null>(null);
-  // The saved sentence inside the paragraph, so "tiếp tục" starts on the line
-  // the voice stopped at rather than at the paragraph's first word.
-  const savedPartRef = useRef(0);
+  // The saved paragraph (and the sentence inside it), waiting for its chapter to
+  // load. `speak`: the reader was listening when they left, so the voice goes on.
+  const pendingItemRef = useRef<{ ch: number; item: number; part: number; speak: boolean } | null>(null);
+  const restoredPathRef = useRef("");
   // The saved place inside the chapter (share of the scrollable span), applied
   // once the chapter document has laid out. Without it a reload put the reader
   // back at the top of an 11 000-character chapter.
@@ -182,6 +157,9 @@ export function ReaderPage() {
   // must never start speaking into the previous document.
   const loadedChapterRef = useRef<number | null>(null);
   const [loadedChapter, setLoadedChapter] = useState<number | null>(null);
+  // The chapter `blocksRef` describes: marks and jumps have nothing to land on
+  // before its document *and* its paragraph list are both in.
+  const [blocksChapter, setBlocksChapter] = useState<number | null>(null);
   // Hold latest chapter & total in refs so the onEnd callback is always fresh
   const chapterRef = useRef(chapter);
   const totalRef = useRef(total);
@@ -190,12 +168,19 @@ export function ReaderPage() {
 
   // One chapter jump used by the auto-advance and by the lock-screen
   // next/previous keys, so both paths stay identical.
-  const jumpChapter = useCallback((delta: 1 | -1) => {
+  const stopTtsRef = useRef<() => void>(() => undefined);
+  const jumpChapter = useCallback((delta: 1 | -1, ended = false) => {
     const ch = chapterRef.current;
     const tot = totalRef.current;
     if (!ch || !tot) return;
     const target = stepChapter(ch, tot, delta);
-    if (target === ch) return;
+    // `null` past either end of the book: opening "no chapter" blanked the page.
+    if (target == null || target === ch) return;
+    // A media key arrives mid-chapter: silence that session, or its own end
+    // reports back later and skips one chapter more.
+    if (!ended) stopTtsRef.current();
+    pendingItemRef.current = null;
+    pendingScRef.current = null;
     autoPlayRef.current = true;
     // goChapter is stable (useCallback), but we can't call it here directly
     // because it's declared below. We drive the chapter change via a small event.
@@ -218,10 +203,11 @@ export function ReaderPage() {
     author: meta?.author,
     onNextChapter: useCallback(() => jumpChapter(1), [jumpChapter]),
     onPrevChapter: useCallback(() => jumpChapter(-1), [jumpChapter]),
-    onEnd: useCallback(() => jumpChapter(1), [jumpChapter]),
+    onEnd: useCallback(() => jumpChapter(1, true), [jumpChapter]),
   });
+  stopTtsRef.current = tts.stop;
 
-  useReadingStats({ path, meta, chapter, playing: tts.state === "playing" });
+  useReadingStats({ path, meta, chapter, frameRef, frameReady, playing: tts.state === "playing" });
 
   // Reading speed and read marks come from the per-chapter stats the reader
   // already keeps; recomputed per chapter, not per render.
@@ -235,10 +221,11 @@ export function ReaderPage() {
     ch: chapter ?? 1,
     total,
     chars: meta?.chars ?? 0,
+    chapterChars: chapterQuery.data?.chars,
     stats: statsNow,
     path,
     chapter,
-  }), [chapter, meta?.chars, path, statsNow, total]);
+  }), [chapter, chapterQuery.data?.chars, meta?.chars, path, statsNow, total]);
 
   // The progress bar is written straight into the DOM: the scroll position
   // updates several times a second, and re-rendering a 1000-line page for a
@@ -278,7 +265,10 @@ export function ReaderPage() {
     scDirtyRef: scroll.dirtyRef,
     blocksRef,
     frameRef,
+    frameReady,
+    loadedChapterRef,
     currentPart: tts.currentPart,
+    listening: tts.state === "playing" || tts.state === "loading",
   });
 
   useEffect(() => {
@@ -295,6 +285,7 @@ export function ReaderPage() {
     scAnchorRef: scroll.anchorRef,
     frameRef,
     blocksRef,
+    mode: settings.mode,
   });
   const bookmarks = useMemo(() => (stateQuery.data?.bookmarks as Bookmark[] | undefined) ?? [], [stateQuery.data]);
   const openBookmark = useCallback((mark: Bookmark) => {
@@ -367,23 +358,24 @@ export function ReaderPage() {
     // The place *inside* the chapter is restored either way: a "Đọc tiếp" link
     // carries `n=`, so returning to it must not drop the reader at the top of a
     // chapter they had read halfway through.
-    if (stateQuery.isLoading || stateQuery.data?.pos == null) return;
-    const savedCh = Number(stateQuery.data.pos.ch) || null;
-    const savedItem = stateQuery.data.pos.item ?? null;
-    // Queue TTS restore only if there's a saved paragraph index
-    if (savedItem != null && savedCh != null) {
-      savedParagraphRef.current = savedItem;
-      pendingRestoreRef.current = savedCh;
-    }
-    savedPartRef.current = Number(stateQuery.data.pos.part) || 0;
-    const savedSc = Number(stateQuery.data.pos.sc);
-    if (savedCh != null && Number.isFinite(savedSc) && savedSc > 0.004) {
-      pendingScRef.current = { ch: savedCh, sc: savedSc };
-      // The document may already be laid out (the URL branch above did not wait
-      // for the sidecar), so the restore effect needs a nudge to run again.
-      setRestoreTick((tick) => tick + 1);
-    }
-  }, [meta, requestedChapter, stateQuery.data?.pos, stateQuery.isLoading]);
+    if (!stateQuery.data) return;
+    const saved = restorePlan(stateQuery.data.pos);
+    // The sidecar is polled, and this page writes to it as well: only the first
+    // answer is "where I left off". Later ones matter for a chapter the other
+    // device moved on to, and somebody listening over there is not a reason to
+    // start talking here.
+    const opening = restoredPathRef.current !== path;
+    restoredPathRef.current = path;
+    if (!saved) return;
+    if (!opening && [saved.ch, pendingScRef.current?.ch].includes(chapterRef.current ?? 0)) return;
+    pendingItemRef.current = saved.item == null
+      ? null
+      : { ch: saved.ch, item: saved.item, part: saved.part, speak: opening && saved.speak };
+    pendingScRef.current = saved.sc != null && saved.sc > 0.004 ? { ch: saved.ch, sc: saved.sc } : null;
+    // The document may already be laid out (the URL branch above did not wait
+    // for the sidecar), so the restore effects need a nudge to run again.
+    setRestoreTick((tick) => tick + 1);
+  }, [meta, path, requestedChapter, Boolean(stateQuery.data), stateQuery.data?.pos, stateQuery.isLoading]);
 
   useEffect(() => {
     if (!meta || !Number.isFinite(requestedChapter) || requestedChapter <= 0) return;
@@ -419,7 +411,7 @@ export function ReaderPage() {
 
   // After the chapter iframe finishes loading, either:
   //  (a) auto-play from the beginning if we just auto-advanced from the previous chapter, or
-  //  (b) restore TTS to a saved paragraph position
+  //  (b) go back to the saved paragraph, aloud only if the reader was listening
   useEffect(() => {
     if (!frameReady || !chapter) return;
     if (autoPlayRef.current) {
@@ -437,39 +429,49 @@ export function ReaderPage() {
       tts.speakFrom(0);
       return;
     }
-    if (pendingRestoreRef.current !== chapter) return;
-    const item = savedParagraphRef.current;
-    if (item == null) return;
-    if (items.length === 0) return;
-    if (loadedChapterRef.current !== chapter) return;
-    pendingRestoreRef.current = null;
-    savedParagraphRef.current = null;
-    tts.speakFrom(item, savedPartRef.current);
+    const saved = pendingItemRef.current;
+    if (!saved || saved.ch !== chapter || items.length === 0) return;
+    if (loadedChapterRef.current !== chapter || blocksChapter !== chapter) return;
+    pendingItemRef.current = null;
+    if (saved.speak) {
+      pendingScRef.current = null;   // the voice scrolls to its own paragraph
+      tts.speakFrom(saved.item, saved.part);
+      return;
+    }
+    if (saved.item > 0) tts.setResumePoint(saved.item);
+    // Saved without a scroll share (an older version): the paragraph is the place.
+    if (saved.item > 0 && !scroll.anchorRef.current?.sc && pendingScRef.current?.ch !== chapter) {
+      blocksRef.current.byItem.get(saved.item)?.scrollIntoView({ block: "start", behavior: "instant" });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameReady, chapter, items, loadedChapter]);
+  }, [frameReady, chapter, items, loadedChapter, blocksChapter, restoreTick]);
 
   // Put the reader back where they stopped, once the chapter document exists.
   // The saved place is a share of the scrollable span, so it still lands on the
   // same line after a change of type size or window width.
   useEffect(() => {
-    if (!frameReady || !chapter) return;
+    if (!frameReady || !chapter || loadedChapter !== chapter) return;
     const pending = pendingScRef.current;
     if (!pending || pending.ch !== chapter) return;
     // Read-aloud restores its own place (the paragraph being read), and two
     // scrolls fighting each other land nowhere.
-    if (pendingRestoreRef.current === chapter) return;
+    if (pendingItemRef.current?.ch === chapter && pendingItemRef.current.speak) return;
     pendingScRef.current = null;
     const frame = frameRef.current;
     applyScrollRatio(frame, settings.mode, pending.sc);
+    // Known at once: the scroll event comes a frame later, and a save in between
+    // would write "top of the chapter".
+    scroll.anchorRef.current = { sc: pending.sc };
+    progressOf(pending.sc);
     // The chapter's faces and images arrive after `load` and change the height
     // of everything below them; re-apply while the reader has not moved yet.
     const timer = window.setTimeout(() => {
-      if ((scroll.anchorRef.current?.sc ?? 0) > 0.02) return;
+      if (Math.abs((scroll.anchorRef.current?.sc ?? 0) - pending.sc) > 0.01) return;
       applyScrollRatio(frame, settings.mode, pending.sc);
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameReady, chapter, settings.mode, restoreTick]);
+  }, [frameReady, chapter, loadedChapter, settings.mode, restoreTick]);
 
   useEffect(() => {
     // Keep the read-aloud session alive across an automatic chapter change:
@@ -478,9 +480,13 @@ export function ReaderPage() {
     // it, so the reader went quiet on every chapter boundary.
     if (!autoPlayRef.current) tts.stop();
     setFrameReady(0);
+    loadedChapterRef.current = null;
+    setLoadedChapter(null);
+    setBlocksChapter(null);
     setSelection(null);
-    search.reset();
-    setAnnFocus(null);
+    // A search hit or a note in *this* chapter is why the page came here.
+    search.reset(false, chapter);
+    setAnnFocus((id) => (id && anns.some((ann) => ann.id === id && ann.ch === chapter) ? id : null));
     setFootnote(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapter]);
@@ -531,7 +537,7 @@ export function ReaderPage() {
   const annotations = useReaderAnnotations({
     path,
     chapter,
-    frameReady,
+    frameReady: blocksChapter === chapter ? frameReady : 0,
     blocksRef,
     selection,
     selectionNote,
@@ -708,6 +714,7 @@ export function ReaderPage() {
   const rebuildBlocks = useCallback(() => {
     blocksRef.current = buildBlockMap(frameRef.current, items);
     if (chapter) applyAnnotations(frameRef.current, anns, blocksRef.current, chapter);
+    if (blocksRef.current.byItem.size && loadedChapterRef.current === chapter) setBlocksChapter(chapter);
   }, [anns, chapter, items]);
 
   useEffect(() => {
@@ -725,6 +732,9 @@ export function ReaderPage() {
   }, [anns, chapter, frameReady]);
 
   const handleFrameLoad = useCallback(() => {
+    // The frame first loads an empty document, before the chapter's HTML has
+    // arrived; taking it for the chapter used up everything waiting for the text.
+    if (!frameRef.current?.contentDocument?.body?.hasChildNodes()) return;
     applyFrameTheme();
     blocksRef.current = buildBlockMap(frameRef.current, items);
     if (chapter) applyAnnotations(frameRef.current, anns, blocksRef.current, chapter);
@@ -747,8 +757,7 @@ export function ReaderPage() {
     setChapter(clamped);
     tts.stop();          // silence the old chapter; the intent survives
     // Clear any pending restore so a manual chapter jump starts fresh
-    pendingRestoreRef.current = null;
-    savedParagraphRef.current = null;
+    pendingItemRef.current = null;
     pendingScRef.current = null;
   }, [chapter, total, tts]);
 
@@ -758,7 +767,7 @@ export function ReaderPage() {
   const search = useReaderSearch({
     path,
     chapter,
-    frameReady,
+    frameReady: blocksChapter === chapter ? frameReady : 0,
     frameRef,
     blocksRef,
     goChapter,
@@ -948,7 +957,7 @@ export function ReaderPage() {
         onTts={() => openPanel("tts")}
         onAnnotations={() => openPanel("annotations")}
         onSettings={() => openPanel("settings")}
-        onFullscreen={() => void toggleFullscreen()}
+        onFullscreen={toggleFullscreen}
         onShortcuts={() => setShortcutsOpen(true)}
         onMenu={() => setMobileMenuOpen(true)}
         menuOpen={mobileMenuOpen}

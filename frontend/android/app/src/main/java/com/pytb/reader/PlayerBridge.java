@@ -64,6 +64,7 @@ public class PlayerBridge {
 
     @JavascriptInterface
     public void seek(double seconds) {
+        if (!PlaybackService.isActive()) return;
         android.content.Intent intent = new android.content.Intent(context, PlaybackService.class);
         intent.setAction(PlaybackService.ACTION_SEEK);
         intent.putExtra("position", seconds);
@@ -76,6 +77,9 @@ public class PlayerBridge {
 
     @JavascriptInterface
     public void setRate(double rate) {
+        // The page sends the rate again with every play(), so an idle service
+        // has nothing to learn from this and must not be started for it.
+        if (!PlaybackService.isActive()) return;
         android.content.Intent intent = new android.content.Intent(context, PlaybackService.class);
         intent.setAction(PlaybackService.ACTION_RATE);
         intent.putExtra("rate", (float) rate);

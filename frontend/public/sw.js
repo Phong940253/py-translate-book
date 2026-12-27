@@ -4,10 +4,11 @@
 
    - build assets      -> cache-first (Vite filenames are content-hashed)
    - reader/library    -> stale-while-revalidate, offline copy from the book cache
-   - doc/state/ann     -> network first: they must be current while online and
-                          fall back to the downloaded book when offline
-   - state writes      -> network; a failed save is stashed in the book cache so
-                          the next GET resumes the reading position offline
+   - doc/chapter/state/ann -> network first: they must be current while online
+                          and fall back to the downloaded book when offline
+   - state writes      -> network; a failed save is merged into the cached state
+                          (so the next GET resumes there) and queued in
+                          pytb-state-pending until the server is back
    - TTS chapter audio -> cache-first in pytb-tts-v1 (bounded), so a chapter
                           that was listened to once can be heard offline; its
                           meta request stays network-first
@@ -24,7 +25,13 @@ const AUDIO = "pytb-tts-v1";
 /** Offline packs: written by the downloader, read by the player, never evicted
     here (the user chose to spend the space, and the server keeps a copy). */
 const OFFLINE_AUDIO = "pytb-tts-offline";
+/** Position/bookmark writes the server has not seen yet (see stashStateWrite). */
+const PENDING = "pytb-state-pending";
+/* Two budgets in one cache. The precached shell is the oldest thing in it, so a
+   single oldest-first budget evicted the app's own JS after ~160 covers and the
+   next offline start was a blank page. */
 const KEEP = 160;
+const ASSET_KEEP = 400;
 /* Every cached chapter bundle is an hour of speech: keep a handful, not all of
    them, so a long book cannot fill the phone's quota. */
 const AUDIO_KEEP = 24;
@@ -32,6 +39,11 @@ const AUDIO_KEEP = 24;
    change with a new build, and offline reading must not need the network. */
 const ASSET_RX = /^\/(assets\/|fonts\/|icon-|favicon|cover-placeholder)/;
 const CONTENT_RX = /\/api\/reader\/(meta|toc|doc|chapter|image|res)\?|\/api\/(books\/preview|books\/cover|reader\/chapter)\?|\/api\/library(\?|$)/;
+
+/* The text itself. `doc` and `chapter` describe the same paragraphs, so they are
+   refreshed together: a re-translated chapter must not open with the old words,
+   nor pair new words with an old paragraph list. */
+const TEXT_RX = /\/api\/reader\/(doc|chapter)\?/;
 
 /* The shell is one HTML file plus content-hashed JS/CSS. The hashes are only
    known at build time, so the worker reads them out of index.html while
@@ -81,7 +93,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) => Promise.all(
         keys
           .filter((key) => key !== CACHE && key !== OFFLINE && key !== AUDIO
-            && key !== OFFLINE_AUDIO)
+            && key !== OFFLINE_AUDIO && key !== PENDING)
           .map((key) => caches.delete(key)),
       ))
       .then(() => self.clients.claim())
@@ -94,7 +106,12 @@ function put(cache, request, response) {
   cache.put(request, copy)
     .then(() => cache.keys())
     .then((keys) => {
-      if (keys.length > KEEP) cache.delete(keys[0]);
+      const content = keys.filter((key) => CONTENT_RX.test(key.url));
+      const assets = keys.filter((key) => ASSET_RX.test(new URL(key.url).pathname));
+      return Promise.all([
+        ...content.slice(0, Math.max(0, content.length - KEEP)),
+        ...assets.slice(0, Math.max(0, assets.length - ASSET_KEEP)),
+      ].map((key) => cache.delete(key)));
     })
     .catch(() => { /* quota: response is still valid */ });
   return response;
@@ -125,6 +142,17 @@ function offlineHtml() {
   );
 }
 
+/* A downloaded book answers before the visited copy when offline, so newer text
+   seen online has to reach it too, or going offline would bring the old words
+   back. Only entries the download already holds are touched. */
+function refreshDownloaded(request, copy) {
+  caches.open(OFFLINE)
+    .then(async (cache) => {
+      if (await cache.match(request)) await cache.put(request, copy);
+    })
+    .catch(() => { /* quota: the older download still reads */ });
+}
+
 /* Network first, downloaded book as the fallback. Chapter documents, reading
    position and annotations must never be served stale while the server is
    reachable, yet have to survive an offline reading session. */
@@ -136,6 +164,7 @@ async function fresh(request, shell) {
       const job = caches.open(shell ? CACHE : OFFLINE).then((cache) =>
         shell ? put(cache, request, copy) : cache.put(request, copy));
       job.catch(() => { /* quota: the response is still valid */ });
+      if (shell) refreshDownloaded(request, response.clone());
     }
     return response;
   } catch {
@@ -149,27 +178,126 @@ async function fresh(request, shell) {
   }
 }
 
-/* A position saved while offline is kept in the book cache under the GET URL
-   so the next read resumes where the reader left off. */
+function stateKey(path) {
+  return `/api/reader/state?${new URLSearchParams({ path })}`;
+}
+
+function jsonResponse(value) {
+  return new Response(JSON.stringify(value), {
+    status: 200,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+async function readJson(cache, key) {
+  const hit = await cache.match(key);
+  if (!hit) return null;
+  const value = await hit.json().catch(() => null);
+  return value && typeof value === "object" ? value : null;
+}
+
+/* The server's own rule (webui/reader_state.update_state): a write carries only
+   the keys it owns, bookmarks union by id, removal is explicit. */
+function mergeState(current, patch) {
+  const next = { ...current };
+  for (const [key, value] of Object.entries(patch || {})) {
+    if (key === "rev" || key === "bookmarks" || key === "unbookmark") continue;
+    next[key] = value;
+  }
+  if (Array.isArray(patch?.bookmarks)) {
+    const known = Array.isArray(next.bookmarks) ? next.bookmarks : [];
+    const seen = new Set(known.map((mark) => mark.id));
+    next.bookmarks = [...patch.bookmarks.filter((mark) => !seen.has(mark.id)), ...known];
+  }
+  if (Array.isArray(patch?.unbookmark)) {
+    const gone = new Set(patch.unbookmark);
+    next.bookmarks = (next.bookmarks || []).filter((mark) => !gone.has(mark.id));
+  }
+  return next;
+}
+
+/* Two offline writes in a row become one: later positions win, bookmark edits
+   accumulate. */
+function mergePending(pending, patch) {
+  const next = mergeState(pending || {}, patch);
+  const gone = new Set([...(pending?.unbookmark || []), ...(patch?.unbookmark || [])]);
+  for (const mark of patch?.bookmarks || []) gone.delete(mark.id);
+  delete next.unbookmark;
+  if (gone.size) next.unbookmark = [...gone];
+  return next;
+}
+
+/* The page's own newer save reached the server: whatever it covers must not be
+   replayed over it later. */
+async function dropPending(path, saved) {
+  const cache = await caches.open(PENDING);
+  const pending = await readJson(cache, stateKey(path));
+  if (!pending) return;
+  for (const key of Object.keys(saved || {})) {
+    if (key !== "bookmarks" && key !== "unbookmark") delete pending[key];
+  }
+  if (Object.keys(pending).length) await cache.put(stateKey(path), jsonResponse(pending));
+  else await cache.delete(stateKey(path));
+}
+
+/* Send what was saved offline before answering the first online read. Another
+   device may have read further meanwhile; following is forward only, so an older
+   position is dropped while the bookmarks still go through. */
+async function replayPending(request) {
+  const path = new URL(request.url).searchParams.get("path") || "";
+  const cache = await caches.open(PENDING);
+  const pending = await readJson(cache, stateKey(path));
+  if (!pending) return;
+  const current = await fetch(request.clone());
+  if (!current.ok) return;
+  const remote = await current.json();
+  const state = { ...pending };
+  if ((Number(remote?.pos?.ch) || 0) > (Number(state.pos?.ch) || 0)) {
+    delete state.pos;
+    delete state.settings;
+  }
+  if (Object.keys(state).length) {
+    const sent = await fetch("/api/reader/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, state }),
+    });
+    if (!sent.ok) return;
+  }
+  await cache.delete(stateKey(path));
+}
+
+async function readState(request) {
+  try {
+    await replayPending(request);
+  } catch { /* still offline: the queued write waits for the next read */ }
+  return fresh(request, false);
+}
+
+/* A position saved while offline is merged into the book cache under the GET URL
+   so the next read resumes where the reader left off, and queued for the server. */
 async function stashStateWrite(request) {
   let stash = null;
   try {
     stash = request.clone();
   } catch { /* body unusable: fall through to plain network */ }
   try {
-    return await fetch(request);
+    const response = await fetch(request);
+    if (response.ok && stash) {
+      const payload = await stash.json().catch(() => null);
+      await dropPending(String(payload?.path ?? ""), payload?.state)
+        .catch(() => { /* storage: the save itself went through */ });
+    }
+    return response;
   } catch {
     try {
       const payload = await stash.json();
-      const key = `/api/reader/state?${new URLSearchParams({ path: String(payload?.path ?? "") })}`;
+      const key = stateKey(String(payload?.path ?? ""));
       const cache = await caches.open(OFFLINE);
-      await cache.put(key, new Response(JSON.stringify(payload?.state ?? {}), {
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-      }));
-      return new Response(JSON.stringify({ ok: true, offline: true }), {
-        status: 200,
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-      });
+      await cache.put(key, jsonResponse(mergeState(await readJson(cache, key), payload?.state)));
+      const queue = await caches.open(PENDING);
+      await queue.put(key, jsonResponse(mergePending(await readJson(queue, key), payload?.state)));
+      return jsonResponse({ ok: true, offline: true });
     } catch {
       return offlineJson();
     }
@@ -203,15 +331,23 @@ async function audioResponse(request) {
 }
 
 /* The meta request decides which paragraphs are in the file; while online it must
-   be current, offline the cached copy is better than nothing. */
+   be current, offline the cached copy is better than nothing. The audio keeps its
+   URL when a chapter is rendered again, so a changed timeline is the only sign
+   that the cached bytes are old: drop them before the page asks for the file. */
 async function audioMeta(request) {
   try {
     const response = await fetch(request);
     if (response.ok) {
       const copy = response.clone();
-      caches.open(AUDIO)
-        .then((cache) => cache.put(request.url, copy))
-        .catch(() => { /* quota */ });
+      const text = await response.clone().text();
+      try {
+        const cache = await caches.open(AUDIO);
+        const known = await cache.match(request.url);
+        if (!known || (await known.text()) !== text) {
+          await cache.delete(request.url.replace(/([?&])meta=1(&|$)/, (_all, open, close) => (close ? open : "")));
+        }
+        await cache.put(request.url, copy);
+      } catch { /* quota */ }
     }
     return response;
   } catch {
@@ -227,7 +363,7 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname === "/api/reader/state" || url.pathname === "/api/reader/annotations") {
     if (request.method === "GET") {
-      event.respondWith(fresh(request, false));
+      event.respondWith(url.pathname === "/api/reader/state" ? readState(request) : fresh(request, false));
       return;
     }
     if (request.method === "PUT" && url.pathname === "/api/reader/state") {
@@ -262,6 +398,18 @@ self.addEventListener("fetch", (event) => {
         cache.match(request).then((hit) => hit || fetch(request).then((response) => put(cache, request, response)))
       )
     );
+    return;
+  }
+
+  // `cache: "reload"` is the downloader refreshing a book. It must fail when the
+  // server is away: answered with the old copy, it would report an update that
+  // never happened.
+  if (CONTENT_RX.test(request.url) && request.cache === "reload" && request.mode !== "navigate") return;
+
+  // `refresh=1` is the library's own button: it asked for the server's answer.
+  if (TEXT_RX.test(request.url)
+    || (CONTENT_RX.test(request.url) && url.searchParams.get("refresh") === "1")) {
+    event.respondWith(fresh(request, true));
     return;
   }
 

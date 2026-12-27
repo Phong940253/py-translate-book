@@ -169,6 +169,7 @@ export class NativeChapterAudio {
 
   private listeners = new Map<string, Set<() => void>>();
   private timer: number | null = null;
+  private metadataTimer: number | null = null;
   private loaded = false;
   private stopped = false;
   private position = 0;
@@ -199,9 +200,12 @@ export class NativeChapterAudio {
       this.meta.chapter || chapterOf(url), this.rate, start, JSON.stringify(this.queue));
   }
 
-  addEventListener(name: string, listener: () => void): void {
+  addEventListener(name: string, listener: () => void, options?: { once?: boolean }): void {
     const set = this.listeners.get(name) || new Set();
-    set.add(listener);
+    const entry = options?.once
+      ? () => { set.delete(entry); listener(); }
+      : listener;
+    set.add(entry);
     this.listeners.set(name, set);
   }
 
@@ -235,6 +239,8 @@ export class NativeChapterAudio {
     this.stopped = false;
     this.duration = 0;
     this.position = 0;
+    // The deadline counts from this file, not from whatever was loading before.
+    this.stopPolling();
     if (!value) return;
     const bridge = nativeBridge();
     if (!bridge) return;
@@ -297,7 +303,10 @@ export class NativeChapterAudio {
     // forever — and a session that never starts also never paints, which looks
     // exactly like "no highlight while reading aloud". Fail loudly instead so
     // the caller falls back to the sentence stream.
-    window.setTimeout(() => {
+    // Kept, so it can be cancelled: left running it fired into the *next*
+    // chapter, whose file was still downloading, and failed a healthy session.
+    this.metadataTimer = window.setTimeout(() => {
+      this.metadataTimer = null;
       if (!this.loaded && !this.stopped) {
         this.stopPolling();
         this.emit("error");
@@ -310,6 +319,13 @@ export class NativeChapterAudio {
       window.clearInterval(this.timer);
       this.timer = null;
     }
+    this.clearDeadline();
+  }
+
+  private clearDeadline(): void {
+    if (this.metadataTimer == null) return;
+    window.clearTimeout(this.metadataTimer);
+    this.metadataTimer = null;
   }
 
   private emit(name: string): void {
@@ -350,6 +366,7 @@ export class NativeChapterAudio {
     }
     if (!this.loaded && state.duration > 0) {
       this.loaded = true;
+      this.clearDeadline();
       this.duration = state.duration;
       this.emit("loadedmetadata");
       return;

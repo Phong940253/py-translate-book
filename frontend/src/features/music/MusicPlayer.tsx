@@ -41,6 +41,12 @@ export function MusicPlayer() {
   const setShuffle = usePlayerStore((state) => state.setShuffle);
   const setBackgroundMode = usePlayerStore((state) => state.setBackgroundMode);
   const setTrackPosition = usePlayerStore((state) => state.setPosition);
+  const restarts = usePlayerStore((state) => state.restarts);
+  // The volume of the moment, for effects that must not run again because of it:
+  // restarting them on every ducking step rebuilt the playback session and reset
+  // the sleep timer.
+  const outVolumeRef = useRef(outVolume);
+  outVolumeRef.current = outVolume;
   const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
   const sleepUntil = useRef<number | null>(null);
   const playbackSession = useRef<ReturnType<typeof createPlaybackSession> | null>(null);
@@ -146,7 +152,10 @@ export function MusicPlayer() {
       setDuration(0);
       return;
     }
+    // A failed download is retried when Play is pressed, not in a loop.
+    if (audio.dataset.failedId === track.id && !playing) return;
     if (audio.dataset.trackId !== track.id) {
+      delete audio.dataset.failedId;
       fadeToken.current += 1;
       if (shouldResetPendingPlayback(audio.dataset.trackId || null, track.id)) {
         playbackSession.current?.stop();
@@ -181,21 +190,33 @@ export function MusicPlayer() {
         const fadeIn = (now: number) => {
           const progress = Math.min(1, Math.max(0, (now - started) / 400));
           if (fade === fadeToken.current && audio.dataset.trackId === track.id) {
-            audioRouter.current?.setVolume(clampVolume(outVolume * progress));
+            audioRouter.current?.setVolume(clampVolume(outVolumeRef.current * progress));
           }
           if (progress < 1 && fade === fadeToken.current) requestAnimationFrame(fadeIn);
         };
         requestAnimationFrame(fadeIn);
       }).catch(() => {
-        // A failed download leaves the player idle; the row still shows Play.
+        // A failed download leaves the player idle; the row shows Play again.
+        if (audio.dataset.trackId !== track.id || fade !== fadeToken.current) return;
+        delete audio.dataset.trackId;
+        audio.dataset.failedId = track.id;
+        setPlaying(false);
       });
     }
-  }, [track, positions]);
+  }, [track, positions, playing, setPlaying]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!restarts || !audio) return;
+    audio.currentTime = 0;
+    // The crossfade that led here ended at silence.
+    audioRouter.current?.setVolume(outVolumeRef.current);
+  }, [restarts]);
 
   useEffect(() => {
     if (!sleepMinutes) {
       sleepUntil.current = null;
-      audioRouter.current?.setVolume(outVolume);
+      audioRouter.current?.setVolume(outVolumeRef.current);
       return;
     }
     sleepUntil.current = Date.now() + sleepMinutes * 60_000;
@@ -209,10 +230,10 @@ export function MusicPlayer() {
         setSleepMinutes(null);
         return;
       }
-      audioRouter.current?.setVolume(clampVolume(outVolume * (remaining / 30_000)));
+      audioRouter.current?.setVolume(clampVolume(outVolumeRef.current * (remaining / 30_000)));
     }, 500);
     return () => window.clearInterval(timer);
-  }, [sleepMinutes, setPlaying, outVolume]);
+  }, [sleepMinutes, setPlaying]);
 
   useEffect(() => {
     if (backgroundMode) return;
@@ -228,7 +249,7 @@ export function MusicPlayer() {
       let cancelled = false;
       const start = async () => {
         try {
-          if (backgroundMode) await syncBackgroundMode(true, outVolume);
+          if (backgroundMode) await syncBackgroundMode(true, outVolumeRef.current);
           if (cancelled) return;
           playbackSession.current?.stop();
           playbackSession.current = createPlaybackSession(
@@ -256,7 +277,7 @@ export function MusicPlayer() {
       playbackSession.current?.stop();
       playbackSession.current = null;
     }
-  }, [backgroundMode, playing, syncBackgroundMode, track, outVolume, setPlaying]);
+  }, [backgroundMode, playing, syncBackgroundMode, track, restarts, setPlaying]);
 
   useEffect(() => {
     audioRouter.current?.setVolume(outVolume);
@@ -320,6 +341,9 @@ export function MusicPlayer() {
         }}
         onPause={() => audioRouter.current?.setPlaying(false)}
         onEnded={() => {
+          // Finished, so the next time starts at the top: restored at its last
+          // second it would end at once and skip itself.
+          if (track) setTrackPosition(track.id, 0);
           const action = playbackEndAction(loop);
           if (action === "next") crossfadeNext();
           if (action === "stop") setPlaying(false);

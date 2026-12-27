@@ -179,7 +179,7 @@ export function useChapterBundle({
     from = 0,
   ) => {
     if (!path) return null;
-    const key = `${chapterNow}|${voiceNow}|${from}`;
+    const key = `${path}|${chapterNow}|${voiceNow}|${from}`;
     if (bundleRef.current.key === key) return bundleRef.current.meta;
     const meta = await getChapterAudioMeta(path, chapterNow, voiceNow || null, from)
       .catch(() => null);

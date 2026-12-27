@@ -68,11 +68,13 @@ export function useReaderSearch({
   /** Forget the marks and the hits of the open chapter. The panel's last result
    *  list survives: it is what the reader sees when they reopen the panel after
    *  jumping to a hit. `clearResult` is for the "Xoá dấu" button, which means
-   *  "I am done with this search". */
-  const reset = useCallback((clearResult = false) => {
+   *  "I am done with this search".
+   *  `opening` is the chapter being opened: a query waiting for exactly that
+   *  chapter is why the page is moving there, so it stays. */
+  const reset = useCallback((clearResult = false, opening: number | null = null) => {
     setChapterHits([]);
     setHitIndex(0);
-    setPendingQuery(null);
+    setPendingQuery((pending) => (pending && pending.ch === opening ? pending : null));
     if (clearResult) setResult(null);
   }, []);
 

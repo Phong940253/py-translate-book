@@ -1,14 +1,13 @@
-// Editing a job: the form must send only what PATCH accepts.
+// Editing a job: the form must send only what PATCH accepts — and all of it.
 //
-// Reported: saving an edit failed with "unsupported job properties:
-// segment_max_chars, segment_max_segments" — the editor starts from the job's
-// own params, and those caps are set at creation time.
+// The segment caps were once refused ("unsupported job properties") and dropped
+// here; the server takes them now, and dropping them lost the edit silently.
 import test from "node:test";
 import assert from "node:assert/strict";
 
 const { EDITABLE_KEYS, pickEditableParams } = await import("../src/features/jobs/editParams.mjs");
 
-test("a job's segment caps never reach PATCH", () => {
+test("segment caps are saved, unknown parameters are not sent", () => {
   const params = {
     engine: "webai",
     input: "a.epub",
@@ -16,12 +15,13 @@ test("a job's segment caps never reach PATCH", () => {
     from_chapter: 259,
     segment_max_chars: 500,
     segment_max_segments: 1,
+    worker_pid: 42,
   };
   const payload = pickEditableParams(params);
   assert.deepEqual(Object.keys(payload).sort(), [
-    "engine", "from_chapter", "input", "output",
+    "engine", "from_chapter", "input", "output", "segment_max_chars", "segment_max_segments",
   ]);
-  assert.equal(payload.segment_max_chars, undefined);
+  assert.equal(payload.segment_max_chars, 500);
 });
 
 test("the pre-cache window is part of an edit", () => {

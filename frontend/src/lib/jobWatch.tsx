@@ -86,7 +86,12 @@ export function JobWatchProvider({ children }: { children: React.ReactNode }) {
   }, [jobs, query.isSuccess]);
 
   useEffect(() => {
-    if (!known.current || !notificationsEnabled) return;
+    if (!known.current) return;
+    for (const job of jobs) {
+      // Resumed: its next ending is news again.
+      if (isRunning(job)) known.current.delete(job.id);
+    }
+    if (!notificationsEnabled) return;
     for (const job of jobs) {
       if (!NOTIFY_STATUSES.includes(job.status) || known.current.has(job.id)) continue;
       known.current.add(job.id);

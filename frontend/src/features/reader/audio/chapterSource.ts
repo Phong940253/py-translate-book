@@ -13,10 +13,12 @@
 import type { ChapterAudioMeta } from "../../../lib/api";
 import { getTtsCacheStatus, getTtsStatus, startTtsCache } from "../../../lib/api";
 import { offlineAudioChapter } from "../../../lib/offlineAudio";
+import { cachedResponse } from "../../../lib/offlineFallback.mjs";
 
 export type ChapterSource = {
   meta: ChapterAudioMeta;
-  /** The pack's URL when the source is a downloaded pack. */
+  /** The pack's URL when the source is a downloaded pack (a `blob:` of the
+   *  downloaded bytes when the server that owns that URL is out of reach). */
   url?: string;
   /** Can playback start at the requested paragraph with this source? */
   covered: boolean;
@@ -25,13 +27,47 @@ export type ChapterSource = {
 /** The pack's timeline, served from the Cache API — no network involved. */
 async function readPackMeta(url: string): Promise<ChapterAudioMeta | null> {
   try {
-    const response = await fetch(url);
+    // Asked directly: in the Android build the API is another origin, which the
+    // service worker never answers for.
+    const response = (await cachedResponse(url)) ?? await fetch(url);
     if (!response.ok) return null;
     const data = (await response.json()) as ChapterAudioMeta;
     return data?.available && data.items?.length ? data : null;
   } catch {
     return null;
   }
+}
+
+/** How long a server on another host may take to prove it is there. */
+const REACH_TIMEOUT_MS = 1500;
+/** The last pack handed out as a blob; revoked when the next one replaces it. */
+let packBlobUrl = "";
+
+/**
+ * Something a player can open for a downloaded pack.
+ *
+ * Same origin: the URL itself, the service worker serves the bytes. Another
+ * origin (the Android build): the URL only works while the server answers — and
+ * then it is preferred, because the platform player can open it and survives the
+ * screen going off. Out of reach, the downloaded bytes play from the page.
+ */
+async function playablePackUrl(url: string, metaUrl: string): Promise<string> {
+  if (new URL(url, window.location.origin).origin === window.location.origin) return url;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REACH_TIMEOUT_MS);
+  try {
+    if ((await fetch(metaUrl, { signal: controller.signal })).ok) return url;
+  } catch {
+    // Offline, or the server is off: fall through to the downloaded bytes.
+  } finally {
+    clearTimeout(timer);
+  }
+  const stored = await cachedResponse(url);
+  if (!stored) return url;
+  const next = URL.createObjectURL(await stored.blob());
+  if (packBlobUrl) URL.revokeObjectURL(packBlobUrl);
+  packBlobUrl = next;
+  return next;
 }
 
 export async function resolveChapterSource(options: {
@@ -51,7 +87,9 @@ export async function resolveChapterSource(options: {
     const pack = offlineAudioChapter(path, chapter, voice);
     if (pack) {
       const meta = await readPackMeta(pack.metaUrl);
-      if (meta) return { meta, url: pack.url, covered: true };
+      if (meta) {
+        return { meta, url: await playablePackUrl(pack.url, pack.metaUrl), covered: true };
+      }
     }
   }
   const meta = await loadBundle(chapter, voice, index);

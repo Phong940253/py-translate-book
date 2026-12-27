@@ -101,7 +101,7 @@ public class UpdateBridge {
         try {
             context.unregisterReceiver(statusReceiver);
         } catch (IllegalArgumentException ignored) {
-            // Already gone: onStop can run twice in this app's lifecycle.
+            // Already gone.
         }
     }
 
@@ -149,6 +149,7 @@ public class UpdateBridge {
 
     @JavascriptInterface
     public void download(final String url, final String sha256, final String fileName) {
+        final Thread previous = worker;
         cancel();
         if (!APK_NAME.matcher(String.valueOf(fileName)).matches()) {
             state("error", "Tên file APK không hợp lệ.");
@@ -160,8 +161,23 @@ public class UpdateBridge {
             state("error", "Địa chỉ tải không hợp lệ.");
             return;
         }
-        worker = new Thread(() -> fetch(parsed.toString(), sha256, fileName), "pytb-apk");
-        worker.start();
+        if (sha256 == null || sha256.trim().isEmpty()) {
+            state("error", "Thiếu mã sha256 của bản cập nhật.");
+            return;
+        }
+        Thread next = new Thread(() -> {
+            // Both write the same .part: the cancelled one has to be gone first.
+            if (previous != null) {
+                try {
+                    previous.join();
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+            fetch(parsed.toString(), sha256, fileName);
+        }, "pytb-apk");
+        worker = next;
+        next.start();
     }
 
     @JavascriptInterface
@@ -178,6 +194,11 @@ public class UpdateBridge {
         state("idle", "");
     }
 
+    /** Is the calling download still the one the page is waiting for? */
+    private boolean isCurrent() {
+        return Thread.currentThread() == worker;
+    }
+
     private void fetch(String url, String sha256, String fileName) {
         File dir = apkDir();
         File partial = new File(dir, fileName + ".part");
@@ -188,11 +209,18 @@ public class UpdateBridge {
                 return;
             }
             long have = partial.isFile() ? partial.length() : 0;
-            if (target.isFile() && sha256 != null
-                    && sha256.equalsIgnoreCase(digestOf(target))) {
+            if (target.isFile() && sha256.equalsIgnoreCase(digestOf(target))) {
                 state("ready", fileName);
                 return;
             }
+            // Killed between the last byte and the rename: nothing is left to
+            // ask for, and a Range past the end only ever answers 416.
+            if (have > 0 && sha256.equalsIgnoreCase(digestOf(partial))
+                    && partial.renameTo(target)) {
+                state("ready", fileName);
+                return;
+            }
+            if (!isCurrent()) return;
             HttpURLConnection http = (HttpURLConnection) new URL(url).openConnection();
             connection = http;
             http.setConnectTimeout(15000);
@@ -204,6 +232,11 @@ public class UpdateBridge {
             int code = http.getResponseCode();
             boolean resuming = code == HttpURLConnection.HTTP_PARTIAL && have > 0;
             if (code != HttpURLConnection.HTTP_OK && !resuming) {
+                // 416: the kept part does not fit this file, so a retry with it
+                // would fail the same way for ever.
+                if (code == 416) partial.delete();
+                http.disconnect();
+                if (!isCurrent()) return;
                 state("error", "Máy chủ trả về " + code + ".");
                 return;
             }
@@ -219,7 +252,7 @@ public class UpdateBridge {
                 int reported = -1;
                 int read;
                 while ((read = in.read(buffer)) > 0) {
-                    if (Thread.currentThread().isInterrupted()) {
+                    if (!isCurrent() || Thread.currentThread().isInterrupted()) {
                         return;
                     }
                     out.write(buffer, 0, read);
@@ -231,10 +264,10 @@ public class UpdateBridge {
                     }
                 }
             } finally {
-                connection = null;
                 http.disconnect();
             }
-            if (sha256 != null && !sha256.equalsIgnoreCase(digestOf(partial))) {
+            if (!isCurrent()) return;
+            if (!sha256.equalsIgnoreCase(digestOf(partial))) {
                 // Keep nothing: a corrupt file that matches the name is exactly
                 // what a retry must not resume from.
                 partial.delete();
@@ -251,11 +284,11 @@ public class UpdateBridge {
             }
             state("ready", fileName);
         } catch (IOException e) {
-            if (worker != null) {
+            if (isCurrent()) {
                 state("error", "Mất kết nối khi đang tải: " + e.getMessage());
             }
         } finally {
-            connection = null;
+            if (isCurrent()) connection = null;
         }
     }
 
@@ -372,6 +405,12 @@ public class UpdateBridge {
     private static String quote(String value) {
         StringBuilder out = new StringBuilder("'");
         for (char cell : String.valueOf(value == null ? "" : value).toCharArray()) {
+            // The installer's messages span lines; a raw line break ends the
+            // literal and the whole script is thrown away.
+            if (cell == '\n' || cell == '\r' || cell == (char) 0x2028 || cell == (char) 0x2029) {
+                out.append(' ');
+                continue;
+            }
             if (cell == '\'' || cell == '\\') {
                 out.append('\\');
             }

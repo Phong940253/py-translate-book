@@ -6,19 +6,23 @@
  * last minute or audio playing. Counting every visible interval credited
  * hours to a chapter nobody touched — see `lib/readingTime.mjs`.
  */
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { ReaderMeta } from "../../../lib/api";
 import { markChapterRead, markChapterVisit, recordReading, startReadingSession } from "../../../lib/readingStats";
 import { creditSeconds } from "../../../lib/readingTime.mjs";
+import { onFrameEvents } from "./frameEvents";
 
 /** Events that mean "the reader is here". Passive, cheap, no re-render. */
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
 
 /** While audio is playing the reader is listening, not idling. */
-export function useReadingStats({ path, meta, chapter, playing = false }: {
+export function useReadingStats({ path, meta, chapter, frameRef, frameReady, playing = false }: {
   path: string;
   meta?: ReaderMeta;
   chapter: number | null;
+  /** The chapter's iframe, and a counter that moves when its document loads. */
+  frameRef: React.RefObject<HTMLIFrameElement | null>;
+  frameReady: number;
   playing?: boolean;
 }) {
   const statsPathRef = useRef<string | null>(null);
@@ -27,6 +31,19 @@ export function useReadingStats({ path, meta, chapter, playing = false }: {
   const activityRef = useRef(Date.now());
   const playingRef = useRef(playing);
   playingRef.current = playing;
+
+  const markActive = useCallback(() => {
+    activityRef.current = Date.now();
+    // Coming back after a long silence: the interval before this sign of life
+    // was not reading time, so start measuring from here.
+    if (Date.now() - statsTickRef.current > 30_000) statsTickRef.current = Date.now();
+  }, []);
+  // Reading happens inside the iframe, where the page's own listeners hear
+  // nothing: silent reading stopped counting after its first minute.
+  useEffect(
+    () => onFrameEvents(frameRef.current, ACTIVITY_EVENTS, markActive),
+    [frameReady, frameRef, markActive],
+  );
 
   useEffect(() => {
     if (!path || !meta || !chapter) return;
@@ -80,24 +97,18 @@ export function useReadingStats({ path, meta, chapter, playing = false }: {
         flush();
       }
     };
-    const onActivity = () => {
-      activityRef.current = Date.now();
-      // Coming back after a long silence: the interval before this sign of life
-      // was not reading time, so start measuring from here.
-      if (Date.now() - statsTickRef.current > 30_000) statsTickRef.current = Date.now();
-    };
     for (const name of ACTIVITY_EVENTS) {
-      window.addEventListener(name, onActivity, { passive: true });
+      window.addEventListener(name, markActive, { passive: true });
     }
     const timer = window.setInterval(flush, 15_000);
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("focus", onActivity);
+    window.addEventListener("focus", markActive);
     return () => {
       flush();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("focus", onActivity);
-      for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, onActivity);
+      window.removeEventListener("focus", markActive);
+      for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, markActive);
     };
-  }, [chapter, meta, path]);
+  }, [chapter, markActive, meta, path]);
 }

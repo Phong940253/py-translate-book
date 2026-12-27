@@ -14,6 +14,7 @@
  * half-finished chapter is re-downloaded rather than played as silence.
  */
 import { useSyncExternalStore } from "react";
+import { apiUrl } from "./apiBase.mjs";
 import {
   AUDIO_QUALITY,
   audioKey,
@@ -264,7 +265,7 @@ async function runDownload(
   // Start the background builder first: it is the slow half (~25 s per chapter)
   // and the download follows it chapter by chapter.
   let job: { state: string; done?: number; error?: string | null } | null = null;
-  const requested = await fetch("/api/tts/offline/build", {
+  const requested = await fetch(apiUrl("/api/tts/offline/build"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ path, voice, q, from, to, name }),
@@ -281,7 +282,8 @@ async function runDownload(
       // finish the job instead of downloading again.
       if (!(await cache.match(metaUrl))) {
         const meta = await fetch(metaUrl, { signal });
-        if (meta.ok) await cache.put(metaUrl, meta.clone());
+        if (!meta.ok) return;
+        await cache.put(metaUrl, meta);
       }
       entry = withChapter(entry, { n: row.n, bytes: row.bytes, urls: [url, metaUrl] });
       upsert(entry);
@@ -293,12 +295,13 @@ async function runDownload(
     const bytes = await response.arrayBuffer();
     await cache.put(url, new Response(bytes, { status: 200, headers: { "Content-Type": "audio/ogg" } }));
     const meta = await fetch(metaUrl, { signal });
-    if (meta.ok) {
-      await cache.put(metaUrl, new Response(await meta.text(), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }));
-    }
+    // Without its timeline the pack cannot be played: leave it out of the index
+    // so the next run finishes it (the bytes above are kept).
+    if (!meta.ok) return;
+    await cache.put(metaUrl, new Response(await meta.text(), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
     entry = withChapter(entry, { n: row.n, bytes: bytes.byteLength, urls: [url, metaUrl] });
     entry = { ...entry, at: Date.now() };
     upsert(entry);
@@ -336,7 +339,8 @@ async function runDownload(
         job = await getJson<{ state: string; error?: string | null }>(
           offlineStatusUrl(path, voice, q), signal,
         ).catch(() => null);
-        const settled = !job || ["done", "stopped", "error"].includes(job.state);
+        // "idle": the server has no such job any more (it restarted mid-build).
+        const settled = !job || ["done", "stopped", "error", "idle"].includes(job.state);
         if (settled) {
           // Builder finished (or never ran): take whatever exists, then stop.
           const final = await getJson<{ chapters: PackRow[] }>(offlinePacksUrl(path, voice, q), signal)

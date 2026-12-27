@@ -297,6 +297,9 @@ export async function* synthesizeTtsStream(
 
       const headerJson = decoder.decode(buffer.subarray(4, 4 + headerLen));
       const header = JSON.parse(headerJson);
+      // The response is already 200 by the time a sentence fails, so the server
+      // reports it in the stream; played as audio it was just silence.
+      if (header.error) throw new Error(String(header.error));
 
       const wavOffset = 4 + headerLen;
       if (buffer.length < wavOffset + 4) break;

@@ -44,6 +44,8 @@ public class MainActivity extends BridgeActivity {
     private WebView webView;
     private boolean bridgeAdded;
     private UpdateBridge updateBridge;
+    /** Does the page have something loaded? Mirrors the last `setState`. */
+    private volatile boolean mediaOwned;
     private int insetTop;
     private int insetBottom;
     /** True between hide and show of the system bars (see enableFullscreen). */
@@ -69,15 +71,13 @@ public class MainActivity extends BridgeActivity {
         tuneWebView();
         installInsets();
         installMediaSession();
+        // onStop switched it off; the page only reports *changes*, so without
+        // this the headset stayed dead after coming back to a playing app.
+        if (mediaOwned && mediaSession != null) mediaSession.setActive(true);
     }
 
     @Override
     public void onStop() {
-        if (updateBridge != null) {
-            updateBridge.release();
-            updateBridge = null;
-            bridgeAdded = false;
-        }
         if (mediaSession != null) {
             mediaSession.setActive(false);
         }
@@ -86,6 +86,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        // Not in onStop: the system's own install screens stop this activity, and
+        // releasing there cancelled the update they belong to.
+        if (updateBridge != null) {
+            updateBridge.release();
+            updateBridge = null;
+        }
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;
@@ -365,6 +371,7 @@ public class MainActivity extends BridgeActivity {
                 mediaSession.setPlaybackState(playback.build());
                 // Active only while something is loaded: an idle session would
                 // keep stealing the headset button from other apps.
+                mediaOwned = hasOwner;
                 mediaSession.setActive(hasOwner);
             } catch (Exception ignored) {
                 // A malformed state must not stop the audio.

@@ -34,6 +34,8 @@ export type ReaderState = {
     sc?: number;
     /** Sentence inside `item`, from the read-aloud playhead. */
     part?: number;
+    /** Read-aloud was running at the last save: opening the book goes on reading. */
+    listening?: boolean;
     pg?: number;
     /** Percentage through the book, written by the reader (chapter based). */
     pct?: number;
@@ -76,10 +78,12 @@ export function getReaderState(path: string) {
   return request<ReaderStateSnapshot>(`/api/reader/state?${readerQuery(path)}`);
 }
 
-export function saveReaderState(path: string, state: ReaderState) {
+/** `leaving`: the page is going away, and a normal request would go with it. */
+export function saveReaderState(path: string, state: ReaderState, leaving = false) {
   return request<{ ok?: boolean; rev?: number }>("/api/reader/state", {
     method: "PUT",
     body: JSON.stringify({ path, state }),
+    keepalive: leaving,
   });
 }
 

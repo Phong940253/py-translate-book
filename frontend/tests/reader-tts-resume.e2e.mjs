@@ -401,7 +401,7 @@ test("the voice resumes on the sentence, not at the paragraph's first word", asy
   t.after(() => browser.close());
   // The reader stopped two sentences into the first paragraph.
   const { page, requests } = await openReader(browser, t, {
-    pos: { v: 2, ch: 1, item: 1, part: 2 },
+    pos: { v: 2, ch: 1, item: 1, part: 2, listening: true },
   });
 
   await page.waitForFunction(() => window.__playFrom.length > 0, null, { timeout: 20000 });

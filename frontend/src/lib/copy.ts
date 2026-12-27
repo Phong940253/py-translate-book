@@ -71,6 +71,7 @@ export const copyVi = {
     offlineHint: "Đang dùng bản đã tải — tìm kiếm, TTS và tra AI cần máy chủ.",
     failed: "Tải thất bại — thử lại sau.",
     updatedAt: "Cập nhật",
+    refresh: "Cập nhật bản offline",
     incomplete: "Chưa hoàn tất",
   },
   music: {
@@ -191,6 +192,7 @@ export const copyEn = {
     offlineHint: "Using downloaded copies — search, TTS and AI lookup need the server.",
     failed: "Download failed — try again later.",
     updatedAt: "Updated",
+    refresh: "Update offline copy",
     incomplete: "Incomplete",
   },
   music: {
@@ -263,6 +265,7 @@ const EXTRA: [string, string][] = [
   ["Mọi kiểu chữ ở đây đều có đủ dấu tiếng Việt. Font của app đi kèm máy chủ nên đọc offline được; nhóm “Font máy” lấy từ thiết bị đang đọc.",
    "Every typeface here covers Vietnamese diacritics. App fonts are served by your own machine, so they work offline; “Device fonts” come from the device you read on."],
   ["Có sẵn offline", "Ships offline"],
+  ["Hiện {n} chương trước", "Show {n} earlier chapters"],
   ["Font của máy", "Font from your device"],
   ["Hệ thống", "System"],
   ["“Literata” và “Be Vietnam Pro” đi kèm app nên đọc offline được; các font còn lại lấy từ máy bạn.",

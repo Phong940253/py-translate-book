@@ -34,6 +34,8 @@ export function bookEtaSeconds(input: {
   ch: number;
   total: number;
   chars: number;
+  /** Length of the open chapter, the one the measured seconds belong to. */
+  chapterChars?: number;
   stats?: ReadingStats | null;
   path: string;
   chapter: number | null;

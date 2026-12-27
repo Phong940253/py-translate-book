@@ -151,15 +151,20 @@ export function releaseMediaOwner(id, session = defaultSession()) {
  *  the session: releasing on every play→pause would blank the notification for
  *  a moment, which is exactly the flicker this module exists to prevent. */
 export function setMediaOwnerPlaybackState(id, playbackState, session = defaultSession()) {
-  if (!session || appliedOwner !== id) return;
-  try {
-    session.playbackState = playbackState;
-  } catch {
-    // Safari older than 15.4 has no playbackState.
-  }
   const entry = owners.get(id);
-  if (entry && entry.payload.playbackState !== playbackState) {
+  if (!entry) return;
+  // Recorded whether or not a DOM session exists: a WebView has none, and the
+  // Android shell learns "paused" only from this payload (see mediaSnapshot).
+  if (entry.payload.playbackState !== playbackState) {
     owners.set(id, { ...entry, payload: { ...entry.payload, playbackState } });
+  }
+  if (session) {
+    if (appliedOwner !== id) return;
+    try {
+      session.playbackState = playbackState;
+    } catch {
+      // Safari older than 15.4 has no playbackState.
+    }
   }
   notify();
 }

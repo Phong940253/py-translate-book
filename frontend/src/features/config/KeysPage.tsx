@@ -90,7 +90,8 @@ export function KeysPage() {
     mutationFn: (name: string) => removeProvider(name),
     onSuccess: (data, name) => {
       queryClient.setQueryData(["keys"], data);
-      setDrafts(Object.fromEntries(data.providers.map((provider) => [provider.name, toDraft(provider)])));
+      // Only the removed one: the others may hold a key typed but not saved yet.
+      setDrafts((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== name)));
       toast.success(t("Đã xoá provider {name}.", { name }));
     },
     onError: (error) => toast.error(errorMessage(error, t("Không xoá được provider."))),
@@ -116,17 +117,18 @@ export function KeysPage() {
     setStatus((prev) => ({ ...prev, [name]: t("Đang lấy model…") }));
     try {
       const data = await fetchModels(name);
-      const current = (drafts[name]?.models || "").split("\n").map((line) => line.trim()).filter(Boolean);
-      const seen = new Set(current);
-      let added = 0;
-      for (const model of data.models || []) {
-        if (!seen.has(model)) {
-          seen.add(model);
-          current.push(model);
-          added += 1;
-        }
-      }
-      updateDraft(name, { models: current.join("\n"), clear_models: false });
+      const linesOf = (draft?: Draft) =>
+        (draft?.models || "").split("\n").map((line) => line.trim()).filter(Boolean);
+      const live = [...new Set<string>(data.models || [])];
+      const before = new Set(linesOf(drafts[name]));
+      const added = live.filter((model) => !before.has(model)).length;
+      // Merged into the draft as it is now: the request takes seconds, and what
+      // was typed meanwhile is not in the one this function started with.
+      setDrafts((prev) => {
+        const current = linesOf(prev[name]);
+        const merged = [...current, ...live.filter((model) => !current.includes(model))];
+        return { ...prev, [name]: { ...prev[name], models: merged.join("\n"), clear_models: false } };
+      });
       setStatus((prev) => ({ ...prev, [name]: added ? `Đã thêm ${added} model` : t("Không có model mới") }));
     } catch (error) {
       setStatus((prev) => ({ ...prev, [name]: error instanceof Error ? error.message : t("Lấy model thất bại") }));

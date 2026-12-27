@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as m from "motion/react-m";
@@ -46,8 +46,12 @@ function shell(
       resolve(value);
     };
     const onClosed = () => {
-      root.unmount();
-      host.remove();
+      // Called from inside this root's own effect; React refuses to unmount a
+      // root while it is still rendering it.
+      queueMicrotask(() => {
+        root.unmount();
+        host.remove();
+      });
     };
     // A confirm/prompt gets its own React root, so it is *outside* the app's
     // `MotionProvider`. Without its own provider `m` has no feature set loaded and
@@ -98,6 +102,7 @@ function ConfirmBody({
   const answered = useRef(false);
   const motion = useDialogMotion();
   const exit = useExitVisible(open, motion.panelSeconds * 1000);
+  useEffect(() => { if (!exit.shown) onClosed(); }, [exit.shown, onClosed]);
   const close = (value: boolean) => {
     if (answered.current) return;
     answered.current = true;
@@ -168,6 +173,7 @@ function PromptBody({
   const inputId = useId();
   const motion = useDialogMotion();
   const exit = useExitVisible(open, motion.panelSeconds * 1000);
+  useEffect(() => { if (!exit.shown) onClosed(); }, [exit.shown, onClosed]);
   const close = (result: string | null) => {
     if (answered.current) return;
     answered.current = true;

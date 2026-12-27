@@ -82,10 +82,12 @@ export function StatisticsPage() {
       danger: true,
     });
     if (!ok) return;
-    clearReadingStats();
+    const cleared = clearReadingStats();
     setRevision((value) => value + 1);
     setOpenBook(null);
     toast.success(t("Đã xoá thống kê đọc trên trình duyệt này."));
+    await cleared;
+    await queryClient.invalidateQueries({ queryKey: ["reading-stats"] });
   };
 
   return (

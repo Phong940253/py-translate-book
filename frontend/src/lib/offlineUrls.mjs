@@ -49,6 +49,14 @@ export function extractCssResUrls(css) {
   return [...out];
 }
 
+/** The server answered, and the answer is "there is no such thing": a dangling
+    reference inside the book, or a chapter it cannot parse. Everything else
+    (the worker's 503 while offline, a login page, a server restarting) says
+    nothing about the book, and skipping it marked half a download complete. */
+export function isDeadReference(status) {
+  return [400, 404, 410, 415, 422].includes(Number(status));
+}
+
 /** Append ?path= when the server's CSS rewrite dropped it (res?ref= 400s
     without it). Percent-encoding differences do not matter here: this value is
     only sent to the server, never used as a cache key. */

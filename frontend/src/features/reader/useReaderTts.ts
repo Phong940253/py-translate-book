@@ -620,5 +620,10 @@ export function useReaderTts({
     currentPart,
     adopt,
     speakFrom: (index: number, part = 0) => void playFrom(index, part),
+    /** Where the next "Đọc" starts, without starting it. */
+    setResumePoint: (index: number) => {
+      resumeItemRef.current = index;
+      setResumeItem(index);
+    },
   };
 }

@@ -64,6 +64,9 @@ export function useServiceAdopt(options: {
       bstart?: number; blen?: number;
     };
     let items: BundleItem[] = [];
+    // The manifest can take seconds. Whatever the reader pressed meanwhile (a
+    // stop, another chapter) owns the session by then.
+    const before = tokenRef.current;
     try {
       const source = await ensureChapterSource({
         path,
@@ -72,7 +75,7 @@ export function useServiceAdopt(options: {
         index: 0,
         loadBundle: loadBundle as never,
         onNotice: setNotice,
-        cancelled: () => false,
+        cancelled: () => before !== tokenRef.current,
         reload: forgetBundle,
       });
       items = (source?.meta?.items || []) as BundleItem[];
@@ -80,6 +83,7 @@ export function useServiceAdopt(options: {
       // No manifest yet: the chapter is right, the card just cannot follow.
       items = [];
     }
+    if (before !== tokenRef.current) return;
 
     // Keep the service supplied: the queue it was started with is two deep, and
     // a queue that runs dry ends the session ("read-aloud stopped after a few

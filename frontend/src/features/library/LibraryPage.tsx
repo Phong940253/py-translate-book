@@ -180,8 +180,8 @@ export function LibraryPage() {
     setPreview({ path: entry.path, name: entry.name, title: card.title, chapter: 1 });
   };
 
-  const startOffline = (path: string, name: string) => {
-    void downloadBook(path, name).then((result) => {
+  const startOffline = (path: string, name: string, refresh = false) => {
+    void downloadBook(path, name, { refresh }).then((result) => {
       if (!result.ok && !result.cancelled && result.error !== "already-downloading") {
         toast.error(copy.offline.failed);
       }
@@ -878,6 +878,16 @@ export function LibraryPage() {
                       >
                         <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
                         {dl.chaptersTotal ? `${dl.chaptersDone}/${dl.chaptersTotal} · ` : ""}{formatBytes(dl.bytes)} · {copy.offline.cancel}
+                      </button>
+                    ) : null}
+                    {entry && saved?.complete && !dl ? (
+                      <button
+                        type="button"
+                        className="focus-ring flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm text-ink hover:bg-surface-2"
+                        onClick={() => { close(); startOffline(entry.path, card.title || entry.name, true); }}
+                      >
+                        <Download className="h-4 w-4 shrink-0 text-muted" />
+                        {copy.offline.refresh}
                       </button>
                     ) : null}
                     {saved?.complete ? (

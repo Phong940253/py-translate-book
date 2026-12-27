@@ -21,6 +21,8 @@ export type { ChapterStat, ReadingBook, ReadingDay, ReadingInput, ReadingStats, 
 
 const STORAGE_KEY = "v2.readingStats";
 const DEVICE_KEY = "v2.readingDevice";
+/** Set while the server still holds totals this device has deleted. */
+const CLEARED_KEY = "v2.readingStats.cleared";
 
 function load(): ReadingStats {
   try {
@@ -100,11 +102,22 @@ export function readingAggregate(stats: ReadingStats = load()) {
   return { device: readingDeviceId(), days, books };
 }
 
+function clearPending(): boolean {
+  try {
+    return localStorage.getItem(CLEARED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export async function pushReadingStats(stats: ReadingStats = load()): Promise<void> {
   const { days, books } = readingAggregate(stats);
-  if (!Object.keys(days).length) return;
+  // A device with nothing to say must not wipe what it sent before (a cleared
+  // browser profile looks the same) — unless the user asked for exactly that.
+  if (!Object.keys(days).length && !clearPending()) return;
   try {
     await syncReadingStats({ device: readingDeviceId(), days, books });
+    localStorage.removeItem(CLEARED_KEY);
   } catch {
     // Offline is normal; the next tick retries.
   }
@@ -130,12 +143,20 @@ export function getReadingStats(): ReadingStats {
   return load();
 }
 
-export function clearReadingStats() {
+/** Delete this device's statistics, here and in the server's merged copy —
+ *  otherwise the next visit merged them straight back in. Resolves once the
+ *  server was asked; offline it is asked again with the next reading. */
+export async function clearReadingStats(): Promise<void> {
+  // A push queued seconds ago still carries the old totals.
+  if (pushTimer !== null) window.clearTimeout(pushTimer);
+  pushTimer = null;
   try {
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.setItem(CLEARED_KEY, "1");
   } catch {
     // ignore private mode
   }
+  await pushReadingStats(emptyStats());
 }
 
 export {

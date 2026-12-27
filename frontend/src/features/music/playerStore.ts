@@ -13,6 +13,9 @@ type PlayerState = {
   shuffle: boolean;
   backgroundMode: boolean;
   positions: Record<string, number>;
+  /** Moves when "next" lands on the track already playing: same id, so nothing
+   *  else in the store would tell the player to start it over. */
+  restarts: number;
   setTracks: (tracks: Track[]) => void;
   playTrack: (track: Track) => void;
   toggle: () => void;
@@ -39,6 +42,7 @@ export const usePlayerStore = create<PlayerState>()(
       shuffle: false,
       backgroundMode: false,
       positions: {},
+      restarts: 0,
 
       setTracks: (tracks) => {
         const { currentId } = get();
@@ -66,21 +70,30 @@ export const usePlayerStore = create<PlayerState>()(
       setPlaying: (playing) => set({ playing }),
 
       next: () => {
-        const { tracks, currentId, shuffle } = get();
+        const { tracks, currentId, shuffle, restarts } = get();
         if (!tracks.length) return;
         const index = Math.max(0, tracks.findIndex((track) => track.id === currentId));
-        const nextTrack = shuffle
-          ? tracks[Math.floor(Math.random() * tracks.length)]
+        const others = tracks.filter((track) => track.id !== currentId);
+        const nextTrack = shuffle && others.length
+          ? others[Math.floor(Math.random() * others.length)]
           : tracks[(index + 1) % tracks.length];
-        set({ currentId: nextTrack.id, playing: true });
+        set({
+          currentId: nextTrack.id,
+          playing: true,
+          restarts: nextTrack.id === currentId ? restarts + 1 : restarts,
+        });
       },
 
       prev: () => {
-        const { tracks, currentId } = get();
+        const { tracks, currentId, restarts } = get();
         if (!tracks.length) return;
         const index = Math.max(0, tracks.findIndex((track) => track.id === currentId));
         const prevTrack = tracks[(index - 1 + tracks.length) % tracks.length];
-        set({ currentId: prevTrack.id, playing: true });
+        set({
+          currentId: prevTrack.id,
+          playing: true,
+          restarts: prevTrack.id === currentId ? restarts + 1 : restarts,
+        });
       },
 
       setVolume: (volume) => set({ volume: Math.min(1, Math.max(0, volume)) }),

@@ -1,9 +1,10 @@
 // Which job parameters the edit form may send back.
 //
 // The editor starts from the job's own params, which also carry values that are
-// not editable here (segment limits, TTS voice, …). Sending them unchanged used
-// to be rejected by PATCH as "unsupported job properties", so saving an edit
-// failed on a job that had been created with those options.
+// not editable here. Sending an unknown one makes PATCH answer "unsupported job
+// properties" and the whole save fails, so only this list goes out. The form has
+// fields for the segment caps and the server takes them; left off this list, an
+// edit to them was reported as saved and never sent.
 
 export const EDITABLE_KEYS = [
   "engine",
@@ -15,6 +16,8 @@ export const EDITABLE_KEYS = [
   "from_lang",
   "to_lang",
   "description",
+  "segment_max_chars",
+  "segment_max_segments",
   "openai_batch",
   "reset_checkpoint",
   "disable_resume",

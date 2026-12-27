@@ -182,6 +182,8 @@ function VoiceRow({ voice, onDeleted }: { voice: CustomVoice; onDeleted: () => v
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const urlRef = useRef("");
+  const aliveRef = useRef(true);
   const remove = useMutation({
     mutationFn: () => deleteCustomVoice(voice.id),
     onSuccess: () => {
@@ -192,9 +194,15 @@ function VoiceRow({ voice, onDeleted }: { voice: CustomVoice; onDeleted: () => v
   });
 
   // Leaving the page must not keep a blob playing (or a blob alive).
-  useEffect(() => () => {
-    audioRef.current?.pause();
-    if (audioRef.current) audioRef.current.src = "";
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      audioRef.current?.pause();
+      if (audioRef.current) audioRef.current.src = "";
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = "";
+    };
   }, []);
 
   const preview = async () => {
@@ -206,14 +214,19 @@ function VoiceRow({ voice, onDeleted }: { voice: CustomVoice; onDeleted: () => v
     setBusy(true);
     try {
       const { blob } = await synthesizeTts(PREVIEW_TEXT, voice.id);
+      // The render takes seconds; the page may be gone by the time it lands.
+      if (!aliveRef.current) return;
       const audio = audioRef.current ?? new Audio();
       audioRef.current = audio;
       audio.onended = () => setPlaying(false);
       audio.onerror = () => setPlaying(false);
-      audio.src = URL.createObjectURL(blob);
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = URL.createObjectURL(blob);
+      audio.src = urlRef.current;
       await audio.play();
       setPlaying(true);
     } catch (error) {
+      if (!aliveRef.current) return;
       toast.error(errorMessage(error, t("Không nghe thử được giọng này.")));
     } finally {
       setBusy(false);
@@ -263,7 +276,11 @@ function VoiceRow({ voice, onDeleted }: { voice: CustomVoice; onDeleted: () => v
 export function VoicesPage() {
   const queryClient = useQueryClient();
   const voices = useQuery({ queryKey: ["custom-voices"], queryFn: getCustomVoices });
-  const status = useQuery({ queryKey: ["tts-status"], queryFn: getTtsStatus, staleTime: 10_000 });
+  const status = useQuery({ queryKey: ["tts-status"], queryFn: getTtsStatus,
+    staleTime: 10_000,
+    // The form waits for the model; ask until it is loaded.
+    refetchInterval: (result) => (result.state.data?.state === "ready" ? false : 3000),
+  });
   const ready = status.data?.state === "ready";
   const list = sortVoices(voices.data?.voices ?? []);
 

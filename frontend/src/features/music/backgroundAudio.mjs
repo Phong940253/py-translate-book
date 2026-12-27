@@ -45,10 +45,10 @@ export function createBackgroundAudioRouter(audio) {
 
   function deactivate() {
     if (!active) return;
-    if (gain && context) {
-      try { gain.disconnect(context.destination); } catch { /* already disconnected */ }
-      connected = false;
-    }
+    // `createMediaElementSource` is for life: the element's sound only comes out
+    // of the graph from then on, so disconnecting it here silenced the music.
+    // The graph turns into a plain wire and the element sets the volume again.
+    if (gain) gain.gain.value = 1;
     audio.muted = false;
     active = false;
   }

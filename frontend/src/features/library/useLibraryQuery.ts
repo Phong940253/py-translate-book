@@ -49,7 +49,9 @@ export function useLibraryQuery({ preview }: { preview: { path: string; chapter:
   const [searchDraft, setSearchDraft] = useState(query);
 
   const update = (next: Record<string, string | number | null>) => {
-    const merged = new URLSearchParams(params);
+    // From the URL as it is *now*: the search box calls this 250 ms later, and
+    // the parameters it closed over would undo a filter picked in between.
+    const merged = new URLSearchParams(window.location.search);
     for (const [key, value] of Object.entries(next)) {
       if (value === null || value === "" || value === "all" || (key === "page" && Number(value) === 1)) {
         merged.delete(key);

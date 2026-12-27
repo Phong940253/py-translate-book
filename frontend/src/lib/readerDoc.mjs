@@ -8,6 +8,9 @@
    absolute-path subresources (chapter CSS, images, fonts) are pointed at the
    server with a <base> element. */
 
+import { apiBase, apiUrl } from "./apiBase.mjs";
+import { extractCssResUrls, extractResUrls } from "./offlineUrls.mjs";
+
 /** Insert <base href> so the document's own absolute-path URLs (chapter CSS,
     images, fonts) reach the API server. No origin — the same-origin build —
     leaves the HTML untouched. */
@@ -37,6 +40,55 @@ export function withLocalFonts(html, localOrigin) {
   return String(html || "").replace(/(\s(?:href|src)=["'])\/fonts\//gi, `$1${origin}/fonts/`);
 }
 
+/** One resource out of the downloaded book, as something a document can embed. */
+async function cachedDataUrl(url) {
+  const hit = await caches.match(apiUrl(url));
+  if (!hit) return null;
+  const type = hit.headers.get("content-type") || "application/octet-stream";
+  const bytes = new Uint8Array(await hit.arrayBuffer());
+  let binary = "";
+  // In slices: spreading a whole picture into one call overflows the stack.
+  for (let at = 0; at < bytes.length; at += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  }
+  return `data:${type};base64,${btoa(binary)}`;
+}
+
+/** Replace every reference `extract` finds with its cached bytes. */
+async function embed(text, extract) {
+  let out = text;
+  for (const url of extract(text)) {
+    const data = await cachedDataUrl(url);
+    if (!data) continue;
+    // Exactly this URL: `…a.png` must not eat the start of `…a.png2`.
+    for (const raw of new Set([url, url.replace(/&/g, "&amp;")])) {
+      const literal = raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      out = out.replace(new RegExp(`${literal}(?=["'\\s)<>]|$)`, "g"), () => data);
+    }
+  }
+  return out;
+}
+
+/** The downloaded chapter with its own CSS and pictures inside it.
+ *
+ *  On the web the service worker answers for them. The Android build talks to
+ *  another host, which the worker never sees, so the frame would ask a server
+ *  that is not reachable for files sitting in this very cache. Styles become
+ *  <style> and pictures data: URLs because that is what the chapter's CSP lets
+ *  through. */
+export async function inlineCachedResources(html) {
+  let out = String(html || "");
+  for (const tag of out.match(/<link\b[^>]*>/gi) || []) {
+    const [url] = extractResUrls(tag);
+    if (!url || !/stylesheet/i.test(tag)) continue;
+    const hit = await caches.match(apiUrl(url));
+    if (!hit) continue;
+    const css = await embed(await hit.text(), extractCssResUrls);
+    out = out.replace(tag, () => `<style>${css.replace(/<\/style/gi, "<\\/style")}</style>`);
+  }
+  return embed(out, extractResUrls);
+}
+
 /** The document itself, or the copy a "tải về offline" run left in the cache.
     Never throws: an empty string renders an empty chapter, not a broken reader. */
 export async function loadDocHtml(url) {
@@ -48,7 +100,10 @@ export async function loadDocHtml(url) {
   }
   try {
     const cached = await caches.match(url);
-    if (cached) return await cached.text();
+    if (cached) {
+      const html = await cached.text();
+      return apiBase() ? await inlineCachedResources(html).catch(() => html) : html;
+    }
   } catch {
     // no Cache API (private mode) — nothing left to try
   }

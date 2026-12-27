@@ -6,6 +6,7 @@ import { useState } from "react";
 import { getIllustrations, type Illustration } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { t } from "../../lib/i18n";
+import { apiUrl } from "../../lib/apiBase.mjs";
 
 export function IllustrationsPage() {
   const images = useQuery({ queryKey: ["illustrations"], queryFn: getIllustrations });
@@ -54,7 +55,7 @@ export function IllustrationsPage() {
               onClick={() => setSelected(image)}
             >
               <div className="aspect-[3/4] overflow-hidden bg-surface-2">
-                <img src={image.url} alt={image.name} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
+                <img src={apiUrl(image.url)} alt={image.name} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]" />
               </div>
               <div className="truncate px-3 py-2 font-mono text-xs text-muted">{image.name}</div>
             </button>
@@ -74,10 +75,10 @@ export function IllustrationsPage() {
             </Dialog.Close>
             {selected ? (
               <>
-                <img src={selected.url} alt={selected.name} className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-float" />
+                <img src={apiUrl(selected.url)} alt={selected.name} className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-float" />
                 <div className="mt-3 flex items-center gap-4 text-xs text-white/80">
                   <span className="font-mono">{selected.name}</span>
-                  <a className="text-accent hover:underline" href={selected.url} target="_blank" rel="noreferrer">{t("Mở ảnh gốc")}</a>
+                  <a className="text-accent hover:underline" href={apiUrl(selected.url)} target="_blank" rel="noreferrer">{t("Mở ảnh gốc")}</a>
                 </div>
               </>
             ) : null}

@@ -133,7 +133,7 @@ test("suspended AudioContext rejection does not fall back to default audio", asy
   }
 });
 
-test("disabling compatible mode disconnects Web Audio and restores native volume", async () => {
+test("disabling compatible mode keeps the graph audible and restores native volume", async () => {
   const restore = installBrowser();
   try {
     const element = audio();
@@ -141,7 +141,10 @@ test("disabling compatible mode disconnects Web Audio and restores native volume
     await router.sync(true, 0.5);
     await router.sync(false, 0.25);
     const ctx = FakeAudioContext.instance;
-    assert.ok(ctx.gain.disconnections.includes(ctx.destination));
+    // An element with a MediaElementSource only sounds through the graph:
+    // disconnecting it is what silenced the music.
+    assert.deepEqual(ctx.gain.connections, [ctx.destination]);
+    assert.equal(ctx.gain.gain.value, 1);
     assert.equal(element.volume, 0.25);
     router.dispose();
   } finally {
@@ -149,7 +152,7 @@ test("disabling compatible mode disconnects Web Audio and restores native volume
   }
 });
 
-test("re-enabling compatible mode reconnects the existing Web Audio graph", async () => {
+test("re-enabling compatible mode reuses the existing Web Audio graph", async () => {
   const restore = installBrowser();
   try {
     const element = audio();

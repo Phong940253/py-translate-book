@@ -16,6 +16,7 @@ import {
   docUrl,
   extractCssResUrls,
   extractResUrls,
+  isDeadReference,
   readerApiUrl,
   urlBelongsToBook,
   withPath,
@@ -146,14 +147,21 @@ function toResult(error: unknown): DownloadResult {
 }
 
 /* Start (or resume) a download. Cached URLs are skipped, so an interrupted
-   run continues where it stopped. Resolves — never rejects — with the outcome. */
-export async function downloadBook(path: string, name: string): Promise<DownloadResult> {
+   run continues where it stopped. `refresh` fetches the text again instead: a
+   book downloaded while it was still being translated has no other way to get
+   the chapters finished since. A failed refresh leaves the old copy in place.
+   Resolves — never rejects — with the outcome. */
+export async function downloadBook(
+  path: string,
+  name: string,
+  options: { refresh?: boolean } = {},
+): Promise<DownloadResult> {
   if (controllers.has(path)) return { ok: false, error: "already-downloading" };
   if (typeof caches === "undefined") return { ok: false, error: "cache-api-unavailable" };
   const controller = new AbortController();
   controllers.set(path, controller);
   try {
-    return await runDownload(path, name, controller.signal);
+    return await runDownload(path, name, controller.signal, Boolean(options.refresh));
   } catch (error) {
     const result = toResult(error);
     progress.delete(path);
@@ -179,7 +187,12 @@ export async function downloadBook(path: string, name: string): Promise<Download
   }
 }
 
-async function runDownload(path: string, name: string, signal: AbortSignal): Promise<DownloadResult> {
+async function runDownload(
+  path: string,
+  name: string,
+  signal: AbortSignal,
+  refresh: boolean,
+): Promise<DownloadResult> {
   const cache = await caches.open(CACHE_NAME);
   const previous = getOfflineSnapshot().find((book) => book.path === path);
   const bookName = previous?.name || name;
@@ -215,8 +228,9 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
       bytes,
       files,
       urls: [...urls],
-      complete: result.ok,
-      updatedAt: Date.now(),
+      // An interrupted refresh still leaves every chapter of the old copy.
+      complete: result.ok || Boolean(refresh && previous?.complete),
+      updatedAt: result.ok ? Date.now() : previous?.updatedAt ?? Date.now(),
     });
   };
 
@@ -228,7 +242,7 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
     bytes,
     files,
     urls: [...urls],
-    complete: false,
+    complete: Boolean(refresh && previous?.complete),
     updatedAt: previous?.updatedAt ?? Date.now(),
   });
 
@@ -274,33 +288,51 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
     pump();
   };
 
-  const store = async (url: string, fetchUrl: string = url): Promise<void> => {
-    if (signal.aborted) throw abortError();
-    if (await cache.match(url)) {
-      done += 1;
-      report();
-      return;
-    }
-    const response = await fetch(fetchUrl, { signal });
+  /** Fetch one URL into the cache. `null` is a dead reference inside the book:
+   *  skipped, the rest still works. Any other failure stops the download, so it
+   *  stays resumable instead of ending "complete" with chapters missing. */
+  const save = async (
+    url: string,
+    fetchUrl: string,
+    replaced?: Response,
+  ): Promise<{ response: Response; buffer: ArrayBuffer } | null> => {
+    // "reload" also tells the service worker to skip its own copy.
+    const response = await fetch(fetchUrl, replaced ? { signal, cache: "reload" } : { signal });
     if (!response.ok) {
-      // dead reference inside the book: skip it, the rest still works
+      if (!isDeadReference(response.status)) throw new Error(`HTTP ${response.status}`);
       done += 1;
       report();
-      return;
+      return null;
     }
     const buffer = await response.arrayBuffer();
+    const before = replaced ? (await replaced.arrayBuffer()).byteLength : 0;
     await cache.put(url, new Response(buffer, { status: response.status, headers: response.headers }));
-    bytes += buffer.byteLength;
-    files += 1;
+    bytes = Math.max(0, bytes + buffer.byteLength - before);
+    if (!replaced) files += 1;
     urls.add(url);
     done += 1;
     report();
+    return { response, buffer };
+  };
+
+  const store = async (url: string, fetchUrl: string = url, text = false): Promise<void> => {
+    if (signal.aborted) throw abortError();
+    const stored = await cache.match(url);
+    if (stored && !(text && refresh)) {
+      urls.add(url);
+      done += 1;
+      report();
+      return;
+    }
+    const saved = await save(url, fetchUrl, stored);
+    if (!saved) return;
+    const { response, buffer } = saved;
     const type = response.headers.get("content-type") || "";
     if (type.includes("text/css") || /\.css(?:$|\?)/i.test(url)) {
       // The server rewrites url(...) without ?path=, which answers 400 — fetch
       // it with the path added, but cache it under the URL the browser asks for.
       for (const inner of extractCssResUrls(new TextDecoder().decode(buffer))) {
-        enqueue(() => store(inner, withPath(inner, path)));
+        enqueue(() => store(apiUrl(inner), apiUrl(withPath(inner, path))));
       }
     }
   };
@@ -308,34 +340,24 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
   const readText = async (url: string): Promise<string | null> => {
     if (signal.aborted) throw abortError();
     const stored = await cache.match(url);
-    if (stored) {
+    if (stored && !refresh) {
+      urls.add(url);
       done += 1;
       report();
       return stored.text();
     }
-    const response = await fetch(url, { signal });
-    if (!response.ok) {
-      done += 1;
-      report();
-      return null;
-    }
-    const buffer = await response.arrayBuffer();
-    await cache.put(url, new Response(buffer, { status: response.status, headers: response.headers }));
-    bytes += buffer.byteLength;
-    files += 1;
-    urls.add(url);
-    done += 1;
-    report();
-    return new TextDecoder().decode(buffer);
+    const saved = await save(url, url, stored);
+    return saved ? new TextDecoder().decode(saved.buffer) : null;
   };
 
   const ensureChapter = async (n: number): Promise<void> => {
     const html = await readText(docUrl(path, n));
     chaptersDone += 1;
-    await store(readerApiUrl("/api/reader/chapter", path, { n: String(n) }));
+    await store(readerApiUrl("/api/reader/chapter", path, { n: String(n) }), undefined, true);
     if (html) {
       for (const res of extractResUrls(html)) {
-        enqueue(() => store(res));
+        // Absolute in the Android build: the document names them by path only.
+        enqueue(() => store(apiUrl(res)));
       }
     }
     report();
@@ -344,7 +366,7 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
   try {
     // Fresh meta every run: the chapter count is the download's blueprint.
     const metaUrl = readerApiUrl("/api/reader/meta", path);
-    const response = await fetch(metaUrl, { signal });
+    const response = await fetch(metaUrl, { signal, cache: "reload" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const buffer = await response.arrayBuffer();
     const alreadyHad = await cache.match(metaUrl);
@@ -359,8 +381,8 @@ async function runDownload(path: string, name: string, signal: AbortSignal): Pro
     chaptersTotal = Number(meta.total) || 0;
     report();
 
-    enqueue(() => store(apiUrl("/api/library")));
-    enqueue(() => store(readerApiUrl("/api/reader/toc", path)));
+    enqueue(() => store(apiUrl("/api/library"), undefined, true));
+    enqueue(() => store(readerApiUrl("/api/reader/toc", path), undefined, true));
     enqueue(() => store(readerApiUrl("/api/reader/state", path)));
     enqueue(() => store(readerApiUrl("/api/reader/annotations", path)));
     enqueue(() => store(coverUrl(path)));

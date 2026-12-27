@@ -60,12 +60,19 @@ public class PlaybackService extends Service {
     public static final String ACTION_RATE = "com.pytb.reader.RATE";
     /** More chapters for a session that is already reading. */
     public static final String ACTION_QUEUE = "com.pytb.reader.QUEUE";
+    /** The notification's "Trước": this chapter's start, or the one before it. */
+    public static final String ACTION_PREVIOUS = "com.pytb.reader.PREVIOUS";
+    /** Past this point "previous" means "from the top", as in every player. */
+    private static final int RESTART_AFTER_MS = 5000;
 
     private static final String CHANNEL = "pytb-read-aloud";
     private static final int NOTIFICATION_ID = 4711;
 
     /** The running service, kept so the bridge can answer without binding. */
     private static volatile PlaybackService current;
+    /** A start was requested and the service is not created yet: a stop sent in
+     *  that gap still has to reach it. */
+    private static volatile boolean starting;
     private static volatile boolean playing;
     private static volatile boolean prepared;
     private static volatile boolean ended;
@@ -88,6 +95,8 @@ public class PlaybackService extends Service {
     /** Chapters to play after this one, so a screen-off session crosses a
      *  chapter boundary instead of stopping at the end of the current one. */
     private final java.util.ArrayDeque<Track> queue = new java.util.ArrayDeque<>();
+    /** Chapters this session already played, newest last, for "Trước". */
+    private final java.util.ArrayDeque<Track> history = new java.util.ArrayDeque<>();
     /** The chapter file the player is preparing or playing; never evicted. */
     private File currentFile = null;
 
@@ -122,8 +131,8 @@ public class PlaybackService extends Service {
         PlaybackService service = current;
         if (service == null) {
             return "{\"active\":false,\"playing\":false,\"ended\":" + lastEnded
-                    + ",\"position\":0,\"duration\":0,\"chapter\":0,\"error\":\""
-                    + lastError + "\"}";
+                    + ",\"position\":0,\"duration\":0,\"chapter\":0,\"error\":"
+                    + org.json.JSONObject.quote(lastError) + "}";
         }
         long position = 0;
         long duration = service.durationMs;
@@ -145,7 +154,12 @@ public class PlaybackService extends Service {
                 + ",\"duration\":" + (duration / 1000.0)
                 + ",\"chapter\":" + service.chapter
                 + ",\"rate\":" + service.rate
-                + ",\"error\":\"" + lastError + "\"}";
+                + ",\"error\":" + org.json.JSONObject.quote(lastError) + "}";
+    }
+
+    /** Is there a session (or one about to exist) for a command to act on? */
+    static boolean isActive() {
+        return current != null || starting;
     }
 
     static void start(Context context, String url, String title, String subtitle,
@@ -159,10 +173,19 @@ public class PlaybackService extends Service {
         intent.putExtra("rate", rate);
         intent.putExtra("start", startSeconds);
         intent.putExtra("queue", queueJson);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
+        // A new session: what the previous one ended with is not its answer.
+        lastEnded = false;
+        lastError = "";
+        starting = true;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (RuntimeException e) {
+            starting = false;
+            throw e;
         }
     }
 
@@ -176,6 +199,7 @@ public class PlaybackService extends Service {
      * chapters" report.
      */
     static void appendQueue(Context context, String queueJson) {
+        if (!isActive()) return;
         Intent intent = new Intent(context, PlaybackService.class);
         intent.setAction(ACTION_QUEUE);
         intent.putExtra("queue", queueJson);
@@ -187,6 +211,9 @@ public class PlaybackService extends Service {
     }
 
     static void send(Context context, String action) {
+        // Starting the service only to tell it "stop" or "pause" left an empty
+        // foreground notification and a session that claimed to be active.
+        if (!isActive()) return;
         Intent intent = new Intent(context, PlaybackService.class);
         intent.setAction(action);
         try {
@@ -244,8 +271,15 @@ public class PlaybackService extends Service {
         // the reader's position. The notification is cheap and already worded
         // for exactly this moment.
         startForegroundCompat();
+        if (url.isEmpty() && !ACTION_PLAY.equals(action)) {
+            // Nothing was ever opened here: a sticky restart by the system (no
+            // intent) or a command that outlived its session.
+            stopPlayback();
+            return START_NOT_STICKY;
+        }
         switch (action) {
             case ACTION_PLAY:
+                starting = false;
                 open(intent.getStringExtra("url"),
                         intent.getStringExtra("title"),
                         intent.getStringExtra("subtitle"),
@@ -275,6 +309,9 @@ public class PlaybackService extends Service {
             case ACTION_QUEUE:
                 appendTracks(intent.getStringExtra("queue"));
                 break;
+            case ACTION_PREVIOUS:
+                previous();
+                break;
             default:
                 break;
         }
@@ -283,8 +320,45 @@ public class PlaybackService extends Service {
 
     // ---------------------------------------------------------------- playback
 
+    /** A session the page asked for: its queue replaces whatever was left. */
     private void open(String url, String title, String subtitle, int chapter,
                       float rate, double startSeconds, String queueJson) {
+        boolean same = player != null && !ended && url != null && url.equals(this.url);
+        if (!same) {
+            queue.clear();
+            queue.addAll(parseQueue(queueJson));
+            history.clear();
+        }
+        open(url, title, subtitle, chapter, rate, startSeconds);
+    }
+
+    /** Move to another chapter of the running session, keeping its queue. */
+    private void open(Track track) {
+        open(track.url, "Chương " + track.chapter, subtitle, track.chapter, rate, 0);
+    }
+
+    /** The next queued chapter; the one being left is remembered for "Trước". */
+    private void advance() {
+        Track next = queue.poll();
+        history.addLast(new Track(url, chapter));
+        open(next);
+    }
+
+    private void previous() {
+        boolean early = player == null || !prepared
+                || player.getCurrentPosition() < RESTART_AFTER_MS;
+        if (early && !history.isEmpty()) {
+            queue.addFirst(new Track(url, chapter));
+            open(history.pollLast());
+            return;
+        }
+        seekToMs = 0;
+        applySeek();
+        resume();
+    }
+
+    private void open(String url, String title, String subtitle, int chapter,
+                      float rate, double startSeconds) {
         // The page can ask for the same chapter twice in a row (a re-render, a
         // second press while the first is still preparing). Restarting would
         // release the player mid-prepare, and the platform reports that as a
@@ -305,11 +379,10 @@ public class PlaybackService extends Service {
         this.rate = rate <= 0 ? 1f : rate;
         this.seekToMs = (int) Math.max(0, startSeconds * 1000);
         this.ended = false;
+        lastEnded = false;
         lastError = "";
         prepared = false;
         playing = false;
-        queue.clear();
-        queue.addAll(parseQueue(queueJson));
         release();
         if (this.url.isEmpty()) {
             lastError = "no url";
@@ -340,7 +413,9 @@ public class PlaybackService extends Service {
         }
         downloadingUrl = source;
         new Thread(() -> {
-            File partial = new File(target.getAbsolutePath() + ".part");
+            // One name per session: leaving a chapter and coming back while its
+            // first download still runs put two writers in the same file.
+            File partial = new File(target.getAbsolutePath() + "." + token + ".part");
             try {
                 download(source, partial);
                 if (!partial.renameTo(target)) {
@@ -350,17 +425,20 @@ public class PlaybackService extends Service {
                 android.os.Handler main = new android.os.Handler(getMainLooper());
                 main.post(() -> prepare(ready, token));
             } catch (Exception e) {
-                lastError = "download failed: " + e + " @" + source;
-                android.util.Log.e("PlaybackService", lastError);
+                partial.delete();
+                android.util.Log.e("PlaybackService", "download failed: " + e + " @" + source);
                 // Only when this session is still the current one. A superseded
                 // download (the reader tapped "Đoạn sau" twice, or jumped
                 // paragraphs) is *aborted*, and treating that as "this chapter
                 // is broken" moved the queue on: two quick taps on the read-aloud
                 // bar skipped to the next chapter (reported on Android only — the
                 // browser has no queue to skip through).
-                if (token == sessionToken) {
+                // On the main thread, like every other player transition.
+                new android.os.Handler(getMainLooper()).post(() -> {
+                    if (token != sessionToken) return;
+                    lastError = "download failed: " + e + " @" + source;
                     skipOrStop();
-                }
+                });
             } finally {
                 if (source.equals(downloadingUrl)) downloadingUrl = "";
             }
@@ -478,9 +556,7 @@ public class PlaybackService extends Service {
                 lastEnded = true;
                 playing = false;
                 if (!queue.isEmpty()) {
-                    Track next = queue.poll();
-                    open(next.url, "Chương " + next.chapter, subtitle, next.chapter,
-                            rate, 0, null);
+                    advance();
                     return;
                 }
                 updateSession();
@@ -529,8 +605,7 @@ public class PlaybackService extends Service {
                 + " err=" + lastError);
         playing = false;
         if (!queue.isEmpty()) {
-            Track next = queue.poll();
-            open(next.url, "Chương " + next.chapter, subtitle, next.chapter, rate, 0, null);
+            advance();
             return;
         }
         updateSession();
@@ -612,6 +687,10 @@ public class PlaybackService extends Service {
 
     private void stopPlayback() {
         android.util.Log.i("PlaybackService", "stopPlayback ch=" + chapter);
+        // A chapter still downloading must not start once it lands, and a new
+        // play of the same one has to be free to ask for it again.
+        sessionToken += 1;
+        downloadingUrl = "";
         release();
         playing = false;
         prepared = false;
@@ -657,13 +736,15 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        // Same reason as in stopPlayback(); `stopSelf()` paths end here only.
+        if (current == this) sessionToken += 1;
         release();
         if (session != null) {
             session.setActive(false);
             session.release();
             session = null;
         }
-        current = null;
+        if (current == this) current = null;
         super.onDestroy();
     }
 
@@ -710,7 +791,7 @@ public class PlaybackService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(new Notification.Action.Builder(
                         android.R.drawable.ic_media_previous, "Trước",
-                        actionIntent(ACTION_PLAY, 11)).build());
+                        actionIntent(ACTION_PREVIOUS, 11)).build());
         if (playing) {
             builder.addAction(new Notification.Action.Builder(
                     android.R.drawable.ic_media_pause, "Tạm dừng",
