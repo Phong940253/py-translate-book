@@ -93,7 +93,7 @@ def scan(out_path, src_path=None):
 
 
 def main(argv):
-    if not argv:
+    if not argv or argv[0] in ("-h", "--help"):
         print(__doc__)
         return 2
     out_path = argv[0]

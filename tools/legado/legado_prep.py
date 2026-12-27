@@ -91,6 +91,11 @@ def main():
             seen[u] = s
     print("total parsed:", len(all_src), "| deduped:", len(seen))
 
+    if not seen:
+        # Every download failed: keep the collection already on disk.
+        print("nothing downloaded, left as it was:", OUT)
+        return 1
+
     # stats: how many have usable searchUrl
     get_ok = 0
     post_ok = 0
@@ -107,8 +112,9 @@ def main():
             get_ok += 1
     print("searchUrl: GET-like:", get_ok, "| POST-like:", post_ok, "| JS:", js)
 
-    with open(OUT, "w", encoding="utf-8") as f:
+    with open(OUT + ".tmp", "w", encoding="utf-8") as f:
         json.dump(list(seen.values()), f, ensure_ascii=False)
+    os.replace(OUT + ".tmp", OUT)
     print("saved:", OUT)
 
     # show 番茄 source definitions
@@ -124,4 +130,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

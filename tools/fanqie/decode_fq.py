@@ -3,15 +3,21 @@
 usage: decode_fq.py <reader.html> [map.json]"""
 import os, re, json, sys, html as htmllib
 
-TEMP = os.environ['TEMP']
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 def load_map(path=None):
-    path = path or os.path.join(TEMP, 'fq_glyph_map.json')
+    path = path or os.path.join(ROOT, 'crawler', 'fanqie_pua_map.json')
     with open(path, encoding='utf-8') as f:
         raw = json.load(f)
-    return {int(k, 16): v['char'] for k, v in raw.items()}
+    # match_any.py writes {"char": ..., "score": ...}, the crawler's map the char.
+    return {int(k, 16): v['char'] if isinstance(v, dict) else v for k, v in raw.items()}
 
 def unescape_json(s):
+    try:
+        # Handles surrogate pairs (emoji) and escaped backslashes as well.
+        return json.loads('"' + s + '"', strict=False)
+    except ValueError:
+        pass    # JavaScript-only escapes such as \'
     s = re.sub(r'\\u([0-9a-fA-F]{4})', lambda m: chr(int(m.group(1), 16)), s)
     s = s.replace('\\n', '\n').replace('\\"', '"').replace("\\'", "'")
     return s

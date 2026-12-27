@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Sweep legado book sources: search for the novel title, detect hits by raw bytes."""
 import ast
+import codecs
 import concurrent.futures as cf
 import io
 import json
@@ -22,7 +23,21 @@ OUT_FILE = os.path.join(HERE, "legado_hits.json")
 
 FULL = "高考日我逃进校霸怀里"
 KEYWORD = FULL
-NEEDLES = [n for k in (FULL, "逃进校霸怀里") for n in (k.encode("utf-8"), k.encode("gbk", errors="ignore"))]
+
+
+def make_needles(*titles):
+    """``(bytes, title)`` in both encodings the sites answer in."""
+    out = []
+    for title in titles:
+        for enc in ("utf-8", "gbk"):
+            try:
+                out.append((title.encode(enc), title))
+            except UnicodeEncodeError:
+                pass    # not a GBK title: a lossy needle would match other pages
+    return out
+
+
+NEEDLES = make_needles(FULL, "逃进校霸怀里")
 
 MAX_WORKERS = 20
 TIMEOUT = 10
@@ -57,6 +72,30 @@ def parse_opts(spec):
     return None
 
 
+def arith(node, names):
+    """Value of a parsed ``(page-1)*20`` style expression.
+
+    The expressions come from book sources downloaded from strangers, so they
+    are never handed to ``eval``: even without builtins that runs any code.
+    """
+    if isinstance(node, ast.Expression):
+        return arith(node.body, names)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, str)):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
+    if isinstance(node, ast.BinOp):
+        left, right = arith(node.left, names), arith(node.right, names)
+        if isinstance(node.op, ast.Add):
+            return left + right
+        if isinstance(left, int) and isinstance(right, int):
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+    raise ValueError("unsupported expression")
+
+
 def expr_value(expr, key=None, page=1):
     """Evaluate legado {{ ... }} inner expression -> plain (unencoded) string."""
     if key is None:
@@ -67,8 +106,7 @@ def expr_value(expr, key=None, page=1):
     if expr in ("page", "Page", "pageNum"):
         return str(page)
     try:
-        val = eval(expr, {"__builtins__": {}}, {"page": page, "key": key})  # noqa: S307
-        return str(val)
+        return str(arith(ast.parse(expr, mode="eval"), {"page": page, "key": key}))
     except Exception:
         return key
 
@@ -94,17 +132,24 @@ def build_request(src):
             if not url_part:
                 return None
 
-    def enc_repl(mm, enc="utf-8"):
+    # The charset option covers the query string too: a GBK site searched with
+    # UTF-8 bytes finds nothing.
+    enc = charset or "utf-8"
+    try:
+        codecs.lookup(enc)
+    except LookupError:
+        return None
+
+    def enc_repl(mm):
         return urllib.parse.quote(expr_value(mm.group(1)).encode(enc, errors="ignore"), safe="")
 
     url_part = re.sub(r"\{\{([\s\S]*?)\}\}", enc_repl, url_part)
-    url = url_part if url_part.startswith("http") else urljoin(base + "/", url_part.lstrip("/"))
+    url = url_part if url_part.startswith("http") else urljoin(base + "/", url_part)
 
     data = None
     headers = {}
     if body and method in ("POST", "PUT"):
-        enc = charset or "utf-8"
-        body2 = re.sub(r"\{\{([\s\S]*?)\}\}", lambda mm: enc_repl(mm, enc), body)
+        body2 = re.sub(r"\{\{([\s\S]*?)\}\}", enc_repl, body)
         data = body2.encode("ascii", errors="ignore")
         headers["Content-Type"] = "application/x-www-form-urlencoded"
 
@@ -137,10 +182,9 @@ def do_search(item):
         else:
             r = s.request(method, url, data=data, headers=headers, timeout=TIMEOUT, allow_redirects=True)
         content = r.content
-        for nd in NEEDLES:
+        for nd, key_s in NEEDLES:
             if nd in content:
                 txt = content.decode("utf-8", errors="ignore")
-                key_s = nd.decode("utf-8")
                 i = txt.find(key_s)
                 if i < 0:
                     txt = content.decode("gbk", errors="ignore")
@@ -164,7 +208,7 @@ def main():
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     if len(sys.argv) > 2:
         KEYWORD = sys.argv[2]
-        NEEDLES = [n for k in (KEYWORD,) for n in (k.encode("utf-8"), k.encode("gbk", errors="ignore"))]
+        NEEDLES = make_needles(KEYWORD)
         OUT_FILE = os.path.join(HERE, "legado_hits_" + re.sub(r"\W+", "_", KEYWORD) + ".json")
     log(f"keyword: {KEYWORD} -> {OUT_FILE}")
     srcs = json.load(open(SRC_FILE, encoding="utf-8"))

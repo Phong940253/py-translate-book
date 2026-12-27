@@ -7,7 +7,10 @@ import zipfile
 
 from bs4 import BeautifulSoup
 
-BARE = re.compile(r"(?<![/<])p>")
+# bs4 escapes the stray text as ``p&gt;``; real tags (``<sup>`` ends in ``p>``
+# too) are removed before looking.
+TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+BARE = re.compile(r"(?<!&lt;)(?<!&lt;/)p(?:>|&gt;)")
 
 
 def main(path: str) -> None:
@@ -25,6 +28,7 @@ def main(path: str) -> None:
             content = "".join(str(x).strip() for x in container.contents)
             content = re.sub(r"\n+", "", content)
             content = content.replace("<br />", "<br>").replace("<br/>", "<br>")
+            content = TAG.sub("", content)
             hits = BARE.findall(content)
             if hits:
                 bad += 1

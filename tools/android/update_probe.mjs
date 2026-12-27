@@ -118,6 +118,7 @@ if (!final) {
   process.exit(4);
 }
 console.log("download:", final[0], final[1] || "-", `in ${Date.now() - started} ms`);
+if (final[0] === "error") process.exitCode = 5;
 if (final[0] === "ready" && INSTALL) {
   await pageRef.js(`window.PytbUpdate.install(${JSON.stringify(name)}), 1`);
   await new Promise((resolve) => setTimeout(resolve, 2500));

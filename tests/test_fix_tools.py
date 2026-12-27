@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 import zipfile
 from unittest import mock
 
@@ -486,6 +487,76 @@ class OtherTools(ToolCase):
                 mock.patch.object(tool, "write_if_changed") as write:
             self.assertEqual(self.run_main(tool, takes_argv=True), 1)
         write.assert_not_called()
+
+    def legado(self, rel="legado/legado_sweep.py"):
+        """A legado tool; it rewraps sys.stdout on import, so give it a spare."""
+        folder = os.path.join(ROOT, "tools", "legado")
+        with mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO())), \
+                mock.patch.object(sys, "path", [folder, *sys.path]):
+            self.addCleanup(sys.modules.pop, "legado_sweep", None)
+            return load(rel)
+
+    def test_a_gbk_search_page_is_a_hit(self):
+        tool = self.legado()
+        page = mock.Mock(content=f"<a>{tool.FULL}</a>".encode("gbk"), status_code=200)
+        source = {"bookSourceUrl": "https://a.test/book",
+                  "searchUrl": '/s?q={{key}}&o={{(page-1)*20}},{"charset": "gbk"}'}
+        with mock.patch.object(tool, "get_session") as session:
+            session.return_value.get.return_value = page
+            hit = tool.do_search(("a", source))
+        self.assertIn(tool.FULL, hit["ctx"])
+        quoted = urllib.parse.quote(tool.FULL.encode("gbk"))
+        self.assertEqual(session.return_value.get.call_args.args[0],
+                         f"https://a.test/s?q={quoted}&o=0")
+
+    def test_a_book_source_expression_cannot_run_code(self):
+        tool = self.legado()
+        self.assertEqual(tool.expr_value("(page+1)*20", "k"), "40")
+        self.assertEqual(tool.expr_value("().__class__.__base__.__subclasses__()", "k"), "k")
+
+    def test_phase2_searches_for_the_title_it_was_given(self):
+        tool = self.legado("legado/legado_phase2.py")
+        dump(self.path("hits.json"), [{"name": "a", "srcUrl": "https://a.test"}])
+        dump(self.path("src.json"), [
+            {"bookSourceUrl": "https://a.test", "searchUrl": "/s?q={{key}}"}])
+        page = mock.Mock(content='<a href="/b/1">新书(二)</a>'.encode())
+        with mock.patch.object(tool, "HERE", self.dir), \
+                mock.patch.object(tool, "SRC_FILE", self.path("src.json")), \
+                mock.patch.object(tool, "get_session") as session:
+            session.return_value.get.return_value = page
+            self.run_main(tool, self.path("hits.json"), "新书(二)")
+        self.assertIn(urllib.parse.quote("新书(二)", safe=""),
+                      session.return_value.get.call_args.args[0])
+        [found] = json.loads(read(tool.OUT))
+        self.assertFalse(found["author_hit"])
+        self.assertEqual(found["anchor_links"][0]["href"], "/b/1")
+
+    def test_a_failed_source_download_keeps_the_collection(self):
+        tool = self.legado("legado/legado_prep.py")
+        dump(self.path("clean.json"), ["kept"])
+        with mock.patch.object(tool, "OUT", self.path("clean.json")), \
+                mock.patch.object(tool.requests, "get", side_effect=OSError("offline")):
+            self.assertEqual(self.run_main(tool), 1)
+        self.assertEqual(json.loads(read(self.path("clean.json"))), ["kept"])
+
+    def test_decode_fq_uses_the_crawler_map_and_json_escapes(self):
+        tool = load("fanqie/decode_fq.py")
+        with open(self.path("r.html"), "w", encoding="utf-8") as handle:
+            handle.write(r'{"content":"\u003cp\u003e\ue3e9\ud83d\ude00 a\\nb\u003c/p\u003e"}')
+        paras, count = tool.decode_file(self.path("r.html"), tool.load_map())
+        self.assertEqual((paras, count), (["在\U0001f600 a\\nb"], 1))
+
+    def test_the_stray_p_scans_ignore_superscripts(self):
+        book = self.path("b.epub")
+        with zipfile.ZipFile(book, "w") as z:
+            z.writestr("ok.xhtml", "<body><p>x<sup>2</sup> &lt;p&gt;</p></body>")
+            z.writestr("bad.xhtml", "<body><p>x p&gt;</p></body>")
+        for rel, call in (("qa/scan_pgt_epubs.py", "scan"), ("qa/roundtrip_pgt.py", "main")):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                getattr(load(rel), call)(book)
+            self.assertIn("bad.xhtml: 1", out.getvalue())
+            self.assertNotIn("ok.xhtml", out.getvalue())
 
 
 if __name__ == "__main__":

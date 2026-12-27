@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Phase 2: re-fetch sweep hits, find REAL book entries (title-in-anchor or author name)."""
+"""Phase 2: re-fetch sweep hits, find REAL book entries (title-in-anchor or author name).
+
+Usage: python legado_phase2.py [hits.json [title [author]]]
+"""
 import concurrent.futures as cf
 import io
 import json
@@ -10,6 +13,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import legado_sweep  # noqa: E402
 from legado_sweep import build_request, get_session, log  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,11 +27,16 @@ AUTHOR = "海盐柚子奶"
 TIMEOUT = 12
 
 
+def mentions(content, name):
+    """Whether the page bytes hold ``name`` in either encoding the sites use."""
+    return any(nd in content for nd, _ in legado_sweep.make_needles(name)) if name else False
+
+
 def decode_best(content):
     for enc in ("utf-8", "gbk", "big5"):
         try:
             t = content.decode(enc)
-            if TITLE in t or AUTHOR in t:
+            if TITLE in t or (AUTHOR and AUTHOR in t):
                 return t
         except Exception:
             pass
@@ -47,7 +56,7 @@ def strip_boilerplate_regions(html):
 def analyze(name, req_url, content):
     txt = decode_best(content)
     out = {"name": name, "req": req_url, "author_hit": False, "anchor_links": [], "nearby": []}
-    if AUTHOR.encode("utf-8") in content or AUTHOR.encode("gbk", errors="ignore") in content:
+    if mentions(content, AUTHOR):
         out["author_hit"] = True
     clean = strip_boilerplate_regions(txt)
     # anchor whose text (or nested tags) contains title
@@ -58,7 +67,7 @@ def analyze(name, req_url, content):
             out["anchor_links"].append({"href": href, "text": re.sub(r"\s+", " ", text)[:120]})
     # generic: title occurrence in clean text near an href (for non-anchor layouts)
     if not out["anchor_links"]:
-        for m in list(re.finditer(TITLE, clean))[:3]:
+        for m in list(re.finditer(re.escape(TITLE), clean))[:3]:
             seg = clean[max(0, m.start() - 500):m.start() + 500]
             hrefs = re.findall(r"href=[\"']([^\"']+)[\"']", seg)
             out["nearby"].extend(hrefs[:5])
@@ -77,20 +86,23 @@ def fetch(item):
             r = s.get(url, headers=headers, timeout=TIMEOUT, allow_redirects=True)
         else:
             r = s.request(method, url, data=data, headers=headers, timeout=TIMEOUT, allow_redirects=True)
-        if TITLE.encode("utf-8") not in r.content and TITLE.encode("gbk", errors="ignore") not in r.content:
-            if AUTHOR.encode("utf-8") not in r.content and AUTHOR.encode("gbk", errors="ignore") not in r.content:
-                return None
+        if not mentions(r.content, TITLE) and not mentions(r.content, AUTHOR):
+            return None
         return analyze(name, url, r.content)
     except Exception:
         return None
 
 
 def main():
-    global HITS, OUT, TITLE
+    global HITS, OUT, TITLE, AUTHOR
     if len(sys.argv) > 1:
         HITS = sys.argv[1]
     if len(sys.argv) > 2:
         TITLE = sys.argv[2]
+        # Search for this book too: the request is built from the sweep's
+        # keyword, and the default author belongs to the default title.
+        legado_sweep.KEYWORD = TITLE
+        AUTHOR = sys.argv[3] if len(sys.argv) > 3 else ""
         OUT = os.path.join(HERE, "legado_phase2_" + re.sub(r"\W+", "_", TITLE) + ".json")
     log(f"phase2: hits={os.path.basename(HITS)} title={TITLE!r} out={os.path.basename(OUT)}")
     hits = json.load(open(HITS, encoding="utf-8"))

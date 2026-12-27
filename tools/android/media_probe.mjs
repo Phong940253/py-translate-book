@@ -334,7 +334,7 @@ async function main() {
     }, 12_000);
     if (!resumed) {
       const rows = parse(await js(AUDIO_STATE));
-      const panel = String(await js(`(() => { const button = document.querySelector('button[aria-label="Đóng TTS"]'); const panel = button && button.parentElement && button.parentElement.parentElement; return panel ? panel.innerText.replace(/\s+/g, " ").slice(0, 140) : ""; })()`));
+      const panel = String(await js(`(() => { const button = document.querySelector('button[aria-label="Đóng TTS"]'); const panel = button && button.parentElement && button.parentElement.parentElement; return panel ? panel.innerText.replace(/\\s+/g, " ").slice(0, 140) : ""; })()`));
       return { fail: `pressing continue did not restart the audio · state ${JSON.stringify(rows)} · panel "${panel.slice(0, 90)}"` };
     }
     return { ok: true, detail: `resumed at ${resumed.time}s` };
@@ -414,7 +414,10 @@ async function main() {
   const skipped = results.filter((one) => one.ok === null);
   console.log(`\n${results.length - failed.length - skipped.length}/${results.length} passed`
     + `${skipped.length ? `, ${skipped.length} skipped` : ""}${failed.length ? `, ${failed.length} failed` : ""}`);
-  if (failed.length) process.exit(1);
+  // Exit here: the watchdog and the open socket would keep a passing run alive
+  // until the deadline, which then reports it as a failure.
+  clearTimeout(timer);
+  process.exit(failed.length ? 1 : 0);
 }
 
 main().catch((error) => {

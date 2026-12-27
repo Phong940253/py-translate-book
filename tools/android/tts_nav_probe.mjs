@@ -82,15 +82,16 @@ async function connect() {
 const SPY = `(() => {
   if (window.__spyInstalled) return "already";
   window.__spyInstalled = true;
-  window.__playing = 0;
-  window.__created = 0;
+  // Ask the elements instead of counting events: "playing" fires again after
+  // every stall, which made one voice look like two.
+  const elements = [];
+  Object.defineProperty(window, "__playing", {
+    get: () => elements.filter((one) => !one.paused && !one.ended).length,
+  });
   const Native = window.Audio;
   function Tracked(...params) {
     const element = new Native(...params);
-    window.__created += 1;
-    element.addEventListener("playing", () => { window.__playing += 1; });
-    element.addEventListener("pause", () => { window.__playing = Math.max(0, window.__playing - 1); });
-    element.addEventListener("ended", () => { window.__playing = Math.max(0, window.__playing - 1); });
+    elements.push(element);
     return element;
   }
   Tracked.prototype = Native.prototype;

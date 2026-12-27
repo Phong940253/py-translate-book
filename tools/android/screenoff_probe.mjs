@@ -110,8 +110,15 @@ console.log(`before: chapter ${before.chapter}, position ${before.position.toFix
 
 adb("shell", "input", "keyevent", "26");
 await new Promise((resolve) => setTimeout(resolve, 1500));
-const asleep = adb("shell", "dumpsys", "power").includes("mWakefulness=Asleep");
+// An always-on display goes to Dozing instead of Asleep.
+const asleep = /mWakefulness=(Asleep|Dozing)/.test(adb("shell", "dumpsys", "power"));
 console.log(`screen: ${asleep ? "asleep" : "STILL ON (power key did nothing)"}`);
+if (!asleep) {
+  // Playing on with the screen lit proves nothing, so it must not end in "ok".
+  ref.close();
+  console.error("FAILED: the screen never went off, nothing was measured");
+  process.exit(4);
+}
 
 await new Promise((resolve) => setTimeout(resolve, SECONDS * 1000));
 
@@ -122,6 +129,10 @@ await new Promise((resolve) => setTimeout(resolve, 2000));
 
 const after = await state(ref);
 ref.close();
+if (!after) {
+  console.error("FAILED: the page lost its PytbAudio bridge while asleep");
+  process.exit(1);
+}
 console.log(`after ${SECONDS}s: chapter ${after.chapter}, position ${after.position.toFixed(1)} s,`
   + ` playing ${after.playing}, ended ${after.ended}`);
 const advanced = after.ended

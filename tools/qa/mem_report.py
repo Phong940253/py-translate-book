@@ -175,7 +175,7 @@ def process_regions(pid: int) -> list[tuple[int, str, str, int]]:
     VirtualAlloc of the process itself, mapped is file/shared memory, image is
     the executable's own code and data.
     """
-    kernel32 = ctypes.WinDLL("kernel32.dll")
+    kernel32 = ctypes.WinDLL("kernel32.dll", use_last_error=True)
     kernel32.OpenProcess.restype = ctypes.c_void_p
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.CloseHandle.argtypes = [ctypes.c_void_p]

@@ -4,8 +4,10 @@ import re
 import sys
 import zipfile
 
-BARE = re.compile(r"(?<![/<])p>")
-ESC = re.compile(r"(?<!&)p&gt;")
+# Real tags go first: ``<sup>`` and ``</sup>`` end in ``p>`` too. An escaped
+# ``&lt;p&gt;`` is text the author wrote, not the corruption.
+TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+BARE = re.compile(r"(?<!&lt;)(?<!&lt;/)p(?:>|&gt;)")
 
 
 def scan(path: str) -> None:
@@ -16,7 +18,7 @@ def scan(path: str) -> None:
             if not name.endswith((".xhtml", ".html", ".htm", ".xml", ".opf", ".ncx")):
                 continue
             text = z.read(name).decode("utf-8", "replace")
-            count = len(BARE.findall(text)) + len(ESC.findall(text))
+            count = len(BARE.findall(TAG.sub("", text)))
             if count:
                 rows.append((name, count))
                 total += count
