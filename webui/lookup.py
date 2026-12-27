@@ -16,6 +16,7 @@ system prompt already caps the answer at a few lines.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import tempfile
@@ -100,7 +101,11 @@ def _resolve_all(config: dict) -> list[dict]:
         endpoint = str(sec.get("endpoint") or "/chat/completions")
         if not endpoint.startswith("/"):
             endpoint = "/" + endpoint
-        model = lk.get("model") or sec.get("model")
+        # ``lookup.model`` names a model of the preferred provider. Sent to the
+        # fallbacks as well, it made every one of them fail on an unknown model.
+        preferred = str(lk.get("engine") or "").strip()
+        chosen = name == preferred if preferred else not out
+        model = (lk.get("model") if chosen else None) or sec.get("model")
         if not isinstance(model, str) or not model.strip():
             continue
         cfg_timeout = sec.get("timeout_seconds")
@@ -152,7 +157,7 @@ def _call(resolved: dict, text: str, ctx: str) -> str:
         raise LookupError(f"{resolved['engine']}: HTTP {e.code} {detail}") from e
     except urllib.error.URLError as e:
         raise LookupError(f"{resolved['engine']}: {e.reason}") from e
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, http.client.HTTPException) as e:
         raise LookupError(f"{resolved['engine']}: {e}") from e
 
     try:
